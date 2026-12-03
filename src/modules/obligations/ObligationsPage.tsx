@@ -1,8 +1,12 @@
 
 import React, { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   obligationsService,
   obligationSemaphore,
+  isObligationDueBy,
+  obligationAgendaCutoff,
+  OBLIGATION_AGENDA_DAYS,
   completeObligation,
   reassignObligation
 } from './obligationsService'
@@ -30,6 +34,11 @@ const STATUS_LABEL: Record<ObligationStatus, string> = {
 
 export default function ObligationsPage() {
   const { profile } = useAuth()
+  const [params, setParams] = useSearchParams()
+  const agenda = params.get('agenda') === '1'
+  const selectedObligation = params.get('obligacion')
+  const agendaCutoff = obligationAgendaCutoff()
+  const agendaAssignee = agenda && profile?.role === 'OPERATOR' ? profile.id : null
   const { settings } = useSemaphoreSettings()
   const canManage = can(profile?.role, 'obligations.manage')
 
@@ -79,6 +88,9 @@ export default function ObligationsPage() {
         .filter(
           (o) =>
             (!filters.clientId || o.clientId === filters.clientId) &&
+            (!selectedObligation || o.id === selectedObligation) &&
+            (!agenda || isObligationDueBy(o, agendaCutoff)) &&
+            (!agendaAssignee || o.assignedUserId === agendaAssignee) &&
             (!filters.status || o.status === filters.status) &&
             (!filters.assignedUserId ||
               o.assignedUserId === filters.assignedUserId) &&
@@ -88,7 +100,7 @@ export default function ObligationsPage() {
         .sort((a, b) =>
           (a.dueDate || '').localeCompare(b.dueDate || '')
         ),
-    [items, filters]
+    [items, filters, selectedObligation, agenda, agendaCutoff, agendaAssignee]
   )
 
   async function perform(
@@ -363,19 +375,28 @@ export default function ObligationsPage() {
 
         <button
           type="button"
-          onClick={() =>
+          onClick={() => {
             setFilters({
               clientId: '',
               status: '',
               assignedUserId: '',
               period: ''
             })
-          }
+            if (agenda || selectedObligation) {
+              const next = new URLSearchParams(params)
+              next.delete('agenda')
+              next.delete('obligacion')
+              setParams(next, { replace: true })
+            }
+          }}
         >
           Limpiar filtros
         </button>
       </div>
 
+      {(agenda || selectedObligation) && (
+        <p className="text-sm text-muted">{agenda ? `Agenda de vencimientos: atrasos y próximos ${OBLIGATION_AGENDA_DAYS} días.` : 'Obligación seleccionada desde el panel.'}</p>
+      )}
       <p>{filtered.length} obligación(es) encontrada(s)</p>
 
       {loading ? (

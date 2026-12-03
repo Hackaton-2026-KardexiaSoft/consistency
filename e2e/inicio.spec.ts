@@ -24,6 +24,6 @@ test("Vite genera las utilidades de Tailwind para el panel", async ({ request })
 
   const css = await response.text();
   expect(css).toMatch(/\.flex\s*\{\s*display:\s*flex\b/);
-  expect(css).toMatch(/\.w-\\\[232px\\\]\s*\{\s*width:\s*232px\b/);
+  expect(css).toMatch(/\.w-\\\[248px\\\]\s*\{\s*width:\s*248px\b/);
   expect(css).toMatch(/\.bg-brand\s*\{\s*background-color:\s*var\(--primary\)/);
 });

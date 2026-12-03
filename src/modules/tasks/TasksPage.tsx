@@ -253,9 +253,13 @@ export default function TasksPage({
     closeForm()
   }
 
+  const requestedStatus = params.get('estado')
+  const statusFilter = requestedStatus === 'activas' || requestedStatus === 'vencidas' ? requestedStatus : ''
   const visible = tasks
     .filter(t => !onlyMine || t.assignedUserId === profile.id)
     .filter(t => !assignee || t.assignedUserId === assignee)
+    .filter(t => statusFilter !== 'vencidas' || isOverdue(t))
+    .filter(t => statusFilter !== 'activas' || t.status !== 'COMPLETED')
     .filter(t => t.title.toLowerCase().includes(search.trim().toLowerCase()))
 
   return (
@@ -278,6 +282,17 @@ export default function TasksPage({
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
+
+        <select aria-label="Filtrar por estado de la tarea" value={statusFilter} onChange={e => {
+          const next = new URLSearchParams(params)
+          if (e.target.value) next.set('estado', e.target.value)
+          else next.delete('estado')
+          setParams(next, { replace: true })
+        }}>
+          <option value="">Todos los estados</option>
+          <option value="activas">Tareas activas</option>
+          <option value="vencidas">Tareas vencidas</option>
+        </select>
 
         {!onlyMine && (
           <select

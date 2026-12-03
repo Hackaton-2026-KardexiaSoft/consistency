@@ -6,7 +6,7 @@ import LateTimeForm from './LateTimeForm'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { auth, db } from '../../firebase/config'
 import { addDoc, collection, serverTimestamp, where } from 'firebase/firestore'
-import { timeEntriesService, startOfWeek } from './timeTrackerService'
+import { timeEntriesService, startOfWeek, WEEKLY_GOAL_SECONDS } from './timeTrackerService'
 import { useTimer, isUnassigned } from './useTimer'
 import StopTimerModal from './StopTimerModal'
 import ActivityPicker, { PickerValue } from './ActivityPicker'
@@ -19,7 +19,6 @@ import { LEVEL_LABEL, entryLevel, formatClock } from '../../services/billing'
 import { entryDate } from '../../services/period'
 import { Client, Project, Task, TimeEntry } from '../../models'
 
-const WEEKLY_GOAL_SECONDS = 40 * 3600
 const DAY = 86400000
 const emptyPick: PickerValue = { clientId: '', projectId: '', taskId: '' }
 

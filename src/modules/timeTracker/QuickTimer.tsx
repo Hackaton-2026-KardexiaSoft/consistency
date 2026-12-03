@@ -31,7 +31,7 @@ export default function QuickTimer() {
     return (
       <>
         {error && <span className="text-[0.85rem] text-danger">{error}</span>}
-        <button className="btn btn-sm whitespace-nowrap" onClick={start} disabled={busy} title="Empieza a contar tu tiempo ahora; después asignas cliente y proyecto">
+        <button className="btn btn-sm min-h-11 whitespace-nowrap" onClick={start} disabled={busy} title="Empieza a contar tu tiempo ahora; después asignas cliente y proyecto">
           ▶ Iniciar ahora
         </button>
       </>
@@ -43,10 +43,10 @@ export default function QuickTimer() {
       <div className="flex items-center gap-[0.45rem] rounded-[10px] border border-solid border-[#bcd9ee] bg-accent-soft px-2 py-1" title={active.description || 'Cronómetro en curso'}>
         <span aria-hidden="true" className={`size-[9px] shrink-0 rounded-full ${running ? 'bg-danger motion-safe:animate-[qt-pulse_1.4s_ease-in-out_infinite]' : 'bg-[#9aa3b8]'}`} />
         <span className="font-clock font-bold text-brand tabular-nums">{formatClock(elapsed)}</span>
-        <button className="btn btn-ghost btn-sm" onClick={() => (running ? timer.pause() : timer.resume())} aria-label={running ? 'Pausar' : 'Reanudar'}>
+        <button className="btn btn-ghost btn-sm min-h-10" onClick={() => (running ? timer.pause() : timer.resume())} aria-label={running ? 'Pausar' : 'Reanudar'}>
           {running ? '⏸' : '▶'}
         </button>
-        <button className="btn btn-danger btn-sm" onClick={stop}>⏹ Detener</button>
+        <button className="btn btn-danger btn-sm min-h-10" onClick={stop}>⏹ Detener</button>
       </div>
       {open && <StopTimerModal timer={timer} onClose={() => setOpen(false)} />}
     </>

@@ -1,6 +1,7 @@
 
-import React, { useEffect, useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Bell, LogOut, Menu, Plus, X } from 'lucide-react'
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { where, getFirestore, doc, getDoc } from 'firebase/firestore'
 import { useAuth, homeRouteForRole } from '../hooks/useAuth'
 import { notificationsService } from '../modules/notifications/notificationsService'
@@ -10,74 +11,7 @@ import { can } from '../services/permissions'
 import QuickTimer from '../modules/timeTracker/QuickTimer'
 import { Role } from '../models'
 import PanelUser from '../modules/panel_user/PanelUser'
-
-interface NavItem {
-  label: string
-  to: string
-  section?: string
-}
-
-const nav = (
-  base: string,
-  extra: NavItem[] = [],
-  withClients = true
-): NavItem[] => [
-  { label: 'Dashboard', to: base },
-  ...(withClients
-    ? [{ label: 'Dashboard del equipo', to: `${base}/team` }]
-    : []),
-  { label: 'Tareas', to: `${base}/tasks` },
-  { label: 'Tablero Kanban', to: `${base}/kanban` },
-  { label: 'Registro de tiempos', to: `${base}/time-tracker` },
-  { label: 'Historial de actividades', to: `${base}/activities` },
-  { label: 'Sugerencias de horas', to: `${base}/suggestions` },
-  { label: 'Mi captura', to: `${base}/capture` },
-  ...(withClients
-    ? [
-        { label: 'Clientes', to: `${base}/clients` },
-        { label: 'Proyectos', to: `${base}/projects` }
-      ]
-    : []),
-  { label: 'Obligaciones fiscales', to: `${base}/obligations` },
-  { label: 'Calendario fiscal', to: `${base}/calendar` },
-  ...(withClients
-    ? [{ label: 'Reportes', to: `${base}/reports` }]
-    : []),
-  { label: 'Notificaciones', to: `${base}/notifications` },
-  ...extra,
-  { label: 'Mi perfil', to: `${base}/panel-user` }
-]
-
-// Superusuario y Administrador comparten menú.
-const ADMIN_NAV = nav('/admin', [
-  {
-    label: 'Usuarios',
-    to: '/admin/users',
-    section: 'Administración'
-  },
-  {
-    label: 'Aplicaciones',
-    to: '/admin/tracked-apps',
-    section: 'Administración'
-  },
-  {
-    label: 'Tarifas por cliente',
-    to: '/admin/rates',
-    section: 'Administración'
-  },
-  {
-    label: 'Costo por hora',
-    to: '/admin/costs',
-    section: 'Administración'
-  }
-])
-
-const NAV_BY_ROLE: Record<Role, NavItem[]> = {
-  SUPERUSER: ADMIN_NAV,
-  ADMIN: ADMIN_NAV,
-  SUPERVISOR: nav('/supervisor'),
-  OPERATOR: nav('/operator', [], false)
-}
+import { AppNavigation, WorkspaceBrand } from './AppNavigation'
 
 const ROLE_LABEL: Record<Role, string> = {
   SUPERUSER: 'Superusuario',
@@ -86,15 +20,25 @@ const ROLE_LABEL: Record<Role, string> = {
   OPERATOR: 'Operador / Colaborador'
 }
 
-function hideBrokenLogo(
-  e: React.SyntheticEvent<HTMLImageElement>
-) {
-  e.currentTarget.style.display = 'none'
-}
-
 export default function AppLayout() {
   const { profile, logout } = useAuth()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const menu = useRef<HTMLDialogElement>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+
+  useEffect(() => {
+    menu.current?.close()
+  }, [pathname])
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 64rem)')
+    const closeOnDesktop = () => {
+      if (desktop.matches) menu.current?.close()
+    }
+    desktop.addEventListener('change', closeOnDesktop)
+    return () => desktop.removeEventListener('change', closeOnDesktop)
+  }, [])
 
   const [unread, setUnread] = useState(0)
   const [mustChangePassword, setMustChangePassword] = useState(false)
@@ -212,7 +156,6 @@ export default function AppLayout() {
   }
 
   const base = homeRouteForRole(profile.role)
-  const items = NAV_BY_ROLE[profile.role]
   const canCreateTask = can(profile.role, 'tasks.create')
 
   const handleLogout = async () => {
@@ -221,114 +164,101 @@ export default function AppLayout() {
   }
 
   return (
-    <div className="flex min-h-screen max-[860px]:flex-col print:block">
-      <aside className="flex w-[232px] shrink-0 flex-col bg-brand py-[1.1rem] text-white max-[860px]:w-full max-[860px]:flex-row max-[860px]:overflow-x-auto max-[860px]:p-2 print:hidden">
-        <div className="flex items-center gap-[0.65rem] px-[1.2rem] pb-[1.3rem] max-[860px]:hidden">
-          <img
-            src="/logo.png"
-            alt="Logo"
-            className="size-[34px] rounded-lg bg-white p-0.5 object-contain"
-            onError={hideBrokenLogo}
-          />
-          <span className="text-[1.02rem] font-bold">
-            Proyecto Contable
-          </span>
+    <div className="flex min-h-screen bg-canvas print:block">
+      <a href="#contenido-principal" className="fixed top-3 left-3 z-50 -translate-y-[200%] rounded-lg bg-brand px-4 py-2 font-semibold text-white no-underline focus:translate-y-0 print:hidden">
+        Saltar al contenido
+      </a>
+      <aside className="sticky top-0 hidden h-dvh w-[248px] shrink-0 flex-col overflow-y-auto bg-brand text-white lg:flex print:hidden">
+        <div className="px-5 pt-5 pb-4">
+          <WorkspaceBrand to={base} />
         </div>
-
-        <nav className="flex flex-col gap-[0.15rem] max-[860px]:flex-row">
-          {items.map((item, i) => (
-            <React.Fragment key={item.to}>
-              {item.section &&
-                item.section !== items[i - 1]?.section && (
-                  <div className="px-[1.2rem] pt-[1.1rem] pb-[0.35rem] text-[0.68rem] tracking-[0.08em] text-[#8c97c4] uppercase max-[860px]:hidden">
-                    {item.section}
-                  </div>
-                )}
-
-              <NavLink
-                to={item.to}
-                end={item.to === base}
-                className={({ isActive }) =>
-                  `border-0 border-l-[3px] border-solid px-[1.2rem] py-[0.6rem] text-[0.9rem] no-underline hover:bg-white/7 max-[860px]:border-l-0 max-[860px]:border-b-[3px] max-[860px]:px-[0.8rem] max-[860px]:py-2 max-[860px]:whitespace-nowrap ${
-                    isActive ? 'border-accent bg-accent/16 font-semibold text-white' : 'border-transparent text-[#c7cfec]'
-                  }`
-                }
-              >
-                {item.label}
-              </NavLink>
-            </React.Fragment>
-          ))}
-        </nav>
+        <AppNavigation base={base} role={profile.role} />
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-[0.8rem] border-0 border-b border-solid border-border bg-surface px-6 py-[0.7rem] max-[860px]:flex-wrap print:hidden">
-          <span className="rounded-full bg-brand-soft px-[0.65rem] py-1 text-[0.75rem] font-semibold text-brand">
-            {ROLE_LABEL[profile.role]}
-          </span>
+        <header className="sticky top-0 z-30 border-0 border-b border-solid border-border bg-surface print:hidden">
+          <div className="mx-auto flex max-w-[1560px] flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 sm:px-6 lg:justify-start lg:py-3">
+            <div className="flex min-w-0 items-center gap-2 lg:hidden">
+              <button
+                type="button"
+                className="btn btn-ghost inline-flex size-11 shrink-0 items-center justify-center p-0"
+                aria-label="Abrir menú"
+                aria-controls="workspace-mobile-menu"
+                aria-expanded={menuOpen}
+                onClick={() => {
+                  menu.current?.showModal()
+                  setMenuOpen(true)
+                }}
+              >
+                <Menu size={20} aria-hidden="true" />
+              </button>
+              <WorkspaceBrand to={base} />
+            </div>
 
-          <span className="flex-1" />
+            <span className="hidden rounded-full bg-brand-soft px-3 py-1.5 text-xs font-semibold text-brand lg:inline">
+              {ROLE_LABEL[profile.role]}
+            </span>
 
-          <QuickTimer />
+            <div className="order-last flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-border pt-2 lg:order-none lg:ml-auto lg:w-auto lg:justify-start lg:border-t-0 lg:pt-0">
+              <QuickTimer />
+              {canCreateTask && (
+                <Link to={`${base}/tasks?new=1`} className="btn btn-ghost inline-flex min-h-10 items-center gap-1.5 px-3 no-underline">
+                  <Plus size={16} aria-hidden="true" />
+                  Nueva tarea
+                </Link>
+              )}
+            </div>
 
-          {canCreateTask && (
-            <button
-              className="btn btn-ghost btn-sm"
-              onClick={() => navigate(`${base}/tasks?new=1`)}
-            >
-              + Nueva tarea
-            </button>
-          )}
-
-          <button
-            className="relative flex h-9 w-[38px] cursor-pointer items-center justify-center rounded-lg border border-solid border-border bg-white text-brand"
-            onClick={() => navigate(`${base}/notifications`)}
-            aria-label="Notificaciones"
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-              <path d="M13.7 21a2 2 0 0 1-3.4 0" />
-            </svg>
-
-            {unread > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-danger px-1 text-[0.65rem] font-bold text-white">
-                {unread > 9 ? '9+' : unread}
-              </span>
-            )}
-          </button>
-
-          <div
-            className="avatar"
-            title={profile.name}
-          >
-            {initials(profile.name)}
+            <div className="flex items-center gap-1 sm:gap-2">
+              <Link
+                to={`${base}/notifications`}
+                className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-brand hover:bg-brand-soft"
+                aria-label={unread > 0 ? `Notificaciones, ${unread} sin leer` : 'Notificaciones'}
+              >
+                <Bell size={19} aria-hidden="true" />
+                {unread > 0 && (
+                  <span aria-hidden="true" className="absolute top-0.5 right-0.5 grid h-[17px] min-w-[17px] place-items-center rounded-full bg-danger px-0.5 text-[0.65rem] font-bold text-white">
+                    {unread > 9 ? '9+' : unread}
+                  </span>
+                )}
+              </Link>
+              <Link to={`${base}/panel-user`} aria-label="Mi perfil" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-1 text-brand no-underline hover:bg-brand-soft sm:px-2">
+                <span className="avatar" aria-hidden="true">{initials(profile.name)}</span>
+                <span className="hidden max-w-36 truncate text-sm font-semibold xl:inline">{profile.name}</span>
+              </Link>
+              <button type="button" aria-label="Salir" onClick={handleLogout} className="inline-flex min-h-11 min-w-10 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-transparent px-2 text-brand hover:bg-brand-soft">
+                <LogOut size={17} aria-hidden="true" />
+                <span className="hidden text-sm lg:inline">Salir</span>
+              </button>
+            </div>
           </div>
-
-          <span className="text-[0.88rem] font-semibold max-[860px]:hidden">
-            {profile.name}
-          </span>
-
-          <button
-            className="cursor-pointer rounded-lg border border-solid border-border bg-transparent px-[0.9rem] py-[0.4rem] text-[0.85rem]"
-            onClick={handleLogout}
-          >
-            Salir
-          </button>
         </header>
 
-        <main className="min-w-0 flex-1 p-[1.7rem] max-[860px]:p-4 print:p-0">
+        <main id="contenido-principal" tabIndex={-1} className="mx-auto w-full max-w-[1560px] min-w-0 flex-1 scroll-mt-32 px-4 py-6 sm:px-6 lg:px-8 print:p-0">
           <Outlet />
         </main>
       </div>
+
+      <dialog
+        id="workspace-mobile-menu"
+        ref={menu}
+        aria-label="Menú de Siscount"
+        onCancel={() => setMenuOpen(false)}
+        onClose={() => setMenuOpen(false)}
+        onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}
+        className="inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-[min(20rem,calc(100%-1rem))] max-w-none border-0 bg-brand p-0 text-white backdrop:bg-brand/55"
+      >
+        <div className="flex min-h-full flex-col">
+          <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
+            <WorkspaceBrand to={base} onNavigate={() => menu.current?.close()} />
+            <button type="button" autoFocus aria-label="Cerrar menú" className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-white/10 text-white hover:bg-white/18" onClick={() => menu.current?.close()}>
+              <X size={20} aria-hidden="true" />
+            </button>
+          </div>
+          <p className="mx-6 mt-0 mb-4 text-sm text-[#c7cfec]">{ROLE_LABEL[profile.role]}</p>
+          <AppNavigation base={base} role={profile.role} onNavigate={() => menu.current?.close()} />
+        </div>
+      </dialog>
     </div>
   )
 }
