@@ -102,3 +102,10 @@ la empresa entregue esa información.
 Desde la raíz del proyecto, ejecuta `npm ci` para instalar las dependencias
 y `npm run build` para comprobar el código TypeScript y generar la aplicación
 en la carpeta `dist/`.
+
+## Gitflow y versiones
+
+- `main` contiene las versiones etiquetadas y `develop` reúne los cambios de la siguiente versión.
+- Las ramas `feature/*` salen de `develop` y se integran allí con un commit de fusión.
+- Las ramas `release/*` salen de `develop`. Cuando termina la validación, se integran en `main` y `develop`. La etiqueta anotada `vX.Y.Z` se crea sobre el commit de fusión en `main`.
+- Las correcciones urgentes salen de `main` en ramas `hotfix/*` y se integran en `main` y `develop`.
