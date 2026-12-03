@@ -1,44 +1,72 @@
-/* ============================================================
-   Proyecto Contable — estilos globales
-   Color de marca: #010729 (azul marino). Acento claro tomado de
-   los diseños de pantalla (barras / tarjeta destacada).
-   ============================================================ */
-:root {
-  --primary: #010729;
-  --primary-hover: #0b1a55;
-  --primary-soft: #e8ebf5;
-  --accent: #8fc1e6;
-  --accent-soft: #dcecf8;
-  --bg: #f5f7fb;
-  --card: #ffffff;
-  --text: #111a3a;
-  --muted: #6b738c;
-  --border: #e3e7f0;
-  --ok: #059669;
-  --warn: #d97706;
-  --danger: #dc2626;
-  --unread: #3b82f6;
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+/* Durante la migración, la aplicación conserva su propia capa base. */
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@theme inline {
+  --font-sans: var(--font-app);
+  --color-brand: var(--primary);
+  --color-brand-hover: var(--primary-hover);
+  --color-brand-soft: var(--primary-soft);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-canvas: var(--bg);
+  --color-surface: var(--card);
+  --color-foreground: var(--text);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-success: var(--ok);
+  --color-warning: var(--warn);
+  --color-danger: var(--danger);
+  --color-focus: var(--focus);
 }
 
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); }
-h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
-h2 { font-size: 1.05rem; margin: 0 0 .8rem; }
-a { color: inherit; }
-.page-loading { display: flex; align-items: center; justify-content: center; height: 100vh; color: var(--muted); }
+@layer base {
+  :root {
+    --primary: #010729;
+    --primary-hover: #0b1a55;
+    --primary-soft: #e8ebf5;
+    --accent: #8fc1e6;
+    --accent-soft: #dcecf8;
+    --bg: #f5f7fb;
+    --card: #ffffff;
+    --text: #111a3a;
+    --muted: #6b738c;
+    --border: #e3e7f0;
+    --ok: #059669;
+    --warn: #d97706;
+    --danger: #dc2626;
+    --unread: #3b82f6;
+    --focus: #2563eb;
+    --font-app: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family: var(--font-app);
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.05rem; margin: 0 0 .8rem; }
+  a { color: inherit; }
+  select, input, textarea { font-family: inherit; font-size: .88rem; color: var(--text); }
+
+  :where(a[href], button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+}
 
 /* ===== Botones / inputs base ===== */
-.btn { background: var(--primary); color: #fff; border: 1px solid var(--primary); padding: .55rem 1rem; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: .88rem; }
-.btn:hover { background: var(--primary-hover); }
-.btn:disabled { opacity: .5; cursor: not-allowed; }
-.btn-ghost { background: #fff; color: var(--text); border: 1px solid var(--border); }
-.btn-ghost:hover { background: var(--primary-soft); }
-.btn-danger { background: var(--danger); border-color: var(--danger); }
-.btn-sm { padding: .35rem .7rem; font-size: .8rem; }
-select, input, textarea { font-family: inherit; font-size: .88rem; color: var(--text); }
-.field, .inline-form input, .inline-form select, .inline-form textarea, .toolbar select, .toolbar input, .config-panel select, .config-panel input[type="text"] {
-  padding: .55rem .65rem; border: 1px solid var(--border); border-radius: 8px; background: #fff;
+@layer components {
+  .btn { background: var(--primary); color: #fff; border: 1px solid var(--primary); padding: .55rem 1rem; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: .88rem; }
+  .btn:hover { background: var(--primary-hover); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn-ghost { background: #fff; color: var(--text); border: 1px solid var(--border); }
+  .btn-ghost:hover { background: var(--primary-soft); }
+  .btn-danger { background: var(--danger); border-color: var(--danger); }
+  .btn-sm { padding: .35rem .7rem; font-size: .8rem; }
+  .field, .inline-form input, .inline-form select, .inline-form textarea, .toolbar select, .toolbar input, .config-panel select, .config-panel input[type="text"] {
+    padding: .55rem .65rem; border: 1px solid var(--border); border-radius: 8px; background: #fff;
+  }
 }
 .muted { color: var(--muted); }
 .module-note { color: var(--muted); font-size: .85rem; }
@@ -125,9 +153,11 @@ select, input, textarea { font-family: inherit; font-size: .88rem; color: var(--
 .semaphore.red { background: var(--danger); }
 
 /* ===== Tarjetas / paneles ===== */
-.card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.1rem 1.2rem; }
-.card h2 { display: flex; justify-content: space-between; align-items: baseline; }
-.card h2 small { font-weight: 400; color: var(--muted); font-size: .75rem; }
+@layer components {
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.1rem 1.2rem; }
+  .card h2 { display: flex; justify-content: space-between; align-items: baseline; }
+  .card h2 small { font-weight: 400; color: var(--muted); font-size: .75rem; }
+}
 
 /* ===== Barras ===== */
 .bar-row { display: grid; grid-template-columns: 110px 1fr 64px; gap: .7rem; align-items: center; font-size: .85rem; margin-bottom: .55rem; }

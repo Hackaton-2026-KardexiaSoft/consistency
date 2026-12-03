@@ -35,7 +35,7 @@ function RootRedirect() {
   const { profile, loading } = useAuth()
 
   if (loading) {
-    return <div className="page-loading">Cargando…</div>
+    return <div className="flex h-screen items-center justify-center text-muted">Cargando…</div>
   }
 
   return <Navigate to={homeRouteForRole(profile?.role)} replace />
