@@ -13,7 +13,7 @@ interface Props {
 export function ProtectedRoute({ allowedRoles, children }: Props) {
   const { firebaseUser, profile, loading } = useAuth()
 
-  if (loading) return <div className="page-loading">Cargando…</div>
+  if (loading) return <div className="flex h-screen items-center justify-center text-muted">Cargando…</div>
 
   if (!firebaseUser || !profile) {
     return <Navigate to="/login" replace />

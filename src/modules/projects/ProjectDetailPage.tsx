@@ -44,25 +44,25 @@ export default function ProjectDetailPage() {
 
   if (!profile) return null
   const base = homeRouteForRole(profile.role)
-  const back = <Link className="back-link" to={`${base}/projects`}>← Volver a proyectos</Link>
+  const back = <Link className="mb-[0.6rem] inline-block text-[0.82rem] text-muted no-underline print:hidden" to={`${base}/projects`}>← Volver a proyectos</Link>
 
-  if (project === undefined) return <div className="module-page">{back}<p>Cargando…</p></div>
-  if (project === null) return <div className="module-page">{back}<p>El proyecto no existe o no tienes acceso a él.</p></div>
+  if (project === undefined) return <div className="min-w-0">{back}<p>Cargando…</p></div>
+  if (project === null) return <div className="min-w-0">{back}<p>El proyecto no existe o no tienes acceso a él.</p></div>
 
   const userName = (id: string) => (id ? users.find((u) => u.id === id)?.name ?? '—' : 'Sin asignar')
   const sortedTasks = [...tasks].sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'))
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       {back}
-      <div className="task-header">
+      <div className="flex flex-wrap items-center gap-[0.7rem] [&_h1]:m-0">
         <h1>{project.name}</h1>
         <span className={'status-pill status-' + project.status.toLowerCase()}>{PROJECT_STATUS_LABEL[project.status]}</span>
       </div>
-      <p className="page-subtitle">
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">
         {client?.name ?? '—'} · Supervisor: {userName(project.supervisorId)} · {project.startDate || 'sin inicio'} → {project.endDate || 'sin fin'}
       </p>
-      {project.description && <p style={{ marginTop: 0 }}>{project.description}</p>}
+      {project.description && <p className="mt-0">{project.description}</p>}
 
       <div className="stats-grid">
         <div className="stat-card">
@@ -85,31 +85,33 @@ export default function ProjectDetailPage() {
       <div className="card">
         <h2>Tareas del proyecto <small>{tasks.length}</small></h2>
         {sortedTasks.length === 0 ? (
-          <p className="module-note">Este proyecto todavía no tiene tareas.</p>
+          <p className="text-[0.85rem] text-muted">Este proyecto todavía no tiene tareas.</p>
         ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Tarea</th><th>Responsable</th><th>Estado</th><th>Prioridad</th><th>Vence</th>
-                <th className="num">Horas</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sortedTasks.map((t) => (
-                <tr key={t.id}>
-                  <td><Link to={`${base}/tasks/${t.id}`}>{t.title}</Link></td>
-                  <td>{userName(t.assignedUserId)}</td>
-                  <td>{TASK_STATUS_LABEL[t.status]}</td>
-                  <td>{PRIORITY_LABEL[t.priority]}</td>
-                  <td className={isOverdue(t) ? 'overdue' : ''}>{t.dueDate || '—'}</td>
-                  <td className="num">
-                    {formatHours(perTask.get(t.id) ?? 0)}
-                    {!!t.estimatedHours && <small className="muted"> / {t.estimatedHours} h</small>}
-                  </td>
+          <div className="min-w-0 overflow-x-auto print:overflow-visible">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Tarea</th><th>Responsable</th><th>Estado</th><th>Prioridad</th><th>Vence</th>
+                  <th className="num">Horas</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sortedTasks.map((t) => (
+                  <tr key={t.id}>
+                    <td><Link to={`${base}/tasks/${t.id}`}>{t.title}</Link></td>
+                    <td>{userName(t.assignedUserId)}</td>
+                    <td>{TASK_STATUS_LABEL[t.status]}</td>
+                    <td>{PRIORITY_LABEL[t.priority]}</td>
+                    <td className={isOverdue(t) ? 'overdue' : ''}>{t.dueDate || '—'}</td>
+                    <td className="num">
+                      {formatHours(perTask.get(t.id) ?? 0)}
+                      {!!t.estimatedHours && <small className="text-muted"> / {t.estimatedHours} h</small>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

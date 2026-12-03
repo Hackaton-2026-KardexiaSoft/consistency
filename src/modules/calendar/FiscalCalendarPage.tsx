@@ -14,6 +14,7 @@ import { useNavigate } from 'react-router-dom'
 import { db } from '../../firebase/config'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import type { Task, Obligation, Project } from '../../models'
+import 'react-big-calendar/lib/css/react-big-calendar.css'
 
 import {
   useSemaphoreSettings,
@@ -22,7 +23,6 @@ import {
   type SemaphoreSettings,
 } from './semaphoreSettings'
 
-import 'react-big-calendar/lib/css/react-big-calendar.css'
 
 const locales = { es }
 
@@ -335,10 +335,10 @@ export default function FiscalCalendarPage() {
   })
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Calendario fiscal</h1>
 
-      <p className="module-note">
+      <p className="text-[0.85rem] text-muted">
         Consulta las fechas de tareas, obligaciones fiscales y
         proyectos registrados en el sistema.
       </p>
@@ -347,9 +347,8 @@ export default function FiscalCalendarPage() {
 
       {canConfigure && (
         <form
-          className="inline-form form-grid"
+          className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] mb-4"
           onSubmit={handleSaveSettings}
-          style={{ marginBottom: '1rem' }}
         >
           <strong>Configurar semáforo</strong>
           <label>
@@ -388,8 +387,7 @@ export default function FiscalCalendarPage() {
       )}
 
       <div
-        className="inline-form"
-        style={{ marginBottom: '1rem' }}
+        className="inline-form mb-4"
       >
         <label htmlFor="calendar-filter">
           Mostrar:
@@ -409,52 +407,48 @@ export default function FiscalCalendarPage() {
         </select>
       </div>
 
-      <p style={{ marginBottom: '1rem' }}>
+      <p className="mb-4">
         <strong>Semáforo:</strong>{' '}
-        <span style={{ color: '#16a34a' }}>● Verde</span>
+        <span className="text-[#16a34a]">● Verde</span>
         {' · '}
-        <span style={{ color: '#eab308' }}>● Próximo</span>
+        <span className="text-[#eab308]">● Próximo</span>
         {' · '}
-        <span style={{ color: '#dc2626' }}>● Vencido</span>
+        <span className="text-danger">● Vencido</span>
         {' · '}
-        <span style={{ color: '#2563eb' }}>● Proyecto activo</span>
+        <span className="text-focus">● Proyecto activo</span>
       </p>
 
       {loading && <p>Cargando eventos...</p>}
       {error && <p role="alert">{error}</p>}
 
       <div
-        style={{
-          background: 'var(--card, #fff)',
-          padding: '1rem',
-          borderRadius: '8px',
-          minHeight: '650px',
-        }}
+        className="min-h-[650px] overflow-x-auto rounded-lg bg-surface p-4"
       >
-        <Calendar<FiscalEvent>
-          localizer={localizer}
-          events={visibleEvents}
-          startAccessor="start"
-          endAccessor="end"
-          date={date}
-          onNavigate={setDate}
-          view={view}
-          onView={setView}
-          views={[Views.MONTH, Views.WEEK, Views.DAY]}
-          messages={messages}
-          culture="es"
-          popup
-          selectable={false}
-          style={{ height: 620 }}
-          eventPropGetter={eventStyle}
-          onSelectEvent={handleSelectEvent}
-          tooltipAccessor={(event) =>
-            `${event.title} — ${event.status}`
-          }
-        />
+        <div className="h-155 min-w-[560px]">
+          <Calendar<FiscalEvent>
+            localizer={localizer}
+            events={visibleEvents}
+            startAccessor="start"
+            endAccessor="end"
+            date={date}
+            onNavigate={setDate}
+            view={view}
+            onView={setView}
+            views={[Views.MONTH, Views.WEEK, Views.DAY]}
+            messages={messages}
+            culture="es"
+            popup
+            selectable={false}
+            eventPropGetter={eventStyle}
+            onSelectEvent={handleSelectEvent}
+            tooltipAccessor={(event) =>
+              `${event.title} — ${event.status}`
+            }
+          />
+        </div>
       </div>
 
-      <p className="module-note">
+      <p className="text-[0.85rem] text-muted">
         {visibleEvents.length} eventos disponibles.
         Los cambios guardados en Firestore se reflejan
         automáticamente en el calendario.

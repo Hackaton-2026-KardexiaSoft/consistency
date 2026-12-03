@@ -95,74 +95,65 @@ export default function PanelUser({ isForced = false, onSuccessChange }: PanelUs
   };
 
   return (
-    <div style={{ background: '#fff', padding: '25px', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
+    <div className="bg-white p-[25px] rounded-[8px] shadow-[0_4px_12px_rgba(0,0,0,0.1)]">
       <h2>Cambio de Contraseña</h2>
       {isForced && (
-        <p style={{ color: '#d9534f', fontSize: '14px', marginBottom: '15px' }}>
+        <p className="text-[#d9534f] text-[14px] mb-[15px]">
           Por motivos de seguridad y políticas de la plataforma, debes cambiar tu contraseña temporal para continuar.
         </p>
       )}
 
-      {error && <div style={{ background: '#f8d7da', color: '#721c24', padding: '10px', borderRadius: '4px', marginBottom: '15px' }}>{error}</div>}
-      {success && <div style={{ background: '#d4edda', color: '#155724', padding: '10px', borderRadius: '4px', marginBottom: '15px' }}>{success}</div>}
+      {error && <div className="bg-[#f8d7da] text-[#721c24] p-2.5 rounded-[4px] mb-[15px]">{error}</div>}
+      {success && <div className="bg-[#d4edda] text-[#155724] p-2.5 rounded-[4px] mb-[15px]">{success}</div>}
 
       <form onSubmit={handlePasswordChange}>
-        <div style={{ marginBottom: '15px' }}>
-          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 500 }}>Contraseña Actual:</label>
+        <div className="mb-[15px]">
+          <label className="block mb-[5px] font-medium">Contraseña Actual:</label>
           <input
             type="password"
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
             required
-            style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }}
+            className="w-full p-2 rounded-[4px] border border-solid border-[#ccc]"
           />
         </div>
 
-        <div style={{ marginBottom: '15px' }}>
-          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 500 }}>Nueva Contraseña:</label>
+        <div className="mb-[15px]">
+          <label className="block mb-[5px] font-medium">Nueva Contraseña:</label>
           <input
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             required
-            style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }}
+            className="w-full p-2 rounded-[4px] border border-solid border-[#ccc]"
           />
           
           {/* Indicadores visuales de seguridad en tiempo real */}
-          <div style={{ fontSize: '12px', marginTop: '8px', background: '#f9f9f9', padding: '10px', borderRadius: '4px' }}>
-            <span style={{ fontWeight: 'bold', display: 'block', marginBottom: '4px' }}>Requisitos de seguridad:</span>
-            <div style={{ color: passwordCriteria.length ? 'green' : '#666' }}>✓ Mínimo 8 caracteres</div>
-            <div style={{ color: passwordCriteria.uppercase ? 'green' : '#666' }}>✓ Al menos una letra mayúscula (A-Z)</div>
-            <div style={{ color: passwordCriteria.lowercase ? 'green' : '#666' }}>✓ Al menos una letra minúscula (a-z)</div>
-            <div style={{ color: passwordCriteria.number ? 'green' : '#666' }}>✓ Al menos un número (0-9)</div>
-            <div style={{ color: passwordCriteria.specialChar ? 'green' : '#666' }}>✓ Al menos un carácter especial (@$!%*?&)</div>
+          <div className="text-[12px] mt-2 bg-[#f9f9f9] p-2.5 rounded-[4px]">
+            <span className="font-bold block mb-1">Requisitos de seguridad:</span>
+            <div className={passwordCriteria.length ? 'text-success-ink' : 'text-muted'}>✓ Mínimo 8 caracteres</div>
+            <div className={passwordCriteria.uppercase ? 'text-success-ink' : 'text-muted'}>✓ Al menos una letra mayúscula (A-Z)</div>
+            <div className={passwordCriteria.lowercase ? 'text-success-ink' : 'text-muted'}>✓ Al menos una letra minúscula (a-z)</div>
+            <div className={passwordCriteria.number ? 'text-success-ink' : 'text-muted'}>✓ Al menos un número (0-9)</div>
+            <div className={passwordCriteria.specialChar ? 'text-success-ink' : 'text-muted'}>✓ Al menos un carácter especial (@$!%*?&)</div>
           </div>
         </div>
 
-        <div style={{ marginBottom: '20px' }}>
-          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 500 }}>Confirmar Nueva Contraseña:</label>
+        <div className="mb-5">
+          <label className="block mb-[5px] font-medium">Confirmar Nueva Contraseña:</label>
           <input
             type="password"
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             required
-            style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid #ccc' }}
+            className="w-full p-2 rounded-[4px] border border-solid border-[#ccc]"
           />
         </div>
 
         <button
           type="submit"
           disabled={loading || !isPasswordSecure}
-          style={{
-            width: '100%',
-            padding: '10px',
-            background: isPasswordSecure ? '#007bff' : '#ccc',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            fontWeight: 'bold',
-            cursor: isPasswordSecure ? 'pointer' : 'not-allowed'
-          }}
+          className="btn w-full border-0 p-2.5 font-bold"
         >
           {loading ? 'Actualizando...' : 'Guardar Nueva Contraseña'}
         </button>

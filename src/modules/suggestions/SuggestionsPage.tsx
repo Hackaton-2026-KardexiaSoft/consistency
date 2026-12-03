@@ -58,9 +58,9 @@ export default function SuggestionsPage() {
   const sumSeconds = (st: SuggestionStatus) => byStatus(st).reduce((n, s) => n + s.duration, 0)
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Sugerencias de horas</h1>
-      <p className="page-subtitle">Bloques de trabajo armados con lo que capturó la extensión · solo tú ves las tuyas</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Bloques de trabajo armados con lo que capturó la extensión · solo tú ves las tuyas</p>
 
       {notice && (
         <div className="alert alert-success">
@@ -73,22 +73,22 @@ export default function SuggestionsPage() {
         <div className="stat-card"><span className="stat-label">Aprobadas</span><span className="stat-value">{byStatus('APPROVED').length}</span><span className="stat-sub">{fmtDur(sumSeconds('APPROVED'))} registradas</span></div>
       </div>
 
-      <div className="tabs">
+      <div className="mb-4 flex flex-wrap gap-[0.4rem]">
         {TABS.map((t) => (
-          <button key={t} className={'tab' + (tab === t ? ' active' : '')} onClick={() => { setTab(t); setNotice(null) }}>
+          <button key={t} aria-pressed={tab === t} className="btn btn-ghost text-[0.85rem] font-normal aria-pressed:border-brand aria-pressed:bg-brand aria-pressed:text-white aria-pressed:hover:bg-brand-hover" onClick={() => { setTab(t); setNotice(null) }}>
             {TAB_LABEL[t]} ({byStatus(t).length})
           </button>
         ))}
       </div>
 
       {loading ? <p>Cargando…</p> : visible.length === 0 ? (
-        <div className="empty-state">
+        <div className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-muted">
           {tab === 'PENDING'
             ? <>Aún no tienes sugerencias pendientes. Ve al <Link to={`${base}/activities`}>Historial de actividades</Link> y usa «Sugerir horas del día» o selecciona actividades.</>
             : tab === 'APPROVED' ? 'Todavía no has aprobado ninguna sugerencia.' : 'No has rechazado ninguna sugerencia.'}
         </div>
       ) : (
-        <div className="stack">
+        <div className="flex flex-col gap-[1.1rem]">
           {visible.map((s) => <SuggestionCard key={s.id} s={s} lists={lists} base={base} onNotice={setNotice} />)}
         </div>
       )}
@@ -159,28 +159,28 @@ function SuggestionCard({ s, lists, base, onNotice }: { s: TimeSuggestion; lists
   }
 
   return (
-    <div className="card suggestion-card">
-      <div className="suggestion-head">
+    <div className="card [&_summary]:cursor-pointer [&_summary]:text-[0.85rem] [&_summary]:font-semibold [&_summary]:text-brand">
+      <div className="flex flex-wrap items-baseline justify-between gap-4">
         <div>
           <strong>{new Date(s.startTime).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}</strong>
-          <span className="muted"> · {fmtTime(s.startTime)} – {fmtTime(s.endTime)}</span>
+          <span className="text-muted"> · {fmtTime(s.startTime)} – {fmtTime(s.endTime)}</span>
         </div>
-        <div className="suggestion-total">{fmtDur(s.duration)}</div>
+        <div className="text-[1.4rem] font-bold whitespace-nowrap text-brand">{fmtDur(s.duration)}</div>
       </div>
-      <div className="chips-row" style={{ margin: '.5rem 0' }}>
+      <div className="mb-4 flex flex-wrap items-center gap-[0.4rem] text-[0.85rem] my-2 mx-0">
         <span className={'pill ' + STATUS_PILL[s.status]}>{STATUS_LABEL[s.status]}</span>
-        {names.map((n) => <span key={n} className="chip-btn" style={{ cursor: 'default' }}>{n}</span>)}
+        {names.map((n) => <span key={n} className="chip-btn cursor-default">{n}</span>)}
       </div>
 
       {mode === 'edit' ? (
-        <div className="suggestion-edit">
-          <div className="inline-form form-grid" style={{ border: 'none', padding: 0, marginBottom: '.6rem' }}>
+        <div className="mt-[0.4rem]">
+          <div className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] border-0 p-0 mb-[0.6rem]">
             <ActivityPicker clients={lists.clients} projects={lists.projects} tasks={lists.tasks} value={pick} onChange={setPick} />
           </div>
           <label className="form-field"><span>Descripción</span>
             <input value={description} onChange={(e) => setDescription(e.target.value)} />
           </label>
-          <div className="form-grid" style={{ marginTop: '.6rem' }}>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] mt-[0.6rem]">
             <label className="form-field"><span>Fecha</span>
               <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
             </label>
@@ -191,33 +191,33 @@ function SuggestionCard({ s, lists, base, onNotice }: { s: TimeSuggestion; lists
               <input type="number" min={0} max={59} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} aria-label="Minutos" />
             </label>
           </div>
-          {error && <div className="alert alert-error" style={{ marginTop: '.7rem' }}>{error}</div>}
-          <div className="suggestion-actions">
+          {error && <div className="alert alert-error mt-[0.7rem]">{error}</div>}
+          <div className="mt-[0.8rem] flex flex-wrap gap-2">
             <button className="btn btn-sm" disabled={busy} onClick={save}>Guardar cambios</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setMode('view')}>Cancelar</button>
           </div>
         </div>
       ) : (
         <>
-          <p className="module-note" style={{ margin: '.2rem 0' }}>
+          <p className="text-[0.85rem] text-muted my-[0.2rem] mx-0">
             Cliente: <strong>{client?.name ?? 'por asignar'}</strong>
             {project && <> · Proyecto: <strong>{project.name}</strong></>}
             {task && <> · Tarea: <strong>{task.title}</strong></>}
             {' '}· {s.activityIds.length} actividad(es)
           </p>
-          {s.description && <p style={{ margin: '.2rem 0', fontSize: '.9rem' }}>{s.description}</p>}
-          {s.status === 'DISCARDED' && <p className="module-note" style={{ margin: '.2rem 0' }}>Motivo del rechazo: <em>{s.rejectReason}</em></p>}
-          {s.status === 'APPROVED' && <p className="module-note" style={{ margin: '.2rem 0' }}>Ya forma parte de tu <Link to={`${base}/time-tracker`}>registro de tiempos</Link>.</p>}
+          {s.description && <p className="my-[0.2rem] mx-0 text-[0.9rem]">{s.description}</p>}
+          {s.status === 'DISCARDED' && <p className="text-[0.85rem] text-muted my-[0.2rem] mx-0">Motivo del rechazo: <em>{s.rejectReason}</em></p>}
+          {s.status === 'APPROVED' && <p className="text-[0.85rem] text-muted my-[0.2rem] mx-0">Ya forma parte de tu <Link to={`${base}/time-tracker`}>registro de tiempos</Link>.</p>}
         </>
       )}
 
       {mode === 'reject' && (
-        <div className="suggestion-edit" style={{ marginTop: '.6rem' }}>
+        <div className="mt-[0.6rem]">
           <label className="form-field"><span>Motivo del rechazo</span>
             <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej. fue trabajo personal" />
           </label>
-          {error && <div className="alert alert-error" style={{ marginTop: '.7rem' }}>{error}</div>}
-          <div className="suggestion-actions">
+          {error && <div className="alert alert-error mt-[0.7rem]">{error}</div>}
+          <div className="mt-[0.8rem] flex flex-wrap gap-2">
             <button className="btn btn-danger btn-sm" disabled={busy} onClick={reject}>Rechazar sugerencia</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setMode('view'); setError(null) }}>Cancelar</button>
           </div>
@@ -226,25 +226,27 @@ function SuggestionCard({ s, lists, base, onNotice }: { s: TimeSuggestion; lists
 
       <details>
         <summary>Ver actividades</summary>
-        <table className="report-table" style={{ marginTop: '.5rem' }}>
-          <tbody>
-            {acts.map((a) => (
-              <tr key={a.id}>
-                <td>{fmtTime(a.startTime)}</td>
-                <td>{appNameOf(a.domain, lists.apps)}</td>
-                <td>{a.title}</td>
-                <td className="num">{fmtDur(a.duration)}</td>
-              </tr>
-            ))}
-            {acts.length < s.activityIds.length && <tr><td colSpan={4} className="muted">Hay actividades de esta sugerencia que ya no existen.</td></tr>}
-          </tbody>
-        </table>
+        <div className="min-w-0 overflow-x-auto print:overflow-visible">
+          <table className="report-table mt-2">
+            <tbody>
+              {acts.map((a) => (
+                <tr key={a.id}>
+                  <td>{fmtTime(a.startTime)}</td>
+                  <td>{appNameOf(a.domain, lists.apps)}</td>
+                  <td>{a.title}</td>
+                  <td className="num">{fmtDur(a.duration)}</td>
+                </tr>
+              ))}
+              {acts.length < s.activityIds.length && <tr><td colSpan={4} className="text-muted">Hay actividades de esta sugerencia que ya no existen.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       </details>
 
       {pending && mode === 'view' && (
         <>
-          {error && <div className="alert alert-error" style={{ marginTop: '.7rem' }}>{error}</div>}
-          <div className="suggestion-actions">
+          {error && <div className="alert alert-error mt-[0.7rem]">{error}</div>}
+          <div className="mt-[0.8rem] flex flex-wrap gap-2">
             <button className="btn btn-sm" disabled={busy} onClick={approve}>Aprobar</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={openEdit}>Editar</button>
             <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setError(null); setMode('reject') }}>Rechazar</button>

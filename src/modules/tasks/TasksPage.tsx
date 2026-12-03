@@ -14,7 +14,20 @@ import { can } from '../../services/permissions'
 import {
   Task, TaskStatus, TaskPriority, Project, Client
 } from '../../models'
-import './tasksPage.css'
+import { taskCard, taskCardTitle, taskCardMeta, taskFeedback, taskDeadline, taskDeadlineTone } from './taskStyles'
+
+const taskPanel = 'mt-5 mb-7 rounded-[14px] border border-solid border-slate-200 bg-white p-[30px] shadow-[0_8px_28px_rgba(15,23,42,0.055)] max-[700px]:px-4 max-[700px]:py-5'
+const taskHeading = 'mb-[26px] flex items-center justify-between gap-4 border-0 border-b border-solid border-slate-200 pb-5 [&_h2]:mx-0 [&_h2]:mt-0 [&_h2]:mb-[5px] [&_h2]:text-[22px] [&_h2]:font-bold [&_h2]:tracking-[-0.4px] [&_h2]:text-[#172b4d] [&_p]:m-0 [&_p]:text-[13px] [&_p]:leading-[1.6] [&_p]:text-slate-500'
+const taskField = 'flex min-w-0 flex-col gap-[7px] [&>label]:mb-0.5 [&>label]:text-[13px] [&>label]:font-[650] [&>label]:text-slate-700'
+const taskControl = 'w-full min-w-0 rounded-[9px] border border-solid border-slate-300 bg-white px-3.5 py-3 text-[14px] text-slate-800 transition-[border-color,box-shadow] duration-[180ms] focus:border-slate-500 focus:ring-[3px] focus:ring-slate-500/15 aria-invalid:border-danger aria-invalid:focus:border-danger'
+const taskInput = `${taskControl} min-h-11`
+const priorityChoice = 'inline-flex min-h-[44px] min-w-[105px] flex-1 cursor-pointer items-center justify-center gap-[9px] rounded-[9px] border border-solid border-slate-200 bg-white px-3.5 py-2.5 text-[13px] font-semibold text-slate-700 transition-[background-color,border-color,transform] duration-[180ms] hover:-translate-y-px aria-pressed:border-2 max-[700px]:w-full'
+const priorityChoiceTone = {
+  LOW: 'aria-pressed:border-green-600 aria-pressed:bg-green-50',
+  MEDIUM: 'aria-pressed:border-amber-600 aria-pressed:bg-amber-50',
+  HIGH: 'aria-pressed:border-danger aria-pressed:bg-red-50',
+}
+const priorityDot = { LOW: 'bg-green-600', MEDIUM: 'bg-amber-600', HIGH: 'bg-danger' }
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   PENDING: 'Pendiente',
@@ -58,7 +71,7 @@ export function isOverdue(t: Task): boolean {
     t.dueDate < localToday()
 }
 
-function getTrafficLight(t: Task) {
+function getTrafficLight(t: Task): { label: string; level: keyof typeof taskDeadlineTone } {
   if (t.status === 'COMPLETED') {
     return { label: 'Completada', level: 'completed' }
   }
@@ -240,17 +253,21 @@ export default function TasksPage({
     closeForm()
   }
 
+  const requestedStatus = params.get('estado')
+  const statusFilter = requestedStatus === 'activas' || requestedStatus === 'vencidas' ? requestedStatus : ''
   const visible = tasks
     .filter(t => !onlyMine || t.assignedUserId === profile.id)
     .filter(t => !assignee || t.assignedUserId === assignee)
+    .filter(t => statusFilter !== 'vencidas' || isOverdue(t))
+    .filter(t => statusFilter !== 'activas' || t.status !== 'COMPLETED')
     .filter(t => t.title.toLowerCase().includes(search.trim().toLowerCase()))
 
   return (
-    <div className="module-page tasks-enhanced">
-      <div className="tasks-heading">
+    <div className="min-w-0">
+      <div>
         <div>
           <h1>Tablero de tareas</h1>
-          <p className="page-subtitle">
+          <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">
             {onlyMine
               ? 'Las tareas que tienes asignadas'
               : 'Gestiona y supervisa las tareas del despacho'}
@@ -265,6 +282,17 @@ export default function TasksPage({
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
+
+        <select aria-label="Filtrar por estado de la tarea" value={statusFilter} onChange={e => {
+          const next = new URLSearchParams(params)
+          if (e.target.value) next.set('estado', e.target.value)
+          else next.delete('estado')
+          setParams(next, { replace: true })
+        }}>
+          <option value="">Todos los estados</option>
+          <option value="activas">Tareas activas</option>
+          <option value="vencidas">Tareas vencidas</option>
+        </select>
 
         {!onlyMine && (
           <select
@@ -282,7 +310,7 @@ export default function TasksPage({
         {canCreate && (
           <button
             type="button"
-            className="btn push-right"
+            className="btn ml-auto inline-flex items-center justify-center gap-2"
             disabled={saving}
             onClick={() => showForm ? closeForm() : setShowForm(true)}
           >
@@ -293,19 +321,19 @@ export default function TasksPage({
       </div>
 
       {feedback && (
-        <div className="task-feedback" role="status">{feedback}</div>
+        <div className={taskFeedback} role="status">{feedback}</div>
       )}
 
       {showForm && canCreate && (
-        <form className="task-create-panel" onSubmit={handleSubmit} noValidate>
-          <div className="task-form-heading">
+        <form className={taskPanel} onSubmit={handleSubmit} noValidate>
+          <div className={taskHeading}>
             <div>
               <h2>Nueva tarea</h2>
               <p>Completa la información para registrar una tarea.</p>
             </div>
             <button
               type="button"
-              className="task-close"
+              className="inline-flex size-[34px] cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-1 text-slate-500 hover:bg-slate-100"
               onClick={closeForm}
               disabled={saving}
               aria-label="Cerrar formulario"
@@ -314,11 +342,12 @@ export default function TasksPage({
             </button>
           </div>
 
-          <div className="task-form-fields">
-            <div className="task-field">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-[23px] max-[700px]:grid-cols-1 max-[700px]:gap-[18px]">
+            <div className={taskField}>
               <label htmlFor="task-project">Proyecto *</label>
               <select
                 id="task-project"
+                className={taskInput}
                 value={form.projectId}
                 aria-invalid={!!errors.projectId}
                 onChange={e => updateForm('projectId', e.target.value)}
@@ -330,13 +359,14 @@ export default function TasksPage({
                   </option>
                 ))}
               </select>
-              {errors.projectId && <small className="task-error">{errors.projectId}</small>}
+              {errors.projectId && <small className="text-[12px] text-red-700">{errors.projectId}</small>}
             </div>
 
-            <div className="task-field">
+            <div className={taskField}>
               <label htmlFor="task-assignee">Responsable</label>
               <select
                 id="task-assignee"
+                className={taskInput}
                 value={form.assignedUserId}
                 aria-invalid={!!errors.assignedUserId}
                 onChange={e => updateForm('assignedUserId', e.target.value)}
@@ -346,61 +376,64 @@ export default function TasksPage({
                   <option key={u.id} value={u.id}>{u.name}</option>
                 ))}
               </select>
-              {errors.assignedUserId && <small className="task-error">{errors.assignedUserId}</small>}
+              {errors.assignedUserId && <small className="text-[12px] text-red-700">{errors.assignedUserId}</small>}
             </div>
 
-            <div className="task-field task-full">
+            <div className={`${taskField} col-span-full`}>
               <label htmlFor="task-title">Título de la tarea *</label>
               <input
                 id="task-title"
+                className={taskInput}
                 maxLength={120}
                 placeholder="Ej. Preparar declaración mensual"
                 value={form.title}
                 aria-invalid={!!errors.title}
                 onChange={e => updateForm('title', e.target.value)}
               />
-              {errors.title && <small className="task-error">{errors.title}</small>}
+              {errors.title && <small className="text-[12px] text-red-700">{errors.title}</small>}
             </div>
 
-            <div className="task-field task-full">
+            <div className={`${taskField} col-span-full`}>
               <label>Prioridad de la tarea</label>
-              <div className="task-priority-options">
+              <div className="flex flex-wrap gap-3 max-[700px]:flex-col">
                 {(['LOW', 'MEDIUM', 'HIGH'] as TaskPriority[]).map(priority => (
                   <button
                     key={priority}
                     type="button"
                     aria-pressed={form.priority === priority}
-                    className={`task-priority-choice task-priority-${priority.toLowerCase()} ${form.priority === priority ? 'selected' : ''}`}
+                    className={`${priorityChoice} ${priorityChoiceTone[priority]}`}
                     onClick={() => updateForm('priority', priority)}
                   >
-                    <span className="task-priority-dot" />
+                    <span className={`size-[9px] rounded-full ${priorityDot[priority]}`} />
                     {PRIORITY_LABEL[priority]}
                     {form.priority === priority && <CheckCircle2 size={15} />}
                   </button>
                 ))}
               </div>
-              <small className="task-help">
+              <small className="text-[12px] text-slate-500">
                 La prioridad indica la importancia de la tarea, no su vencimiento.
               </small>
             </div>
 
-            <div className="task-field">
+            <div className={taskField}>
               <label htmlFor="task-due">Fecha límite *</label>
               <input
                 id="task-due"
+                className={taskInput}
                 type="date"
                 min={localToday()}
                 value={form.dueDate}
                 aria-invalid={!!errors.dueDate}
                 onChange={e => updateForm('dueDate', e.target.value)}
               />
-              {errors.dueDate && <small className="task-error">{errors.dueDate}</small>}
+              {errors.dueDate && <small className="text-[12px] text-red-700">{errors.dueDate}</small>}
             </div>
 
-            <div className="task-field">
+            <div className={taskField}>
               <label htmlFor="task-hours">Horas estimadas</label>
               <input
                 id="task-hours"
+                className={taskInput}
                 type="number"
                 min="0"
                 step="0.5"
@@ -409,13 +442,14 @@ export default function TasksPage({
                 aria-invalid={!!errors.estimatedHours}
                 onChange={e => updateForm('estimatedHours', e.target.value)}
               />
-              {errors.estimatedHours && <small className="task-error">{errors.estimatedHours}</small>}
+              {errors.estimatedHours && <small className="text-[12px] text-red-700">{errors.estimatedHours}</small>}
             </div>
 
-            <div className="task-field task-full">
+            <div className={`${taskField} col-span-full`}>
               <label htmlFor="task-description">Descripción</label>
               <textarea
                 id="task-description"
+                className={`${taskControl} min-h-[115px] resize-y leading-[1.6]`}
                 rows={4}
                 placeholder="Describe las actividades que deben realizarse..."
                 value={form.description}
@@ -424,12 +458,12 @@ export default function TasksPage({
             </div>
           </div>
 
-          <div className="task-form-footer">
-            <span>* Campos obligatorios</span>
-            <div className="task-form-actions">
+          <div className="mt-[30px] flex items-center justify-between gap-4 border-0 border-t border-solid border-slate-200 pt-[22px] max-[700px]:flex-col max-[700px]:items-stretch">
+            <span className="text-[12px] text-slate-500">* Campos obligatorios</span>
+            <div className="flex gap-3 max-[700px]:w-full max-[700px]:justify-end [&>button]:min-h-[43px] [&>button]:rounded-[9px] [&>button]:px-[22px] [&>button]:py-[11px] [&>button]:font-semibold max-[700px]:[&>button]:flex-1">
               <button
                 type="button"
-                className="task-secondary-btn"
+                className="cursor-pointer border border-solid border-slate-300 bg-white text-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
                 onClick={closeForm}
                 disabled={saving}
               >
@@ -447,8 +481,8 @@ export default function TasksPage({
       {loading ? (
         <p>Cargando tareas…</p>
       ) : (
-        <div className="task-create-panel">
-          <div className="task-form-heading">
+        <div className={taskPanel}>
+          <div className={taskHeading}>
             <div>
               <h2>Listado de tareas</h2>
               <p>Consulta las tareas registradas y abre una para ver sus detalles.</p>
@@ -456,7 +490,7 @@ export default function TasksPage({
             <span>{visible.length} tareas</span>
           </div>
 
-          <div style={{ display: 'grid', gap: 12, marginTop: 20 }}>
+          <div className="grid gap-3 mt-5">
             {visible.map(t => {
               const traffic = getTrafficLight(t)
 
@@ -464,23 +498,23 @@ export default function TasksPage({
                 <Link
                   key={t.id}
                   to={`${base}/tasks/${t.id}`}
-                  className="task-card"
+                  className={taskCard}
                 >
-                  <div className="task-card-title">
+                  <div className={taskCardTitle}>
                     <span>{t.title}</span>
                     <span className={`priority-pill priority-${(t.priority ?? 'MEDIUM').toLowerCase()}`}>
                       {PRIORITY_LABEL[t.priority ?? 'MEDIUM']}
                     </span>
                   </div>
 
-                  <div className="task-card-meta">
+                  <div className={taskCardMeta}>
                     <span>{clientNameOfProject(t.projectId)} · {projectOf(t.projectId)?.name ?? '—'}</span>
                     <span>Responsable: {userName(t.assignedUserId)}</span>
                     <span><CalendarDays size={13} /> Vence {t.dueDate || '—'}</span>
                     <span>Estado: {STATUS_LABEL[t.status]}</span>
                   </div>
 
-                  <div className={`task-deadline task-deadline-${traffic.level}`}>
+                  <div className={`${taskDeadline} ${taskDeadlineTone[traffic.level]}`}>
                     {traffic.level === 'overdue' || traffic.level === 'danger'
                       ? <AlertCircle size={14} />
                       : traffic.level === 'completed'
@@ -493,7 +527,7 @@ export default function TasksPage({
             })}
 
             {visible.length === 0 && (
-              <p className="module-note">No hay tareas que coincidan con los filtros.</p>
+              <p className="text-[0.85rem] text-muted">No hay tareas que coincidan con los filtros.</p>
             )}
           </div>
         </div>

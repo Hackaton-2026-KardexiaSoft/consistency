@@ -51,9 +51,9 @@ export default function TrackedAppsPage() {
   const missing = SUGGESTIONS.filter((s) => !apps.some((a) => normalizeDomain(a.domain) === s.domain))
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Aplicaciones a registrar</h1>
-      <p className="page-subtitle">Lea Memory solo registra la actividad de tu equipo cuando entra a las aplicaciones de esta lista</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Lea Memory solo registra la actividad de tu equipo cuando entra a las aplicaciones de esta lista</p>
 
       <div className="alert alert-info">
         Es una lista de <strong>sitios web</strong>: un dominio cubre también sus subdominios (<code>sat.gob.mx</code> incluye <code>portal.sat.gob.mx</code>).
@@ -61,38 +61,40 @@ export default function TrackedAppsPage() {
         Los programas de escritorio (Excel, Word, etc.) no se pueden detectar desde el navegador.
       </div>
 
-      <form className="inline-form form-grid" onSubmit={(e) => { e.preventDefault(); void add(form.name, form.domain) }}>
+      <form className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]" onSubmit={(e) => { e.preventDefault(); void add(form.name, form.domain) }}>
         <input placeholder="Nombre (ej. Gmail)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <input placeholder="Dominio (ej. mail.google.com)" value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })} required />
         <button type="submit">+ Agregar aplicación</button>
-        {error && <div className="form-error">{error}</div>}
+        {error && <div className="col-span-full text-[0.85rem] text-danger">{error}</div>}
       </form>
 
       {missing.length > 0 && (
-        <div className="chips-row">
-          <span className="muted">Agregar rápido:</span>
+        <div className="mb-4 flex flex-wrap items-center gap-[0.4rem] text-[0.85rem]">
+          <span className="text-muted">Agregar rápido:</span>
           {missing.map((s) => <button key={s.domain} type="button" className="chip-btn" onClick={() => add(s.name, s.domain)}>+ {s.name}</button>)}
         </div>
       )}
 
       {loading ? <p>Cargando…</p> : (
-        <table className="data-table">
-          <thead><tr><th>Aplicación</th><th>Dominio</th><th>Estado</th><th></th></tr></thead>
-          <tbody>
-            {sorted.length === 0 && <tr><td colSpan={4} className="muted">Aún no hay aplicaciones: por ahora no se registra ninguna actividad.</td></tr>}
-            {sorted.map((a) => (
-              <tr key={a.id}>
-                <td><strong>{a.name}</strong></td>
-                <td>{a.domain}</td>
-                <td><span className={'pill ' + (a.active ? 'ok' : 'off')}>{a.active ? 'Activa' : 'Desactivada'}</span></td>
-                <td className="row-actions">
-                  <button onClick={() => trackedAppsService.update(a.id, { active: !a.active })}>{a.active ? 'Desactivar' : 'Activar'}</button>
-                  <button onClick={() => remove(a)}>Quitar</button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="min-w-0 overflow-x-auto print:overflow-visible">
+          <table className="data-table">
+            <thead><tr><th>Aplicación</th><th>Dominio</th><th>Estado</th><th></th></tr></thead>
+            <tbody>
+              {sorted.length === 0 && <tr><td colSpan={4} className="text-muted">Aún no hay aplicaciones: por ahora no se registra ninguna actividad.</td></tr>}
+              {sorted.map((a) => (
+                <tr key={a.id}>
+                  <td><strong>{a.name}</strong></td>
+                  <td>{a.domain}</td>
+                  <td><span className={'pill ' + (a.active ? 'ok' : 'off')}>{a.active ? 'Activa' : 'Desactivada'}</span></td>
+                  <td className="row-actions">
+                    <button onClick={() => trackedAppsService.update(a.id, { active: !a.active })}>{a.active ? 'Desactivar' : 'Activar'}</button>
+                    <button onClick={() => remove(a)}>Quitar</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

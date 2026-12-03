@@ -4,7 +4,6 @@ import { firebaseConfig } from '../../firebase/config'
 import type { AppUser, Client } from '../../models'
 import { type ActivityRecord, detailHeaders, detailValues, missingFields } from './activityDetail'
 import { saveReportDetail } from './saveReportDetail'
-import './reportActivities.css'
 
 interface DirectoryProps {
   clients: Map<string, Client>
@@ -64,8 +63,8 @@ function DetailForm({ row, clients, users, canEditClient, onSave, onCancel }: Di
     } finally { setSaving(false) }
   }
 
-  return <form className="report-detail-form no-print" onSubmit={submit} aria-label="Datos de la actividad">
-    <fieldset disabled={saving}>
+  return <form className="print:hidden [&_label]:grid [&_label]:gap-[0.2rem] [&_textarea]:min-h-[3.4rem]" onSubmit={submit} aria-label="Datos de la actividad">
+    <fieldset className="grid min-w-0 gap-[0.65rem] border border-solid border-border" disabled={saving}>
       <legend>Datos para el reporte</legend>
       {!row.sourceClientId && <label>Cliente
         <select required value={draft.clientId} onChange={e => selectClient(e.target.value)}>
@@ -107,16 +106,16 @@ export default function ReportActivities({ records, clients, users, canEditClien
   const [editing, setEditing] = useState<ActivityRecord | null>(null)
   const [savedId, setSavedId] = useState<string | null>(null)
   if (!records.length) return null
-  return <section className="report-activities">
+  return <section>
     <h4>Detalle de actividades por cliente</h4>
     {records.map(row => {
       const values = detailValues(row)
       const missing = missingFields(row.detail)
       const isEditing = editing?.id === row.id && editing.kind === row.kind
-      return <article key={row.id} className="report-activity">
-        <dl>{detailHeaders(row.kind).map((label, i) =>
-          <div key={label}><dt>{label}</dt><dd>{values[i] || 'Sin registrar'}</dd></div>)}</dl>
-        {missing.length > 0 && !isEditing && <p className="footnote">Falta completar {missing.join(', ')}.</p>}
+      return <article key={row.id} className="border-0 border-t border-solid border-border py-3">
+        <dl className="mx-0 mt-0 mb-[0.65rem] grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-x-4 gap-y-2">{detailHeaders(row.kind).map((label, i) =>
+          <div key={label}><dt className="text-[0.8rem] text-muted">{label}</dt><dd className="mx-0 mt-[0.15rem] mb-0 wrap-anywhere whitespace-pre-wrap">{values[i] || 'Sin registrar'}</dd></div>)}</dl>
+        {missing.length > 0 && !isEditing && <p className="mt-[0.8rem] text-[0.78rem] text-muted">Falta completar {missing.join(', ')}.</p>}
         {isEditing
           ? <DetailForm key={row.id} row={editing} clients={clients} users={users} canEditClient={canEditClient}
               onSave={() => {
@@ -125,7 +124,7 @@ export default function ReportActivities({ records, clients, users, canEditClien
               }} onCancel={() => setEditing(null)} />
           : <button type="button" className="btn btn-ghost no-print" onClick={() => { setSavedId(null); setEditing(row) }}>
             {missing.length ? 'Completar detalle' : 'Editar detalle'}</button>}
-        {savedId === row.id && <p role="status" className="footnote no-print">Detalle guardado.</p>}
+        {savedId === row.id && <p role="status" className="mt-[0.8rem] text-[0.78rem] text-muted no-print">Detalle guardado.</p>}
       </article>
     })}
   </section>

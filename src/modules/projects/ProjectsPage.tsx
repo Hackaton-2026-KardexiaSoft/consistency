@@ -52,10 +52,10 @@ export default function ProjectsPage() {
   }
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Proyectos</h1>
 
-      {canEdit && <form className="inline-form form-grid" onSubmit={handleSubmit}>
+      {canEdit && <form className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]" onSubmit={handleSubmit}>
         <select value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} required>
           <option value="">Cliente…</option>
           {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -76,21 +76,23 @@ export default function ProjectsPage() {
       </form>}
 
       {loading ? <p>Cargando…</p> : (
-        <table className="data-table">
-          <thead><tr><th>Proyecto</th><th>Cliente</th><th>Supervisor</th><th>Estado</th><th>Fechas</th><th></th></tr></thead>
-          <tbody>
-            {projects.map((p) => (
-              <tr key={p.id}>
-                <td><Link to={`${base}/projects/${p.id}`}>{p.name}</Link><br /><small>{p.description}</small></td>
-                <td>{clientName(p.clientId)}</td>
-                <td>{supervisorName(p.supervisorId)}</td>
-                <td><span className={'status-pill status-' + p.status.toLowerCase()}>{STATUS_LABEL[p.status]}</span></td>
-                <td><small>{p.startDate} → {p.endDate}</small></td>
-                <td className="row-actions">{canEdit && <button onClick={() => handleEdit(p)}>Editar</button>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="min-w-0 overflow-x-auto print:overflow-visible">
+          <table className="data-table">
+            <thead><tr><th>Proyecto</th><th>Cliente</th><th>Supervisor</th><th>Estado</th><th>Fechas</th><th></th></tr></thead>
+            <tbody>
+              {projects.map((p) => (
+                <tr key={p.id}>
+                  <td><Link to={`${base}/projects/${p.id}`}>{p.name}</Link><br /><small>{p.description}</small></td>
+                  <td>{clientName(p.clientId)}</td>
+                  <td>{supervisorName(p.supervisorId)}</td>
+                  <td><span className={'status-pill status-' + p.status.toLowerCase()}>{STATUS_LABEL[p.status]}</span></td>
+                  <td><small>{p.startDate} → {p.endDate}</small></td>
+                  <td className="row-actions">{canEdit && <button onClick={() => handleEdit(p)}>Editar</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

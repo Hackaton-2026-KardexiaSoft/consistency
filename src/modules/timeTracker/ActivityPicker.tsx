@@ -24,15 +24,16 @@ export default function ActivityPicker({ clients, projects, tasks, value, onChan
 
   return (
     <>
-      <select value={value.clientId} required={required} onChange={(e) => onChange({ clientId: e.target.value, projectId: '', taskId: '' })}>
+      <select className="field min-w-0" value={value.clientId} required={required} onChange={(e) => onChange({ clientId: e.target.value, projectId: '', taskId: '' })}>
         <option value="">Cliente…</option>
         {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select>
-      <select value={value.projectId} required={required} onChange={(e) => onChange({ ...value, projectId: e.target.value, taskId: '' })}>
+      <select className="field min-w-0" value={value.projectId} required={required} onChange={(e) => onChange({ ...value, projectId: e.target.value, taskId: '' })}>
         <option value="">Proyecto…</option>
         {projectOptions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select>
       <select
+        className="field min-w-0"
         value={value.taskId}
         onChange={(e) => {
           const task = tasks.find((t) => t.id === e.target.value)

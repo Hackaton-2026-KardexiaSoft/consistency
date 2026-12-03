@@ -77,7 +77,7 @@ export default function LateTimeInbox({ profile, users, tasks }: { profile: AppU
       {r.entry.taskId && <p>Tarea: {tasks.find(t => t.id === r.entry.taskId)?.title ?? r.entry.taskId}</p>}
       {r.kind === 'STANDARD' ? <p>Solicitud de registro</p> : <p>Motivo del registro extemporáneo: {r.reason}</p>}
       {r.reviewedBy && <p>Revisó <ReviewerName key={r.reviewedBy} uid={r.reviewedBy} knownName={users.find(u => u.id === r.reviewedBy)?.name} /> · {r.reviewedAt?.toDate().toLocaleString('es-MX')}</p>}
-      {review && r.entry.userId !== profile.id && r.status === 'PENDING' && <div className="timer-actions">
+      {review && r.entry.userId !== profile.id && r.status === 'PENDING' && <div className="flex flex-wrap justify-center gap-[0.6rem]">
         <button disabled={Boolean(busy)} onClick={() => decide(r.id, true)}>Aprobar</button>
         <button disabled={Boolean(busy)} onClick={() => decide(r.id, false)}>Rechazar</button>
       </div>}

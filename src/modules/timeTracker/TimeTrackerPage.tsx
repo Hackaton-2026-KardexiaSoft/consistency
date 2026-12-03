@@ -6,7 +6,7 @@ import LateTimeForm from './LateTimeForm'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { auth, db } from '../../firebase/config'
 import { addDoc, collection, serverTimestamp, where } from 'firebase/firestore'
-import { timeEntriesService, startOfWeek } from './timeTrackerService'
+import { timeEntriesService, startOfWeek, WEEKLY_GOAL_SECONDS } from './timeTrackerService'
 import { useTimer, isUnassigned } from './useTimer'
 import StopTimerModal from './StopTimerModal'
 import ActivityPicker, { PickerValue } from './ActivityPicker'
@@ -19,7 +19,6 @@ import { LEVEL_LABEL, entryLevel, formatClock } from '../../services/billing'
 import { entryDate } from '../../services/period'
 import { Client, Project, Task, TimeEntry } from '../../models'
 
-const WEEKLY_GOAL_SECONDS = 40 * 3600
 const DAY = 86400000
 const emptyPick: PickerValue = { clientId: '', projectId: '', taskId: '' }
 
@@ -139,8 +138,8 @@ export default function TimeTrackerPage() {
   const activeTask = timer.active ? tasks.find((t) => t.id === timer.active!.taskId) : null
 
   return (
-    <div className="module-page">
-      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+    <div className="min-w-0">
+      <header className="flex items-center justify-between flex-wrap gap-3">
         <h1>Registro de tiempos</h1>
         <button className="btn btn-ghost" type="button" aria-haspopup="dialog" onClick={() => {
           setSent(false)
@@ -149,11 +148,11 @@ export default function TimeTrackerPage() {
           lateDialog.current?.showModal()
         }}>Solicitar registro extemporáneo</button>
       </header>
-      <p className="page-subtitle">{isOperator ? 'Tu tiempo capturado' : 'Tiempo capturado por el equipo'} · vinculado a tarea y cliente</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">{isOperator ? 'Tu tiempo capturado' : 'Tiempo capturado por el equipo'} · vinculado a tarea y cliente</p>
 
       <dialog ref={lateDialog} aria-label="Solicitar registro extemporáneo"
         onClose={() => setLateOpen(false)}
-        style={{ width: 'min(32rem, 92vw)', maxHeight: '90vh', padding: 0, border: 0, borderRadius: 12 }}>
+        className="w-[min(32rem,_92vw)] max-h-[90vh] p-0 border-0 rounded-[12px]">
         {lateOpen && <LateTimeForm title="Solicitar registro extemporáneo" onCancel={() => lateDialog.current?.close()}
           activity={{ ...latePick, description: '' }} onSent={() => {
             lateDialog.current?.close()
@@ -165,27 +164,27 @@ export default function TimeTrackerPage() {
       {sent && <p role="status">Solicitud enviada a revisión. Las horas se sumarán al aprobarla.</p>}
 
       {isOperator && <p><Link to="../expedientes">Consultar expediente de cliente</Link></p>}
-      <div className="tracker-top">
+      <div className="mb-[1.1rem] grid grid-cols-[1fr_1.4fr] gap-[1.1rem] max-[860px]:grid-cols-1">
         <div className="card">
           <h2>Mi semana <small>Meta 40 h</small></h2>
-          <div className="weekly-row">
-            <div><span className="label">Objetivo</span><span className="value">40 h</span></div>
-            <div><span className="label">Registrado</span><span className="value">{hm(timer.weekSeconds)}</span></div>
-            <div><span className="label">Restante</span><span className="value">{hm(remaining)}</span></div>
+          <div className="mb-[0.6rem] flex flex-wrap gap-[1.6rem]">
+            <div><span className="block text-[0.7rem] tracking-[0.05em] text-muted uppercase">Objetivo</span><span className="text-[1.15rem] font-bold">40 h</span></div>
+            <div><span className="block text-[0.7rem] tracking-[0.05em] text-muted uppercase">Registrado</span><span className="text-[1.15rem] font-bold">{hm(timer.weekSeconds)}</span></div>
+            <div><span className="block text-[0.7rem] tracking-[0.05em] text-muted uppercase">Restante</span><span className="text-[1.15rem] font-bold">{hm(remaining)}</span></div>
           </div>
-          <div className="week-bar"><div className="week-bar-fill" style={{ width: `${Math.min(100, (timer.weekSeconds / WEEKLY_GOAL_SECONDS) * 100)}%` }} /></div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-[#eef1f7]"><div className="h-full bg-brand" style={{ width: `${Math.min(100, (timer.weekSeconds / WEEKLY_GOAL_SECONDS) * 100)}%` }} /></div>
         </div>
 
         <div className="card">
           <h2>Mi cronómetro</h2>
           {timer.active ? (
-            <div style={{ textAlign: 'center' }}>
-              <div className="timer-display" style={{ margin: '0 0 .3rem' }}>{formatClock(timer.elapsed)}</div>
-              <div className="muted" style={{ fontSize: '.85rem', marginBottom: '.8rem' }}>
+            <div className="text-center">
+              <div className="timer-display mx-0 mt-0 mb-[0.3rem]">{formatClock(timer.elapsed)}</div>
+              <div className="text-muted text-[0.85rem] mb-[0.8rem]">
                 {activeTask?.title ?? (timer.active.description || 'Sin descripción')}
                 {timer.active.status === 'PAUSED' && ' · en pausa'}
               </div>
-              <div className="timer-actions">
+              <div className="flex flex-wrap justify-center gap-[0.6rem]">
                 {timer.running
                   ? <button className="btn btn-ghost" onClick={timer.pause}>⏸ Pausar</button>
                   : <button className="btn btn-ghost" onClick={timer.resume}>▶ Reanudar</button>}
@@ -193,13 +192,13 @@ export default function TimeTrackerPage() {
               </div>
             </div>
           ) : (
-            <div className="inline-form form-grid" style={{ border: 'none', padding: 0, marginBottom: 0 }}>
+            <div className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] border-0 p-0 mb-0">
               <ActivityPicker clients={clients} projects={projects} tasks={tasks} value={pick} onChange={setPick} />
               <input placeholder="Descripción" value={description} onChange={(e) => setDescription(e.target.value)} />
               <button type="button" onClick={handleStart}>▶ Iniciar</button>
             </div>
           )}
-          {error && <p className="form-error" style={{ marginTop: '.6rem' }}>{error}</p>}
+          {error && <p className="col-span-full text-[0.85rem] text-danger mt-[0.6rem]">{error}</p>}
         </div>
       </div>
 
@@ -224,11 +223,11 @@ export default function TimeTrackerPage() {
             {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         )}
-        <button className="btn push-right" onClick={() => { setSent(false); setShowManual(v => !v) }}>+ Solicitar registro</button>
+        <button className="btn ml-auto" onClick={() => { setSent(false); setShowManual(v => !v) }}>+ Solicitar registro</button>
       </div>
 
       {showManual && (
-        <form className="inline-form form-grid" onSubmit={handleManual}>
+        <form className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]" onSubmit={handleManual}>
           <ActivityPicker clients={clients} projects={projects} tasks={tasks} value={manualPick} onChange={setManualPick} />
           <input maxLength={1000} placeholder="Descripción (opcional)" value={manualDescription} onChange={(e) => setManualDescription(e.target.value)} />
           <input type="date" value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} required />
@@ -261,13 +260,13 @@ export default function TimeTrackerPage() {
           })}
       </section>}
       <h2>{team ? 'Historial de actividades del equipo' : 'Mi historial de actividades'}</h2>
-      <div style={{ overflowX: 'auto' }}>
+      <div className="overflow-x-auto">
       <table className="data-table">
         <thead>
           <tr><th>Fecha</th><th>Empleado</th><th>Cliente</th><th>Proyecto</th><th>Tarea</th><th>Origen</th><th>Nivel</th><th className="num">Duración (hh:mm:ss)</th></tr>
         </thead>
         <tbody>
-          {rows.length === 0 && <tr><td colSpan={8} className="muted">Sin registros finalizados en el periodo.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={8} className="text-muted">Sin registros finalizados en el periodo.</td></tr>}
           {rows.map((e) => (
             <tr key={e.id}>
               <td>{new Date(entryDate(e)).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
@@ -283,7 +282,7 @@ export default function TimeTrackerPage() {
         </tbody>
       </table>
       </div>
-      <p className="footnote">Cada registro se asocia automáticamente al nivel del empleado (Junior / Senior / Administrador) para el cálculo del cobro estimado.</p>
+      <p className="mt-[0.8rem] text-[0.78rem] text-muted">Cada registro se asocia automáticamente al nivel del empleado (Junior / Senior / Administrador) para el cálculo del cobro estimado.</p>
     </div>
   )
 }

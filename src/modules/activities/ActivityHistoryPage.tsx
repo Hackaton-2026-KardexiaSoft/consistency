@@ -114,9 +114,9 @@ export default function ActivityHistoryPage() {
   const base = profile ? homeRouteForRole(profile.role) : ''
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Historial de actividades</h1>
-      <p className="page-subtitle">Lo que capturó la extensión de Chrome · solo tú puedes ver tu historial</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Lo que capturó la extensión de Chrome · solo tú puedes ver tu historial</p>
 
       {notice && (
         <div className="alert alert-success">
@@ -127,7 +127,7 @@ export default function ActivityHistoryPage() {
       <div className="toolbar">
         <input type="date" value={day} max={todayStr()} onChange={(e) => e.target.value && setDay(e.target.value)} />
         {day !== todayStr() && <button className="btn btn-ghost btn-sm" onClick={() => setDay(todayStr())}>Hoy</button>}
-        <button className="btn btn-ghost push-right" disabled={busy || rows.length === 0} onClick={suggestDay}>Sugerir horas del día</button>
+        <button className="btn btn-ghost ml-auto" disabled={busy || rows.length === 0} onClick={suggestDay}>Sugerir horas del día</button>
         <button className="btn" disabled={selected.size === 0 || busy} onClick={suggestSelected}>
           Generar sugerencia con las seleccionadas{selected.size > 0 ? ` (${fmtDur(selectedSeconds)})` : ''}
         </button>
@@ -143,7 +143,7 @@ export default function ActivityHistoryPage() {
       </div>
 
       {byApp.length > 0 && (
-        <div className="card" style={{ marginBottom: '1.1rem' }}>
+        <div className="card mb-[1.1rem]">
           <h2>Por aplicación</h2>
           {byApp.map((r) => (
             <div className="bar-row" key={r.name}>
@@ -156,35 +156,37 @@ export default function ActivityHistoryPage() {
       )}
 
       {loading ? <p>Cargando…</p> : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th style={{ width: 32 }}><input type="checkbox" checked={allSelected} disabled={selectable.length === 0} onChange={toggleAll} aria-label="Seleccionar todas" /></th>
-              <th>Horario</th><th>Aplicación</th><th>Página</th><th className="num">Duración</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && <tr><td colSpan={5} className="muted">No hay actividades capturadas este día.</td></tr>}
-            {rows.map((a) => {
-              const state = blocked.get(a.id)
-              return (
-                <tr key={a.id} className={state ? 'row-muted' : ''}>
-                  <td><input type="checkbox" checked={selected.has(a.id)} disabled={!!state} onChange={() => toggle(a.id)} aria-label={`Seleccionar ${a.title}`} /></td>
-                  <td>{fmtTime(a.startTime)} – {fmtTime(a.endTime)}</td>
-                  <td>
-                    <strong>{appNameOf(a.domain, apps)}</strong>
-                    {state && <span className={'pill ' + (state === 'APPROVED' ? 'ok' : 'neutral')} style={{ marginLeft: '.4rem' }}>{state === 'APPROVED' ? 'Registrada' : 'En sugerencia'}</span>}
-                    <br /><small className="muted">{a.domain}</small>
-                  </td>
-                  <td>{a.title}</td>
-                  <td className="num">{fmtDur(a.duration)}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="min-w-0 overflow-x-auto print:overflow-visible">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th className="w-8"><input type="checkbox" checked={allSelected} disabled={selectable.length === 0} onChange={toggleAll} aria-label="Seleccionar todas" /></th>
+                <th>Horario</th><th>Aplicación</th><th>Página</th><th className="num">Duración</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 && <tr><td colSpan={5} className="text-muted">No hay actividades capturadas este día.</td></tr>}
+              {rows.map((a) => {
+                const state = blocked.get(a.id)
+                return (
+                  <tr key={a.id} className={state ? '[&_td]:bg-[#fafbfe] [&_td]:text-muted' : undefined}>
+                    <td><input type="checkbox" checked={selected.has(a.id)} disabled={!!state} onChange={() => toggle(a.id)} aria-label={`Seleccionar ${a.title}`} /></td>
+                    <td>{fmtTime(a.startTime)} – {fmtTime(a.endTime)}</td>
+                    <td>
+                      <strong>{appNameOf(a.domain, apps)}</strong>
+                      {state && <span className={`pill ml-[0.4rem] ${state === 'APPROVED' ? 'ok' : 'neutral'}`}>{state === 'APPROVED' ? 'Registrada' : 'En sugerencia'}</span>}
+                      <br /><small className="text-muted">{a.domain}</small>
+                    </td>
+                    <td>{a.title}</td>
+                    <td className="num">{fmtDur(a.duration)}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
-      <p className="footnote">
+      <p className="mt-[0.8rem] text-[0.78rem] text-muted">
         Estas actividades aún no son horas oficiales. Selecciona las que quieras o usa «Sugerir horas del día», revisa el resultado en
         «Sugerencias de horas» y, al aprobarlas, pasarán a «Registro de tiempos». Para borrar una actividad que ya está en una sugerencia, primero elimina la sugerencia.
       </p>

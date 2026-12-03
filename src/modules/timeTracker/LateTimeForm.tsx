@@ -57,7 +57,7 @@ export default function LateTimeForm({ activity, children, onSent, title = 'Soli
     } finally { setBusy(false) }
   }
 
-  return <form className="card" style={{maxWidth: 520, display: 'grid', gap: 12}} onSubmit={submit}>
+  return <form className="card max-w-[520px] grid gap-3" onSubmit={submit}>
     <h2>{title}</h2>
     <strong>{minutes > 0 ? Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min' : '0 h 0 min'}</strong>
     {children}

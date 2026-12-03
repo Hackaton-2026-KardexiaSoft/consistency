@@ -18,14 +18,11 @@ export class ConfigErrorBoundary extends React.Component<{ children: React.React
   render() {
     if (this.state.error) {
       return (
-        <div style={{
-          minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: '#111827', color: 'white', fontFamily: 'system-ui, sans-serif', padding: '2rem',
-        }}>
-          <div style={{ maxWidth: 560, background: '#1f2937', padding: '2rem', borderRadius: 12 }}>
-            <h1 style={{ marginTop: 0, fontSize: '1.2rem', color: '#f87171' }}>No se pudo iniciar la aplicación</h1>
-            <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{this.state.error.message}</p>
-            <p style={{ color: '#9ca3af', fontSize: '.85rem' }}>Revisa también la consola del navegador (F12) para más detalle.</p>
+        <div className="min-h-screen flex items-center justify-center bg-[#111827] text-white [font-family:system-ui,_sans-serif] p-8">
+          <div className="max-w-[560px] bg-[#1f2937] p-8 rounded-[12px]">
+            <h1 className="mt-0 text-[1.2rem] text-[#f87171]">No se pudo iniciar la aplicación</h1>
+            <p className="whitespace-pre-wrap leading-[1.5]">{this.state.error.message}</p>
+            <p className="text-[#9ca3af] text-[0.85rem]">Revisa también la consola del navegador (F12) para más detalle.</p>
           </div>
         </div>
       )

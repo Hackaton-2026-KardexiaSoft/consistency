@@ -21,33 +21,33 @@ export default function NotificationsPage() {
   const markAll = () => Promise.all(unread.map((n) => notificationsService.update(n.id, { read: true })))
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Notificaciones</h1>
-      <p className="page-subtitle">Avisos del sistema</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Avisos del sistema</p>
 
       {unread.length > 0 && (
         <div className="toolbar">
-          <button className="btn btn-ghost btn-sm push-right" onClick={markAll}>Marcar todas como leídas ({unread.length})</button>
+          <button className="btn btn-ghost btn-sm ml-auto" onClick={markAll}>Marcar todas como leídas ({unread.length})</button>
         </div>
       )}
 
       {sorted.length === 0 ? (
-        <div className="empty-state">No tienes notificaciones.</div>
+        <div className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-muted">No tienes notificaciones.</div>
       ) : (
-        <ul className="notification-list">
+        <ul className="m-0 list-none overflow-hidden rounded-xl border border-solid border-border bg-surface p-0">
           {sorted.map((n) => (
-            <li key={n.id} className={'notification-item' + (n.read ? '' : ' unread') + (n.level === 'URGENT' ? ' urgent' : '')} onClick={() => markRead(n)}>
-              <span className="notification-dot" />
+            <li key={n.id} className="flex cursor-pointer items-start gap-[0.8rem] border-0 border-b border-solid border-border px-[1.1rem] py-[0.9rem] last:border-b-0 hover:bg-[#fafbfe]" onClick={() => markRead(n)}>
+              <span aria-hidden="true" className={`mt-[0.4rem] size-[9px] shrink-0 rounded-full ${n.level === 'URGENT' ? 'bg-danger' : n.read ? 'bg-[#d4d8e3]' : 'bg-unread'}`} />
               <div>
-                <div className="notification-title">{n.title}</div>
-                {n.message && <div className="notification-time">{n.message}</div>}
-                <div className="notification-time">{timeAgo(n.createdAt)}</div>
+                <div className={`text-[0.92rem] ${n.read ? 'text-muted' : ''}`}>{n.title}</div>
+                {n.message && <div className="mt-[0.15rem] text-[0.76rem] text-muted">{n.message}</div>}
+                <div className="mt-[0.15rem] text-[0.76rem] text-muted">{timeAgo(n.createdAt)}</div>
               </div>
             </li>
           ))}
         </ul>
       )}
-      <p className="footnote">
+      <p className="mt-[0.8rem] text-[0.78rem] text-muted">
   Las notificaciones se generan automáticamente al asignar,
   reasignar, completar o comentar tareas.
   Las alertas de vencimiento están implementadas y probadas
