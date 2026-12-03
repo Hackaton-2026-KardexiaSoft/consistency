@@ -262,7 +262,7 @@ export default function AppLayout() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-[0.8rem] border-b border-solid border-border bg-surface px-6 py-[0.7rem] max-[860px]:flex-wrap print:hidden">
+        <header className="flex items-center gap-[0.8rem] border-0 border-b border-solid border-border bg-surface px-6 py-[0.7rem] max-[860px]:flex-wrap print:hidden">
           <span className="rounded-full bg-brand-soft px-[0.65rem] py-1 text-[0.75rem] font-semibold text-brand">
             {ROLE_LABEL[profile.role]}
           </span>

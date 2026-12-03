@@ -1,7 +1,7 @@
 @layer theme, base, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
 /* Siscount define su capa base sin el reset de Preflight. */
-@import 'tailwindcss/utilities.css' layer(utilities);
+@import 'tailwindcss/utilities.css' layer(utilities) source('./');
 
 @theme inline {
   --font-sans: var(--font-app);
