@@ -94,9 +94,9 @@ export default function ClientsPage() {
     .filter((c) => c.name.toLowerCase().includes(search.toLowerCase()))
 
   return (
-    <div className="module-page">
-      <h1>Clientes <span className="counter">({clients.length} / ~120 esperados)</span></h1>
-      <p className="page-subtitle">Cartera del despacho · horas y tareas por cliente</p>
+    <div className="min-w-0">
+      <h1>Clientes <span className="text-[0.9rem] font-normal text-muted">({clients.length} / ~120 esperados)</span></h1>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Cartera del despacho · horas y tareas por cliente</p>
 
       <div className="toolbar">
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | ClientStatus)}>
@@ -111,11 +111,11 @@ export default function ClientsPage() {
           <option value="LEGAL_ENTITY">Persona moral</option>
         </select>
         <input placeholder="Buscar cliente…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        {canEdit && <button className="btn push-right" onClick={() => (showForm ? resetForm() : setShowForm(true))}>{showForm ? 'Cancelar' : '+ Nuevo cliente'}</button>}
+        {canEdit && <button className="btn ml-auto" onClick={() => (showForm ? resetForm() : setShowForm(true))}>{showForm ? 'Cancelar' : '+ Nuevo cliente'}</button>}
       </div>
 
       {showForm && canEdit && (
-        <form className="inline-form form-grid" onSubmit={handleSubmit}>
+        <form className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]" onSubmit={handleSubmit}>
           <input placeholder="Nombre o razón social" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as ClientType })}>
             {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -138,40 +138,42 @@ export default function ClientsPage() {
 
       {error && <p role="alert">{error}</p>}
       {loading ? <p>Cargando…</p> : (
-        <table className="data-table">
-          <thead>
-            <tr><th>Cliente</th><th>Contacto</th><th>Responsable</th><th>Última modificación</th><th className="num">Tareas activas</th><th className="num">Horas (mes)</th><th>Estatus</th><th></th></tr>
-          </thead>
-          <tbody>
-            {visible.length === 0 && <tr><td colSpan={8} className="muted">No hay clientes con estos filtros.</td></tr>}
-            {visible.map((c) => {
-              const st = stats.get(c.id)
-              return (
-                <tr key={c.id}>
-                  <td><strong>{c.name}</strong><br /><small className="muted">{TYPE_LABEL[c.type]}</small>{canEdit && c.taxRegime && <><br /><small>{c.taxRegime}</small></>}
-                    {canEdit && c.hasFiscalFile && <><br /><button type="button" onClick={() =>
-                      downloadFiscalFile(c.id).catch(() => setError('No se pudo descargar el documento fiscal.'))}>Descargar documento fiscal</button></>}
-                  </td>
-                  <td>{c.email || '—'}<br /><small className="muted">{c.phone}</small></td>
-                  <td>{users.find(u => u.id === c.responsibleUserId)?.name || c.responsibleUserId || 'Sin asignar'}</td>
-                  <td>{c.updatedAt ? new Date(c.updatedAt).toLocaleString('es-MX') : 'Sin fecha registrada'}</td>
-                  <td className="num">{st?.tasks ?? 0}</td>
-                  <td className="num">{formatHours(st?.seconds ?? 0)}</td>
-                  <td>
-                    {canEdit ? (
-                      <select className={'pill ' + STATUS_PILL[c.status]} value={c.status} onChange={(e) => clientsService.update(c.id, { status: e.target.value as ClientStatus, updatedAt: Date.now() }).catch(() => setError('No se pudo cambiar el estatus.'))}>
-                        {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                      </select>
-                    ) : (
-                      <span className={'pill ' + STATUS_PILL[c.status]}>{STATUS_LABEL[c.status]}</span>
-                    )}
-                  </td>
-                  <td className="row-actions"><Link to={`../expedientes/${c.id}`}>Expediente</Link> {canEdit && <button onClick={() => handleEdit(c)}>Editar</button>}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="min-w-0 overflow-x-auto print:overflow-visible">
+          <table className="data-table">
+            <thead>
+              <tr><th>Cliente</th><th>Contacto</th><th>Responsable</th><th>Última modificación</th><th className="num">Tareas activas</th><th className="num">Horas (mes)</th><th>Estatus</th><th></th></tr>
+            </thead>
+            <tbody>
+              {visible.length === 0 && <tr><td colSpan={8} className="text-muted">No hay clientes con estos filtros.</td></tr>}
+              {visible.map((c) => {
+                const st = stats.get(c.id)
+                return (
+                  <tr key={c.id}>
+                    <td><strong>{c.name}</strong><br /><small className="text-muted">{TYPE_LABEL[c.type]}</small>{canEdit && c.taxRegime && <><br /><small>{c.taxRegime}</small></>}
+                      {canEdit && c.hasFiscalFile && <><br /><button type="button" onClick={() =>
+                        downloadFiscalFile(c.id).catch(() => setError('No se pudo descargar el documento fiscal.'))}>Descargar documento fiscal</button></>}
+                    </td>
+                    <td>{c.email || '—'}<br /><small className="text-muted">{c.phone}</small></td>
+                    <td>{users.find(u => u.id === c.responsibleUserId)?.name || c.responsibleUserId || 'Sin asignar'}</td>
+                    <td>{c.updatedAt ? new Date(c.updatedAt).toLocaleString('es-MX') : 'Sin fecha registrada'}</td>
+                    <td className="num">{st?.tasks ?? 0}</td>
+                    <td className="num">{formatHours(st?.seconds ?? 0)}</td>
+                    <td>
+                      {canEdit ? (
+                        <select className={'pill ' + STATUS_PILL[c.status]} value={c.status} onChange={(e) => clientsService.update(c.id, { status: e.target.value as ClientStatus, updatedAt: Date.now() }).catch(() => setError('No se pudo cambiar el estatus.'))}>
+                          {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                        </select>
+                      ) : (
+                        <span className={'pill ' + STATUS_PILL[c.status]}>{STATUS_LABEL[c.status]}</span>
+                      )}
+                    </td>
+                    <td className="row-actions"><Link to={`../expedientes/${c.id}`}>Expediente</Link> {canEdit && <button onClick={() => handleEdit(c)}>Editar</button>}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

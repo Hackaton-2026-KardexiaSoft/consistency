@@ -108,9 +108,9 @@ export default function UsersPage() {
   const summary = ROLE_SUMMARY[form.role]
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Usuarios</h1>
-      <p className="page-subtitle">Da de alta a tu equipo y define qué puede ver y hacer cada rol</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Da de alta a tu equipo y define qué puede ver y hacer cada rol</p>
 
       {notice && <div className="alert alert-success">{notice}</div>}
       {error && !showForm && <div className="alert alert-error">{error}</div>}
@@ -126,13 +126,13 @@ export default function UsersPage() {
           <option value="ACTIVE">Activos</option>
           <option value="INACTIVE">Inactivos</option>
         </select>
-        <button className="btn push-right" onClick={() => (showForm ? closeForm() : openCreate())}>{showForm ? 'Cancelar' : '+ Nuevo usuario'}</button>
+        <button className="btn ml-auto" onClick={() => (showForm ? closeForm() : openCreate())}>{showForm ? 'Cancelar' : '+ Nuevo usuario'}</button>
       </div>
 
       {showForm && (
-        <form className="card user-form" onSubmit={handleSubmit}>
+        <form className="card mb-[1.1rem]" onSubmit={handleSubmit}>
           <h2>{editingId ? 'Editar usuario' : 'Nuevo usuario'}</h2>
-          <div className="form-grid">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]">
             <label className="form-field"><span>Nombre completo *</span>
               <input value={form.name} onChange={(e) => set({ name: e.target.value })} required />
             </label>
@@ -153,30 +153,30 @@ export default function UsersPage() {
           </div>
 
           {!editingId && (
-            <div className="form-grid" style={{ marginTop: '.8rem' }}>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] mt-[0.8rem]">
               <label className="form-field"><span>Contraseña * (mínimo 8 caracteres)</span>
                 <input type={showPassword ? 'text' : 'password'} value={form.password} onChange={(e) => set({ password: e.target.value })} autoComplete="new-password" required />
               </label>
               <label className="form-field"><span>Confirmar contraseña *</span>
                 <input type={showPassword ? 'text' : 'password'} value={form.confirm} onChange={(e) => set({ confirm: e.target.value })} autoComplete="new-password" required />
               </label>
-              <div className="form-field password-tools">
+              <div className="form-field flex-row items-end gap-2">
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => { const p = generatePassword(); set({ password: p, confirm: p }); setShowPassword(true) }}>Generar contraseña</button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowPassword((v) => !v)}>{showPassword ? 'Ocultar' : 'Mostrar'}</button>
               </div>
             </div>
           )}
 
-          <div className="role-preview">
+          <div className="mt-4 rounded-[10px] border border-solid border-border bg-canvas px-[1.1rem] py-[0.9rem] text-[0.85rem]">
             <strong>Qué podrá hacer un {ROLE_LABEL[form.role]}</strong>
-            <ul className="perm-list">
-              {summary.can.map((t) => <li key={t} className="perm-yes">{t}</li>)}
-              {summary.cannot.map((t) => <li key={t} className="perm-no">{t}</li>)}
+            <ul className="mx-0 mt-2 mb-0 grid list-none gap-[0.3rem] p-0 [&>li]:before:inline-block [&>li]:before:w-[1.2rem] [&>li]:before:font-bold">
+              {summary.can.map((t) => <li key={t} className="before:text-success-ink before:content-['✓']">{t}</li>)}
+              {summary.cannot.map((t) => <li key={t} className="text-muted before:text-danger before:content-['✕']">{t}</li>)}
             </ul>
           </div>
 
-          {error && <div className="alert alert-error" style={{ marginTop: '.8rem' }}>{error}</div>}
-          <div className="add-row" style={{ marginTop: '1rem' }}>
+          {error && <div className="alert alert-error mt-[0.8rem]">{error}</div>}
+          <div className="add-row mt-4">
             <button className="btn" type="submit" disabled={busy}>{busy ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear usuario'}</button>
             <button className="btn btn-ghost" type="button" onClick={closeForm}>Cancelar</button>
           </div>
@@ -184,30 +184,32 @@ export default function UsersPage() {
       )}
 
       {loading ? <p>Cargando…</p> : (
-        <table className="data-table">
-          <thead><tr><th>Usuario</th><th>Correo</th><th>Teléfono</th><th>Rol</th><th>Estado</th><th></th></tr></thead>
-          <tbody>
-            {visible.length === 0 && <tr><td colSpan={6} className="muted">No hay usuarios con estos filtros.</td></tr>}
-            {visible.map((u) => {
-              const manageable = canManageUser(profile?.role, u.role)
-              const isSelf = u.id === profile?.id
-              return (
-                <tr key={u.id}>
-                  <td><strong>{u.name}</strong>{isSelf && <span className="muted"> (tú)</span>}<br /><small className="muted">{u.position}</small></td>
-                  <td>{u.email}</td>
-                  <td>{u.phone || '—'}</td>
-                  <td><span className="pill neutral">{ROLE_LABEL[u.role]}</span></td>
-                  <td><span className={'pill ' + (u.active ? 'ok' : 'off')}>{u.active ? 'Activo' : 'Inactivo'}</span></td>
-                  <td className="row-actions">
-                    {manageable && <button onClick={() => openEdit(u)}>Editar</button>}
-                    {manageable && !isSelf && <button onClick={() => toggleActive(u)}>{u.active ? 'Desactivar' : 'Activar'}</button>}
-                    {manageable && <button onClick={() => resetPassword(u)}>Restablecer contraseña</button>}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+        <div className="min-w-0 overflow-x-auto print:overflow-visible">
+          <table className="data-table">
+            <thead><tr><th>Usuario</th><th>Correo</th><th>Teléfono</th><th>Rol</th><th>Estado</th><th></th></tr></thead>
+            <tbody>
+              {visible.length === 0 && <tr><td colSpan={6} className="text-muted">No hay usuarios con estos filtros.</td></tr>}
+              {visible.map((u) => {
+                const manageable = canManageUser(profile?.role, u.role)
+                const isSelf = u.id === profile?.id
+                return (
+                  <tr key={u.id}>
+                    <td><strong>{u.name}</strong>{isSelf && <span className="text-muted"> (tú)</span>}<br /><small className="text-muted">{u.position}</small></td>
+                    <td>{u.email}</td>
+                    <td>{u.phone || '—'}</td>
+                    <td><span className="pill neutral">{ROLE_LABEL[u.role]}</span></td>
+                    <td><span className={'pill ' + (u.active ? 'ok' : 'off')}>{u.active ? 'Activo' : 'Inactivo'}</span></td>
+                    <td className="row-actions">
+                      {manageable && <button onClick={() => openEdit(u)}>Editar</button>}
+                      {manageable && !isSelf && <button onClick={() => toggleActive(u)}>{u.active ? 'Desactivar' : 'Activar'}</button>}
+                      {manageable && <button onClick={() => resetPassword(u)}>Restablecer contraseña</button>}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

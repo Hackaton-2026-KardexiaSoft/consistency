@@ -9,7 +9,7 @@ import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import { Task, TaskStatus, Project, Client } from '../../models'
 import { STATUS_LABEL, PRIORITY_LABEL, isOverdue } from './TasksPage'
 import { buildStatusPatch } from './statusHistory'
-import './tasksPage.css'
+import { taskCard, taskCardTitle, taskCardMeta, taskFeedback, taskDeadline, taskDeadlineTone } from './taskStyles'
 
 const COLUMNS: TaskStatus[] = ['PENDING', 'IN_PROGRESS', 'COMPLETED']
 
@@ -87,11 +87,11 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
   }
 
   return (
-    <div className="module-page tasks-enhanced">
-      <div className="tasks-heading">
+    <div className="min-w-0">
+      <div>
         <div>
           <h1>Tablero Kanban</h1>
-          <p className="page-subtitle">
+          <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">
             Organiza y consulta el avance de las tareas del despacho.
           </p>
         </div>
@@ -118,18 +118,18 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
           </select>
         )}
 
-        <Link className="btn push-right" to={`${base}/tasks?new=1`}>
+        <Link className="btn ml-auto inline-flex items-center justify-center gap-2" to={`${base}/tasks?new=1`}>
           + Nueva tarea
         </Link>
       </div>
 
       {error && (
-        <div className="task-feedback" role="alert">
+        <div className={taskFeedback} role="alert">
           {error}
           <button
             type="button"
             onClick={() => setError('')}
-            style={{ marginLeft: 12 }}
+            className="ml-3"
           >
             Cerrar
           </button>
@@ -139,13 +139,13 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
       {loading ? (
         <p>Cargando tareas…</p>
       ) : (
-        <div className="board">
+        <div className="grid grid-cols-[repeat(3,minmax(220px,1fr))] items-start gap-4 max-[860px]:grid-cols-1">
           {COLUMNS.map(column => {
             const columnTasks = visible.filter(t => t.status === column)
 
             return (
               <div
-                className="board-col"
+                className="min-h-[120px] rounded-xl bg-[#eef1f7] p-[0.8rem] [&>h3]:mx-0 [&>h3]:mt-0 [&>h3]:mb-[0.7rem] [&>h3]:flex [&>h3]:justify-between [&>h3]:text-[0.8rem] [&>h3]:tracking-[0.06em] [&>h3]:text-muted [&>h3]:uppercase"
                 key={column}
                 onDragOver={e => e.preventDefault()}
                 onDrop={e => {
@@ -172,16 +172,13 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
                         setDraggedId(task.id)
                       }}
                       onDragEnd={() => setDraggedId(null)}
-                      style={{
-                        cursor: busy ? 'wait' : 'grab',
-                        opacity: draggedId === task.id ? 0.5 : 1
-                      }}
+                      className={`${busy ? 'cursor-wait' : 'cursor-grab'} ${draggedId === task.id ? 'opacity-50' : ''}`}
                     >
                       <Link
-                        className="task-card"
+                        className={taskCard}
                         to={`${base}/tasks/${task.id}`}
                       >
-                        <div className="task-card-title">
+                        <div className={taskCardTitle}>
                           <span>{task.title}</span>
                           <span
                             className={`priority-pill priority-${(task.priority ?? 'MEDIUM').toLowerCase()}`}
@@ -190,7 +187,7 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
                           </span>
                         </div>
 
-                        <div className="task-card-meta">
+                        <div className={taskCardMeta}>
                           <span>
                             {clientName(task.projectId)} · {projectOf(task.projectId)?.name ?? '—'}
                           </span>
@@ -208,9 +205,7 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
                         </div>
 
                         <div
-                          className={`task-deadline task-deadline-${
-                            completed ? 'completed' : overdue ? 'overdue' : 'safe'
-                          }`}
+                          className={`${taskDeadline} ${taskDeadlineTone[completed ? 'completed' : overdue ? 'overdue' : 'safe']}`}
                         >
                           {completed ? (
                             <CheckCircle2 size={14} />
@@ -233,7 +228,7 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
                 })}
 
                 {columnTasks.length === 0 && (
-                  <p className="module-note" style={{ margin: 0 }}>
+                  <p className="text-[0.85rem] text-muted m-0">
                     Sin tareas
                   </p>
                 )}

@@ -49,15 +49,15 @@ export default function TeamDashboardPage() {
   const workingNow = stats.filter((s) => s.runningNow).length
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Dashboard del equipo</h1>
-      <p className="page-subtitle">Horas y avance de {members.length} colaboradores activos</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Horas y avance de {members.length} colaboradores activos</p>
 
       <div className="toolbar">
         <select value={period} onChange={(e) => setPeriod(e.target.value)}>
           {monthOptions().map((m) => <option key={m.value} value={m.value}>Periodo: {m.label}</option>)}
         </select>
-        <label className="muted" style={{ display: 'flex', gap: '.4rem', alignItems: 'center', fontSize: '.85rem' }}>
+        <label className="text-muted flex gap-[0.4rem] items-center text-[0.85rem]">
           <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} />
           Solo con pendientes de atención
         </label>
@@ -89,47 +89,49 @@ export default function TeamDashboardPage() {
       <div className="card">
         <h2>Colaboradores <small>semana actual vs. meta de {WEEKLY_TARGET_HOURS} h</small></h2>
         {rows.length === 0 ? (
-          <p className="module-note">No hay colaboradores que mostrar.</p>
+          <p className="text-[0.85rem] text-muted">No hay colaboradores que mostrar.</p>
         ) : (
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Colaborador</th>
-                <th style={{ width: '24%' }}>Semana</th>
-                <th className="num">Periodo</th>
-                <th className="num">Activas</th>
-                <th className="num">Vencidas</th>
-                <th className="num">Completadas</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const pct = Math.min(100, (r.weekSeconds / (WEEKLY_TARGET_HOURS * 3600)) * 100)
-                return (
-                  <tr key={r.user.id}>
-                    <td>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '.6rem' }}>
-                        <div className="avatar avatar-sm">{initials(r.user.name)}</div>
-                        <div>
-                          <Link to={`${base}/team/${r.user.id}`}>{r.user.name}</Link>
-                          {r.runningNow && <small style={{ color: 'var(--ok)', marginLeft: '.4rem' }}>● en curso</small>}
-                          <br /><small className="muted">{r.user.position ?? 'Colaborador'}</small>
+          <div className="min-w-0 overflow-x-auto print:overflow-visible">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Colaborador</th>
+                  <th className="w-[24%]">Semana</th>
+                  <th className="num">Periodo</th>
+                  <th className="num">Activas</th>
+                  <th className="num">Vencidas</th>
+                  <th className="num">Completadas</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const pct = Math.min(100, (r.weekSeconds / (WEEKLY_TARGET_HOURS * 3600)) * 100)
+                  return (
+                    <tr key={r.user.id}>
+                      <td>
+                        <div className="flex items-center gap-[0.6rem]">
+                          <div className="avatar avatar-sm">{initials(r.user.name)}</div>
+                          <div>
+                            <Link to={`${base}/team/${r.user.id}`}>{r.user.name}</Link>
+                            {r.runningNow && <small className="text-success ml-[0.4rem]">● en curso</small>}
+                            <br /><small className="text-muted">{r.user.position ?? 'Colaborador'}</small>
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td>
-                      <div className="bar-track"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
-                      <small className="muted">{formatHours(r.weekSeconds)} / {WEEKLY_TARGET_HOURS} h</small>
-                    </td>
-                    <td className="num">{formatHours(r.monthSeconds)}</td>
-                    <td className="num">{r.activeTasks}</td>
-                    <td className={'num' + (r.overdueTasks > 0 ? ' overdue' : '')}>{r.overdueTasks}</td>
-                    <td className="num">{r.completedInPeriod}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                      </td>
+                      <td>
+                        <div className="bar-track"><div className="bar-fill" style={{ width: `${pct}%` }} /></div>
+                        <small className="text-muted">{formatHours(r.weekSeconds)} / {WEEKLY_TARGET_HOURS} h</small>
+                      </td>
+                      <td className="num">{formatHours(r.monthSeconds)}</td>
+                      <td className="num">{r.activeTasks}</td>
+                      <td className={'num' + (r.overdueTasks > 0 ? ' overdue' : '')}>{r.overdueTasks}</td>
+                      <td className="num">{r.completedInPeriod}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

@@ -56,13 +56,13 @@ export default function DossierDocuments({ client, profile }: { client: Client; 
   }
   return <section className="card"><h2>Documentos del expediente</h2>
     {(profile.role !== 'OPERATOR' || profile.id === client.responsibleUserId) &&
-      <form onSubmit={upload}><label>Archivo <input name="file" type="file" required disabled={busy || !loaded} /></label>
-        <button disabled={busy || !loaded}>{busy ? 'Subiendo…' : 'Adjuntar documento'}</button></form>}
+      <form className="flex flex-wrap items-end gap-3" onSubmit={upload}><label className="flex w-full min-w-0 max-w-full flex-col gap-1 text-muted sm:w-auto">Archivo <input className="field w-full min-w-0" name="file" type="file" required disabled={busy || !loaded} /></label>
+        <button className="btn" disabled={busy || !loaded}>{busy ? 'Subiendo…' : 'Adjuntar documento'}</button></form>}
     {error && <p role="alert">{error}</p>}
     {!loaded && <p>Cargando documentos…</p>}
     {loaded && !error && !files.length && <p>Sin documentos adjuntos.</p>}
-    <ul>{files.map(item => <li key={item.fullPath}>
-      <button type="button" onClick={() => download(item)}>{item.customMetadata?.filename || item.name}</button>
+    <ul className="grid gap-2">{files.map(item => <li key={item.fullPath}>
+      <button className="btn btn-ghost btn-sm" type="button" onClick={() => download(item)}>{item.customMetadata?.filename || item.name}</button>
       {' · '}{new Date(item.timeCreated).toLocaleString('es-MX')}{' · '}{item.customMetadata?.authorName}
     </li>)}</ul>
   </section>

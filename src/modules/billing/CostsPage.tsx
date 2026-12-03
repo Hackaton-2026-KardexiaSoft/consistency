@@ -30,7 +30,7 @@ export default function CostsPage() {
   )
 
   if (!profile) return null
-  if (!allowed) return <div className="module-page"><h1>Costo por hora</h1><p>No tienes permiso para ver esta sección.</p></div>
+  if (!allowed) return <div className="min-w-0"><h1>Costo por hora</h1><p>No tienes permiso para ver esta sección.</p></div>
 
   const valueFor = (id: string) => drafts[id] ?? (costOf.has(id) ? String(costOf.get(id)) : '')
 
@@ -48,28 +48,30 @@ export default function CostsPage() {
   }
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Costo por hora</h1>
-      <p className="page-subtitle">Lo que le cuesta a la empresa cada hora de un colaborador. Solo visible para Administrador y Superusuario.</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Lo que le cuesta a la empresa cada hora de un colaborador. Solo visible para Administrador y Superusuario.</p>
       {error && <p role="alert" className="overdue">{error}</p>}
 
-      <table className="data-table">
-        <thead><tr><th>Colaborador</th><th>Rol</th><th className="num">Costo actual</th><th style={{ width: 220 }}>Nuevo costo / hora (MXN)</th><th></th></tr></thead>
-        <tbody>
-          {rows.map((u) => {
-            const dirty = drafts[u.id] !== undefined && drafts[u.id] !== String(costOf.get(u.id) ?? '')
-            return (
-              <tr key={u.id}>
-                <td>{u.name}<br /><small className="muted">{u.position ?? ''}</small></td>
-                <td>{ROLE_LABEL[u.role]}</td>
-                <td className="num">{costOf.has(u.id) ? formatMoney(costOf.get(u.id)!) : <span className="muted">Sin definir</span>}</td>
-                <td><input type="number" min="0" step="0.01" value={valueFor(u.id)} onChange={(e) => setDrafts({ ...drafts, [u.id]: e.target.value })} style={{ width: '100%' }} /></td>
-                <td className="row-actions"><button disabled={!dirty || savingId === u.id} onClick={() => save(u.id)}>Guardar</button></td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+      <div className="min-w-0 overflow-x-auto print:overflow-visible">
+        <table className="data-table">
+          <thead><tr><th>Colaborador</th><th>Rol</th><th className="num">Costo actual</th><th className="w-55">Nuevo costo / hora (MXN)</th><th></th></tr></thead>
+          <tbody>
+            {rows.map((u) => {
+              const dirty = drafts[u.id] !== undefined && drafts[u.id] !== String(costOf.get(u.id) ?? '')
+              return (
+                <tr key={u.id}>
+                  <td>{u.name}<br /><small className="text-muted">{u.position ?? ''}</small></td>
+                  <td>{ROLE_LABEL[u.role]}</td>
+                  <td className="num">{costOf.has(u.id) ? formatMoney(costOf.get(u.id)!) : <span className="text-muted">Sin definir</span>}</td>
+                  <td><input type="number" min="0" step="0.01" value={valueFor(u.id)} onChange={(e) => setDrafts({ ...drafts, [u.id]: e.target.value })} className="w-full" /></td>
+                  <td className="row-actions"><button disabled={!dirty || savingId === u.id} onClick={() => save(u.id)}>Guardar</button></td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

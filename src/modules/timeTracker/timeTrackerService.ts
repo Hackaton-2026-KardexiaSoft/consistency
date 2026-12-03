@@ -2,6 +2,7 @@ import { createFirestoreService } from '../../services/firestoreService'
 import { TimeEntry } from '../../models'
 
 export const timeEntriesService = createFirestoreService<TimeEntry>('timeEntries')
+export const WEEKLY_GOAL_SECONDS = 40 * 3600
 
 export function formatDuration(totalSeconds: number): string {
   const h = Math.floor(totalSeconds / 3600)

@@ -1,4 +1,5 @@
 import { doc, runTransaction } from 'firebase/firestore'
+import { addDays, format, isMatch } from 'date-fns'
 import { db } from '../../firebase/config'
 import { createFirestoreService } from '../../services/firestoreService'
 import { Obligation } from '../../models'
@@ -8,6 +9,17 @@ import {
 } from '../calendar/semaphoreSettings'
 
 export const obligationsService = createFirestoreService<Obligation>('obligations')
+
+export const OBLIGATION_AGENDA_DAYS = 7
+
+export function obligationAgendaCutoff(today = new Date()): string {
+  return format(addDays(today, OBLIGATION_AGENDA_DAYS), 'yyyy-MM-dd')
+}
+
+export function isObligationDueBy(obligation: Obligation, cutoff: string): boolean {
+  return obligation.status !== 'DONE' && /^\d{4}-\d{2}-\d{2}$/.test(obligation.dueDate) &&
+    obligation.dueDate <= cutoff && isMatch(obligation.dueDate, 'yyyy-MM-dd')
+}
 
 export async function reassignObligation(id: string, toUserId: string, changedBy: string, changedByName: string): Promise<void> {
   const ref = doc(db, 'obligations', id)

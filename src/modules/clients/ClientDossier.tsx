@@ -40,7 +40,7 @@ function ClientContacts({ clientId, admin }: { clientId: string; admin: boolean 
     <ul>{contacts.map(c => <li key={c.id}><strong>{c.name}</strong> · {c.position} · {c.phone} · {c.email}
       {c.primary && ' · Principal'}{c.payments && ' · Encargado de pagos'}</li>)}</ul>
     {!contacts.length && <p>Sin contactos adicionales.</p>}
-    {admin && <details><summary>Registrar contacto</summary><form onSubmit={save} className="inline-form form-grid">
+    {admin && <details><summary>Registrar contacto</summary><form onSubmit={save} className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]">
       <label>Nombre <input name="name" required maxLength={150} /></label>
       <label>Cargo <input name="position" required maxLength={120} /></label>
       <label>Teléfono <input name="phone" type="tel" required maxLength={32} /></label>
@@ -115,13 +115,19 @@ export default function ClientDossier() {
   if (!profile) return null
   const client = clients.find(c => c.id === clientId)
   const base = homeRouteForRole(profile.role) + '/expedientes'
-  return <div className="module-page"><h1>Expediente del cliente</h1>
-    <label>Cliente <select value={clientId || ''} onChange={e => navigate(base + (e.target.value ? '/' + e.target.value : ''))}>
-      <option value="">Selecciona un cliente</option>
-      {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-    </select></label>
-    {error && <p role="alert">{error}</p>}
-    {loaded && clientId && !client && <p>Cliente no encontrado.</p>}
-    {client && <RecordView key={client.id + profile.id} client={client} profile={profile} />}
-  </div>
+  return (
+    <div className="min-w-0">
+      <h1>Expediente del cliente</h1>
+      <label className="my-4 flex max-w-md flex-col gap-1 text-muted">
+        Cliente
+        <select className="field min-w-0" value={clientId || ''} onChange={e => navigate(base + (e.target.value ? '/' + e.target.value : ''))}>
+          <option value="">Selecciona un cliente</option>
+          {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </label>
+      {error && <p role="alert">{error}</p>}
+      {loaded && clientId && !client && <p>Cliente no encontrado.</p>}
+      {client && <div className="grid min-w-0 grid-cols-1 gap-4"><RecordView key={client.id + profile.id} client={client} profile={profile} /></div>}
+    </div>
+  )
 }
