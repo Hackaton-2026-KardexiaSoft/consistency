@@ -67,39 +67,39 @@ export default function PanelUser({ isForced, onSuccessChange }: PanelUserProps)
 
 if (!isForced) {
     return (
-      <div className="module-page" style={{ maxWidth: '700px', margin: '0 auto' }}>
+      <div className="min-w-0 max-w-[700px] my-0 mx-auto">
         <h1>Mi Perfil</h1>
-        <p className="page-subtitle">Información general de tu cuenta y configuración de seguridad</p>
+        <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Información general de tu cuenta y configuración de seguridad</p>
 
         {/* Tarjeta con los datos del usuario */}
-        <div className="card" style={{ padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', marginTop: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-            <div className="avatar" style={{ width: '70px', height: '70px', fontSize: '1.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a', color: '#fff', borderRadius: '50%', fontWeight: 'bold' }}>
+        <div className="card p-8 flex flex-col gap-6 mt-4">
+          <div className="flex items-center gap-6">
+            <div className="avatar w-17.5 h-17.5 text-[1.8rem] flex items-center justify-center bg-brand text-white rounded-full font-bold">
               {profile ? initials(profile.name) : 'U'}
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.4rem' }}>{profile?.name || 'Usuario'}</h2>
-              <p className="muted" style={{ margin: '4px 0 0 0' }}>{profile?.position || 'Sin puesto asignado'}</p>
+              <h2 className="m-0 text-[1.4rem]">{profile?.name || 'Usuario'}</h2>
+              <p className="text-muted mx-0 mt-1 mb-0">{profile?.position || 'Sin puesto asignado'}</p>
             </div>
           </div>
 
-          <hr style={{ border: '0', borderTop: '1px solid #e2e8f0' }} />
+          <hr className="border-0 border-t border-solid border-slate-200" />
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.2rem' }}>
+          <div className="grid grid-cols-1 gap-[1.2rem] sm:grid-cols-2">
             <div>
-              <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>Correo electrónico</span>
+              <span className="text-muted text-[0.85rem] block">Correo electrónico</span>
               <strong>{profile?.email || '—'}</strong>
             </div>
             <div>
-              <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>Teléfono</span>
+              <span className="text-muted text-[0.85rem] block">Teléfono</span>
               <strong>{profile?.phone || '—'}</strong>
             </div>
             <div>
-              <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>Rol en el sistema</span>
+              <span className="text-muted text-[0.85rem] block">Rol en el sistema</span>
               <strong>{profile?.role || '—'}</strong>
             </div>
             <div>
-              <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>Estado</span>
+              <span className="text-muted text-[0.85rem] block">Estado</span>
               <span className={'pill ' + (profile?.active ? 'ok' : 'off')}>
                 {profile?.active ? 'Activo' : 'Inactivo'}
               </span>
@@ -108,13 +108,13 @@ if (!isForced) {
         </div>
 
         {/* Sección independiente para cambiar contraseña de forma voluntaria */}
-        <div className="card" style={{ padding: '2rem', marginTop: '1.5rem' }}>
-          <h3 style={{ marginTop: 0, fontSize: '1.2rem' }}>Seguridad y Contraseña</h3>
-          <p className="muted" style={{ fontSize: '0.9rem', marginBottom: '1.2rem' }}>
+        <div className="card p-8 mt-6">
+          <h3 className="mt-0 text-[1.2rem]">Seguridad y Contraseña</h3>
+          <p className="text-muted text-[0.9rem] mb-[1.2rem]">
             Si deseas actualizar tu contraseña actual por motivos de seguridad, ingresa los datos a continuación.
           </p>
 
-          <form onSubmit={handleUpdatePassword} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+          <form onSubmit={handleUpdatePassword} className="flex flex-col gap-3">
             <label className="form-field">
               <span>Contraseña actual</span>
               <input 
@@ -151,7 +151,7 @@ if (!isForced) {
             {error && <div className="alert alert-error">{error}</div>}
             {mensaje && <div className="alert alert-success">{mensaje}</div>}
 
-            <div style={{ marginTop: '0.5rem' }}>
+            <div className="mt-2">
               <button className="btn" type="submit" disabled={busy}>
                 {busy ? 'Actualizando...' : 'Actualizar contraseña'}
               </button>
@@ -163,9 +163,9 @@ if (!isForced) {
   }
 
   return (
-    <div className="card user-form">
+    <div className="card mb-[1.1rem]">
       <h3>Cambiar contraseña obligatoria</h3>
-      <form onSubmit={handleUpdatePassword} style={{ display: "flex", flexDirection: "column", gap: "12px", marginTop: "15px" }}>
+      <form onSubmit={handleUpdatePassword} className="flex flex-col gap-3 mt-[15px]">
         <label className="form-field">
           <span>Contraseña actual (temporal asignada)</span>
           <input 

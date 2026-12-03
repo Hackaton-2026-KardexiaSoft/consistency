@@ -185,16 +185,16 @@ export default function ObligationsPage() {
   }
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Obligaciones fiscales</h1>
 
-      <p className="module-note">
+      <p className="text-[0.85rem] text-muted">
         Control de obligaciones fiscales por cliente,
         responsable y fecha límite.
       </p>
 
       {error && (
-        <p role="alert" style={{ color: '#b91c1c' }}>
+        <p role="alert" className="text-red-700">
           {error}
         </p>
       )}
@@ -203,15 +203,7 @@ export default function ObligationsPage() {
       {success && (
         <div
           role="status"
-          style={{
-            padding: '12px 16px',
-            marginBottom: '16px',
-            backgroundColor: '#ecfdf5',
-            color: '#166534',
-            border: '1px solid #86efac',
-            borderRadius: '8px',
-            fontWeight: 500
-          }}
+          className="py-3 px-4 mb-4 bg-[#ecfdf5] text-green-800 border border-solid border-[#86efac] rounded-[8px] font-medium"
         >
           ✓ {success}
         </div>
@@ -219,7 +211,7 @@ export default function ObligationsPage() {
 
       {canManage && (
         <form
-          className="inline-form form-grid"
+          className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]"
           onSubmit={handleSubmit}
         >
           <select
@@ -300,7 +292,7 @@ export default function ObligationsPage() {
       )}
 
       <div
-        className="inline-form form-grid"
+        className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]"
         aria-label="Filtros de obligaciones fiscales"
       >
         <select
@@ -389,200 +381,202 @@ export default function ObligationsPage() {
       {loading ? (
         <p>Cargando…</p>
       ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th></th>
-              <th>Obligación fiscal</th>
-              <th>Cliente</th>
-              <th>Responsable</th>
-              <th>Fecha límite</th>
-              <th>Estado</th>
-              <th>Cumplimiento / historial</th>
-            </tr>
-          </thead>
+        <div className="min-w-0 overflow-x-auto print:overflow-visible">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th></th>
+                <th>Obligación fiscal</th>
+                <th>Cliente</th>
+                <th>Responsable</th>
+                <th>Fecha límite</th>
+                <th>Estado</th>
+                <th>Cumplimiento / historial</th>
+              </tr>
+            </thead>
 
-          <tbody>
-            {filtered.map((o) => {
-              const allowed =
-                canManage ||
-                o.assignedUserId === profile?.id
+            <tbody>
+              {filtered.map((o) => {
+                const allowed =
+                  canManage ||
+                  o.assignedUserId === profile?.id
 
-              return (
-                <tr key={o.id}>
-                  <td>
-                    <span
-                      className={
-                        'semaphore ' +
-                        obligationSemaphore(
-                          o.dueDate,
-                          o.status,
-                          settings
-                        )
-                      }
-                    />
-                  </td>
-
-                  <td>{o.name}</td>
-                  <td>{clientName(o.clientId)}</td>
-
-                  <td>
-                    {canManage ? (
-                      <select
-                        aria-label={
-                          'Responsable de ' + o.name
+                return (
+                  <tr key={o.id}>
+                    <td>
+                      <span
+                        className={
+                          'semaphore ' +
+                          obligationSemaphore(
+                            o.dueDate,
+                            o.status,
+                            settings
+                          )
                         }
-                        disabled={
-                          busyId !== null ||
-                          o.status === 'DONE'
-                        }
-                        value={o.assignedUserId}
-                        onChange={(e) =>
-                          changeAssignee(o, e.target.value)
-                        }
-                      >
-                        <option value="">
-                          Sin responsable
-                        </option>
-                        {users.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.name}
+                      />
+                    </td>
+
+                    <td>{o.name}</td>
+                    <td>{clientName(o.clientId)}</td>
+
+                    <td>
+                      {canManage ? (
+                        <select
+                          aria-label={
+                            'Responsable de ' + o.name
+                          }
+                          disabled={
+                            busyId !== null ||
+                            o.status === 'DONE'
+                          }
+                          value={o.assignedUserId}
+                          onChange={(e) =>
+                            changeAssignee(o, e.target.value)
+                          }
+                        >
+                          <option value="">
+                            Sin responsable
                           </option>
-                        ))}
-                      </select>
-                    ) : (
-                      userName(o.assignedUserId)
-                    )}
-                  </td>
+                          {users.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        userName(o.assignedUserId)
+                      )}
+                    </td>
 
-                  <td>{o.dueDate}</td>
+                    <td>{o.dueDate}</td>
 
-                  <td>
-                    {allowed && o.status !== 'DONE' ? (
-                      <select
-                        aria-label={'Estado de ' + o.name}
-                        disabled={busyId !== null}
-                        value={o.status}
-                        onChange={(e) =>
-                          changeStatus(
-                            o,
-                            e.target.value as ObligationStatus
+                    <td>
+                      {allowed && o.status !== 'DONE' ? (
+                        <select
+                          aria-label={'Estado de ' + o.name}
+                          disabled={busyId !== null}
+                          value={o.status}
+                          onChange={(e) =>
+                            changeStatus(
+                              o,
+                              e.target.value as ObligationStatus
+                            )
+                          }
+                        >
+                          {Object.entries(STATUS_LABEL).map(
+                            ([k, v]) => (
+                              <option key={k} value={k}>
+                                {v}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      ) : (
+                        <span className="pill neutral">
+                          {STATUS_LABEL[o.status]}
+                        </span>
+                      )}
+                    </td>
+
+                    <td>
+                      {o.completedAt ? (
+                        <div>
+                          Completada:{' '}
+                          {new Date(
+                            o.completedAt
+                          ).toLocaleString('es-MX')}
+                          <div>
+                            Por:{' '}
+                            {o.completedByName ||
+                              userName(o.completedBy || '')}
+                          </div>
+                        </div>
+                      ) : (
+                        '—'
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setHistoryId(
+                            historyId === o.id ? null : o.id
                           )
                         }
                       >
-                        {Object.entries(STATUS_LABEL).map(
-                          ([k, v]) => (
-                            <option key={k} value={k}>
-                              {v}
-                            </option>
-                          )
-                        )}
-                      </select>
-                    ) : (
-                      <span className="pill neutral">
-                        {STATUS_LABEL[o.status]}
-                      </span>
-                    )}
-                  </td>
+                        {historyId === o.id
+                          ? 'Ocultar'
+                          : 'Ver'}{' '}
+                        historial
+                      </button>
 
-                  <td>
-                    {o.completedAt ? (
-                      <div>
-                        Completada:{' '}
-                        {new Date(
-                          o.completedAt
-                        ).toLocaleString('es-MX')}
+                      {historyId === o.id && (
                         <div>
-                          Por:{' '}
-                          {o.completedByName ||
-                            userName(o.completedBy || '')}
+                          <strong>Reasignaciones</strong>
+
+                          {(o.assignmentHistory || []).length ===
+                          0 ? (
+                            <p>
+                              Sin reasignaciones registradas.
+                            </p>
+                          ) : (
+                            <ul>
+                              {o.assignmentHistory!.map(
+                                (h, i) => (
+                                  <li key={i}>
+                                    {userName(h.fromUserId)}
+                                    {' → '}
+                                    {userName(h.toUserId)}
+                                    {' · '}
+                                    {new Date(
+                                      h.changedAt
+                                    ).toLocaleString('es-MX')}
+                                    {' · Por '}
+                                    {h.changedByName}
+                                  </li>
+                                )
+                              )}
+                            </ul>
+                          )}
+
+                          <strong>Cumplimientos</strong>
+
+                          {(o.completionHistory || []).length ===
+                          0 ? (
+                            <p>
+                              Sin registros de cumplimiento.
+                            </p>
+                          ) : (
+                            <ul>
+                              {o.completionHistory!.map(
+                                (h, i) => (
+                                  <li key={i}>
+                                    {h.userName}
+                                    {' · '}
+                                    {new Date(
+                                      h.completedAt
+                                    ).toLocaleString('es-MX')}
+                                  </li>
+                                )
+                              )}
+                            </ul>
+                          )}
                         </div>
-                      </div>
-                    ) : (
-                      '—'
-                    )}
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setHistoryId(
-                          historyId === o.id ? null : o.id
-                        )
-                      }
-                    >
-                      {historyId === o.id
-                        ? 'Ocultar'
-                        : 'Ver'}{' '}
-                      historial
-                    </button>
-
-                    {historyId === o.id && (
-                      <div>
-                        <strong>Reasignaciones</strong>
-
-                        {(o.assignmentHistory || []).length ===
-                        0 ? (
-                          <p>
-                            Sin reasignaciones registradas.
-                          </p>
-                        ) : (
-                          <ul>
-                            {o.assignmentHistory!.map(
-                              (h, i) => (
-                                <li key={i}>
-                                  {userName(h.fromUserId)}
-                                  {' → '}
-                                  {userName(h.toUserId)}
-                                  {' · '}
-                                  {new Date(
-                                    h.changedAt
-                                  ).toLocaleString('es-MX')}
-                                  {' · Por '}
-                                  {h.changedByName}
-                                </li>
-                              )
-                            )}
-                          </ul>
-                        )}
-
-                        <strong>Cumplimientos</strong>
-
-                        {(o.completionHistory || []).length ===
-                        0 ? (
-                          <p>
-                            Sin registros de cumplimiento.
-                          </p>
-                        ) : (
-                          <ul>
-                            {o.completionHistory!.map(
-                              (h, i) => (
-                                <li key={i}>
-                                  {h.userName}
-                                  {' · '}
-                                  {new Date(
-                                    h.completedAt
-                                  ).toLocaleString('es-MX')}
-                                </li>
-                              )
-                            )}
-                          </ul>
-                        )}
-                      </div>
-                    )}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={7}>
+                    No hay obligaciones fiscales con estos filtros.
                   </td>
                 </tr>
-              )
-            })}
-
-            {filtered.length === 0 && (
-              <tr>
-                <td colSpan={7}>
-                  No hay obligaciones fiscales con estos filtros.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

@@ -14,7 +14,7 @@ interface Props {
 export default function ProfitabilityView({ report, clientName, userName }: Props) {
   const { employees, clients, totals } = report
 
-  if (employees.length === 0) return <p className="module-note">Sin registros de tiempo para estos filtros.</p>
+  if (employees.length === 0) return <p className="text-[0.85rem] text-muted">Sin registros de tiempo para estos filtros.</p>
 
   return (
     <>
@@ -25,51 +25,55 @@ export default function ProfitabilityView({ report, clientName, userName }: Prop
       </div>
 
       {!totals.complete && (
-        <p className="footnote" role="status">
+        <p className="mt-[0.8rem] text-[0.78rem] text-muted" role="status">
           ⚠ Faltan tarifas o costos por hora para algunas horas: no suman al ingreso o al costo, así que los
           números de las filas marcadas están incompletos.
         </p>
       )}
 
       <h4>Margen de utilidad por cliente</h4>
-      <table className="report-table">
-        <thead><tr><th>Cliente</th><th>Horas</th><th>Ingreso</th><th>Costo</th><th>Utilidad</th><th>Margen</th></tr></thead>
-        <tbody>
-          {clients.map((c) => (
-            <tr key={c.clientId}>
-              <td>
-                {clientName(c.clientId)}
-                {c.unpricedSeconds > 0 && <><br /><small className="overdue">Sin tarifa en {formatHours(c.unpricedSeconds)}</small></>}
-                {c.uncostedSeconds > 0 && <><br /><small className="overdue">Sin costo por hora en {formatHours(c.uncostedSeconds)}</small></>}
-              </td>
-              <td>{formatClock(c.seconds)}</td>
-              <td>{formatMoney(c.revenue)}</td>
-              <td>{formatMoney(c.cost)}</td>
-              <td className={c.profit < 0 ? 'overdue' : ''}>{formatMoney(c.profit)}</td>
-              <td className={c.marginPct !== null && c.marginPct < 0 ? 'overdue' : ''}>{pct(c.marginPct)}</td>
-            </tr>
-          ))}
-        </tbody>
-        <tfoot>
-          <tr><th>Total</th><th>{formatClock(totals.seconds)}</th><th>{formatMoney(totals.revenue)}</th><th>{formatMoney(totals.cost)}</th><th>{formatMoney(totals.profit)}</th><th>{pct(totals.marginPct)}</th></tr>
-        </tfoot>
-      </table>
+      <div className="min-w-0 overflow-x-auto print:overflow-visible">
+        <table className="report-table">
+          <thead><tr><th>Cliente</th><th>Horas</th><th>Ingreso</th><th>Costo</th><th>Utilidad</th><th>Margen</th></tr></thead>
+          <tbody>
+            {clients.map((c) => (
+              <tr key={c.clientId}>
+                <td>
+                  {clientName(c.clientId)}
+                  {c.unpricedSeconds > 0 && <><br /><small className="overdue">Sin tarifa en {formatHours(c.unpricedSeconds)}</small></>}
+                  {c.uncostedSeconds > 0 && <><br /><small className="overdue">Sin costo por hora en {formatHours(c.uncostedSeconds)}</small></>}
+                </td>
+                <td>{formatClock(c.seconds)}</td>
+                <td>{formatMoney(c.revenue)}</td>
+                <td>{formatMoney(c.cost)}</td>
+                <td className={c.profit < 0 ? 'overdue' : ''}>{formatMoney(c.profit)}</td>
+                <td className={c.marginPct !== null && c.marginPct < 0 ? 'overdue' : ''}>{pct(c.marginPct)}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr><th>Total</th><th>{formatClock(totals.seconds)}</th><th>{formatMoney(totals.revenue)}</th><th>{formatMoney(totals.cost)}</th><th>{formatMoney(totals.profit)}</th><th>{pct(totals.marginPct)}</th></tr>
+          </tfoot>
+        </table>
+      </div>
 
-      <h4 style={{ marginTop: '1.4rem' }}>Costo operativo por colaborador</h4>
-      <table className="report-table">
-        <thead><tr><th>Colaborador</th><th>Horas</th><th>Costo por hora</th><th>Costo operativo</th></tr></thead>
-        <tbody>
-          {employees.map((e) => (
-            <tr key={e.userId}>
-              <td>{userName(e.userId)}</td>
-              <td>{formatClock(e.seconds)}</td>
-              <td>{e.hourlyCost === null ? <span className="overdue">Sin definir</span> : formatMoney(e.hourlyCost)}</td>
-              <td>{formatMoney(e.operatingCost)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="footnote">
+      <h4 className="mt-[1.4rem]">Costo operativo por colaborador</h4>
+      <div className="min-w-0 overflow-x-auto print:overflow-visible">
+        <table className="report-table">
+          <thead><tr><th>Colaborador</th><th>Horas</th><th>Costo por hora</th><th>Costo operativo</th></tr></thead>
+          <tbody>
+            {employees.map((e) => (
+              <tr key={e.userId}>
+                <td>{userName(e.userId)}</td>
+                <td>{formatClock(e.seconds)}</td>
+                <td>{e.hourlyCost === null ? <span className="overdue">Sin definir</span> : formatMoney(e.hourlyCost)}</td>
+                <td>{formatMoney(e.operatingCost)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-[0.8rem] text-[0.78rem] text-muted">
         Ingreso = horas × tarifa vigente del cliente en la fecha trabajada. Costo = horas × costo por hora del colaborador.
         Margen = utilidad ÷ ingreso.
       </p>

@@ -48,21 +48,21 @@ export default function StopTimerModal({ timer, onClose }: { timer: Timer; onClo
   const hasPick = !!(pick.clientId || pick.projectId || pick.taskId)
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Guardar tiempo" onClick={(e) => e.stopPropagation()}>
-        <h2>Guardar tiempo</h2>
-        <div className="modal-duration">{formatClock(timer.elapsed)}</div>
-        <p className="muted" style={{ margin: '0 0 .8rem', fontSize: '.85rem' }}>Asigna este tiempo a un cliente, proyecto o tarea.</p>
-        <div className="modal-fields">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-brand/45 p-4 print:hidden" onClick={onClose}>
+      <div className="max-h-[90vh] w-full max-w-[420px] overflow-y-auto rounded-[14px] bg-white p-[1.4rem] shadow-[0_20px_50px_rgba(1,7,41,0.35)]" role="dialog" aria-modal="true" aria-label="Guardar tiempo" onClick={(e) => e.stopPropagation()}>
+        <h2 className="mx-0 mt-0 mb-[0.3rem]">Guardar tiempo</h2>
+        <div className="mb-[0.2rem] font-clock text-[2rem] font-bold text-brand">{formatClock(timer.elapsed)}</div>
+        <p className="text-muted mx-0 mt-0 mb-[0.8rem] text-[0.85rem]">Asigna este tiempo a un cliente, proyecto o tarea.</p>
+        <div className="grid gap-[0.6rem] [&_input]:w-full [&_select]:w-full">
           <ActivityPicker clients={clients} projects={projects} tasks={tasks} value={pick} onChange={setPick} />
-          <input placeholder="Descripción (opcional)" value={description} onChange={(e) => setDescription(e.target.value)} />
+          <input className="field" placeholder="Descripción (opcional)" value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
-        <div className="modal-actions">
+        <div className="mt-4 flex flex-wrap gap-2">
           <button className="btn" disabled={busy || !hasPick} onClick={() => save(true)}>Guardar</button>
           <button className="btn btn-ghost" disabled={busy} onClick={() => save(false)}>Guardar sin asignar</button>
           <button className="btn btn-ghost" disabled={busy} onClick={onClose}>Seguir contando</button>
         </div>
-        <p className="footnote" style={{ marginTop: '.7rem' }}>Si lo guardas sin asignar, el registro aparecerá sin cliente ni proyecto.</p>
+        <p className="text-[0.78rem] text-muted mt-[0.7rem]">Si lo guardas sin asignar, el registro aparecerá sin cliente ni proyecto.</p>
       </div>
     </div>
   )

@@ -50,9 +50,9 @@ export default function RatesPage() {
   }
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Tarifas por cliente</h1>
-      <p className="page-subtitle">
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">
         Precio por hora que se cobra a cada cliente. El cobro estimado usa la tarifa vigente en la fecha en que se trabajó.
       </p>
 
@@ -65,29 +65,31 @@ export default function RatesPage() {
 
       {clientId && (
         <>
-          <form className="inline-form form-grid" onSubmit={handleAdd}>
-            <label className="muted">Desde<input type="date" value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} required /></label>
-            <label className="muted">Hasta (opcional)<input type="date" value={form.validTo} onChange={(e) => setForm({ ...form, validTo: e.target.value })} /></label>
-            <label className="muted">Tarifa por hora (MXN)<input type="number" min="1" step="0.01" placeholder="Ej. 450" value={form.hourlyRate} onChange={(e) => setForm({ ...form, hourlyRate: e.target.value })} required /></label>
+          <form className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]" onSubmit={handleAdd}>
+            <label className="text-muted">Desde<input type="date" value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} required /></label>
+            <label className="text-muted">Hasta (opcional)<input type="date" value={form.validTo} onChange={(e) => setForm({ ...form, validTo: e.target.value })} /></label>
+            <label className="text-muted">Tarifa por hora (MXN)<input type="number" min="1" step="0.01" placeholder="Ej. 450" value={form.hourlyRate} onChange={(e) => setForm({ ...form, hourlyRate: e.target.value })} required /></label>
             <button type="submit" className="btn" disabled={busy}>Agregar tarifa</button>
           </form>
           {error && <p role="alert" className="overdue">{error}</p>}
 
-          <table className="data-table">
-            <thead><tr><th>Desde</th><th>Hasta</th><th className="num">Tarifa / hora</th><th></th><th></th></tr></thead>
-            <tbody>
-              {sorted.length === 0 && <tr><td colSpan={5} className="muted">Este cliente todavía no tiene tarifas. Sus horas no se incluirán en el cobro estimado.</td></tr>}
-              {sorted.map((r) => (
-                <tr key={r.id}>
-                  <td>{r.validFrom}</td>
-                  <td>{r.validTo || 'Sin fin'}</td>
-                  <td className="num">{formatMoney(r.hourlyRate)}</td>
-                  <td>{isCurrent(r) && <span className="status-pill status-active">Vigente</span>}</td>
-                  <td className="row-actions"><button onClick={() => handleDelete(r)}>Eliminar</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="min-w-0 overflow-x-auto print:overflow-visible">
+            <table className="data-table">
+              <thead><tr><th>Desde</th><th>Hasta</th><th className="num">Tarifa / hora</th><th></th><th></th></tr></thead>
+              <tbody>
+                {sorted.length === 0 && <tr><td colSpan={5} className="text-muted">Este cliente todavía no tiene tarifas. Sus horas no se incluirán en el cobro estimado.</td></tr>}
+                {sorted.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.validFrom}</td>
+                    <td>{r.validTo || 'Sin fin'}</td>
+                    <td className="num">{formatMoney(r.hourlyRate)}</td>
+                    <td>{isCurrent(r) && <span className="status-pill status-active">Vigente</span>}</td>
+                    <td className="row-actions"><button onClick={() => handleDelete(r)}>Eliminar</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
     </div>

@@ -1,4 +1,3 @@
-import './taskDetailPage.css'
 import LateTimeForm from '../timeTracker/LateTimeForm'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
@@ -60,10 +59,10 @@ export default function TaskDetailPage() {
 
   if (!profile) return null
   const base = homeRouteForRole(profile.role)
-  const back = <Link className="back-link" to={`${base}/tasks`}>← Volver al tablero</Link>
+  const back = <Link className="mb-[0.6rem] inline-block text-[0.82rem] text-muted no-underline print:hidden" to={`${base}/tasks`}>← Volver al tablero</Link>
 
-  if (task === undefined) return <div className="module-page task-detail-enhanced">{back}<p>Cargando…</p></div>
-  if (task === null) return <div className="module-page">{back}<p>La tarea no existe o no tienes acceso a ella.</p></div>
+  if (task === undefined) return <div className="mx-auto min-w-0 max-w-[1450px]">{back}<p>Cargando…</p></div>
+  if (task === null) return <div className="min-w-0">{back}<p>La tarea no existe o no tienes acceso a ella.</p></div>
 
   const isOperator = profile.role === 'OPERATOR'
   const project = projects.find((p) => p.id === task.projectId)
@@ -175,6 +174,16 @@ export default function TaskDetailPage() {
     : daysLeft <= 7 ? 'warning'
     : 'safe'
 
+  const deadlineTone = {
+    safe: 'border-green-200 bg-green-50 text-green-800',
+    completed: 'border-green-200 bg-green-50 text-green-800',
+    warning: 'border-amber-200 bg-amber-50 text-amber-800',
+    danger: 'border-red-200 bg-red-50 text-red-800',
+    overdue: 'border-red-200 bg-red-50 text-red-800',
+    neutral: 'border-border bg-slate-50 text-slate-600',
+  }
+  const statCard = 'flex min-w-0 flex-col items-start justify-center gap-2.5 rounded-xl border border-solid p-[18px] [&>strong]:text-[15px]'
+  const historyItem = 'ml-[5px] border-0 border-l-2 border-solid border-border pb-[18px] pl-[18px] last:border-transparent [&_strong]:mb-[5px] [&_strong]:block [&_small]:text-[12px] [&_small]:text-muted'
   const deadlineLabel =
     task.status === 'COMPLETED' ? 'Completada'
     : daysLeft === null ? 'Sin fecha límite'
@@ -185,49 +194,49 @@ export default function TaskDetailPage() {
     : 'En tiempo'
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       {back}
-      <div className="task-header">
+      <div className="flex flex-wrap items-center gap-[0.7rem] [&_h1]:m-0">
         {editing
-          ? <input className="field" style={{ fontSize: '1.2rem', fontWeight: 700, minWidth: 280 }} value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+          ? <input className="field text-[1.2rem] font-bold min-w-[280px]" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
           : <h1>{task.title}</h1>}
         <span className={'priority-pill priority-' + task.priority.toLowerCase()}>Prioridad {PRIORITY_LABEL[task.priority].toLowerCase()}</span>
       </div>
-      <p className="page-subtitle">
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">
         {client?.name ?? '—'} · Asignada a {userName(task.assignedUserId)} · <span className={isOverdue(task) ? 'overdue' : ''}>Vence {due}</span>
         {task.assignedBy && task.assignedBy !== task.assignedUserId && <> · Asignada por {userName(task.assignedBy)}</>}
       </p>
 
-      <div className="task-detail-summary">
-        <div className="task-detail-stat">
-          <span className="task-detail-stat-label">Estado</span>
+      <div className="my-6 grid grid-cols-4 gap-3.5 max-[1100px]:grid-cols-2 max-[650px]:grid-cols-1">
+        <div className={`${statCard} border-border bg-surface`}>
+          <span className="text-[12px] font-semibold text-muted">Estado</span>
           <strong>{STATUS_LABEL[task.status]}</strong>
         </div>
 
-        <div className="task-detail-stat">
-          <span className="task-detail-stat-label">Prioridad</span>
+        <div className={`${statCard} border-border bg-surface`}>
+          <span className="text-[12px] font-semibold text-muted">Prioridad</span>
           <span className={'priority-pill priority-' + task.priority.toLowerCase()}>
             {PRIORITY_LABEL[task.priority]}
           </span>
         </div>
 
-        <div className={`task-detail-stat task-detail-semaphore ${deadlineLevel}`}>
-          <span className="task-detail-stat-label">Semáforo de vencimiento</span>
+        <div className={`${statCard} ${deadlineTone[deadlineLevel]}`}>
+          <span className="text-[12px] font-semibold">Semáforo de vencimiento</span>
           <strong>{deadlineLabel}</strong>
         </div>
 
-        <div className="task-detail-stat">
-          <span className="task-detail-stat-label">Horas estimadas</span>
+        <div className={`${statCard} border-border bg-surface`}>
+          <span className="text-[12px] font-semibold text-muted">Horas estimadas</span>
           <strong>{task.estimatedHours ?? 0} h</strong>
         </div>
       </div>
 
-      <div className="task-layout">
-        <div className="stack">
+      <div className="mt-4 grid grid-cols-[minmax(0,1.9fr)_minmax(260px,1fr)] gap-[1.1rem] max-[860px]:grid-cols-1">
+        <div className="flex flex-col gap-[1.1rem]">
           <div className="timer-card">
-            <div className="timer-label">{mine ? (timer.running ? 'Tiempo en curso' : 'Cronómetro en pausa') : 'Cronómetro'}</div>
+            <div className="text-[0.68rem] tracking-[0.08em] text-muted uppercase">{mine ? (timer.running ? 'Tiempo en curso' : 'Cronómetro en pausa') : 'Cronómetro'}</div>
             <div className="timer-display">{mine ? formatClock(timer.elapsed) : '00:00:00'}</div>
-            <div className="timer-actions">
+            <div className="flex flex-wrap justify-center gap-[0.6rem]">
               {mine ? (
                 <>
                   {timer.running
@@ -240,8 +249,8 @@ export default function TaskDetailPage() {
               )}
               <button className="btn btn-ghost" onClick={() => { setSent(false); setShowManual(v => !v) }}>Solicitar registro</button>
             </div>
-            {otherActive && <p className="timer-note">Tienes un cronómetro en curso en otra actividad. Detenlo para iniciar este.</p>}
-            {timerError && <p className="timer-note" style={{ color: 'var(--danger)' }}>{timerError}</p>}
+            {otherActive && <p className="mx-0 mt-[0.6rem] mb-0 text-[0.82rem] text-muted">Tienes un cronómetro en curso en otra actividad. Detenlo para iniciar este.</p>}
+            {timerError && <p className="mx-0 mt-[0.6rem] mb-0 text-[0.82rem] text-muted text-danger">{timerError}</p>}
             {sent && <p role="status">Solicitud enviada. Las horas se sumarán al aprobarla.</p>}
             {showManual && (
               <LateTimeForm activity={activity} onSent={() => { setSent(true); setShowManual(false) }} />
@@ -252,18 +261,18 @@ export default function TaskDetailPage() {
             <h2>Descripción {!isOperator && !editing && <button className="btn btn-ghost btn-sm" onClick={startEdit}>Editar</button>}</h2>
             {editing ? (
               <>
-                <textarea className="field" style={{ width: '100%', minHeight: 80 }} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+                <textarea className="field w-full min-h-[80px]" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
                 <div className="add-row"><button className="btn btn-sm" onClick={saveEdit}>Guardar</button><button className="btn btn-ghost btn-sm" onClick={() => setEditing(false)}>Cancelar</button></div>
               </>
             ) : (
-              <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{task.description || <span className="muted">Sin descripción.</span>}</p>
+              <p className="m-0 whitespace-pre-wrap">{task.description || <span className="text-muted">Sin descripción.</span>}</p>
             )}
 
-            <h2 style={{ marginTop: '1.3rem' }}>Subtareas {subtasks.length > 0 && <small>{subtasks.filter((s) => s.done).length}/{subtasks.length}</small>}</h2>
+            <h2 className="mt-[1.3rem]">Subtareas {subtasks.length > 0 && <small>{subtasks.filter((s) => s.done).length}/{subtasks.length}</small>}</h2>
             {subtasks.map((s) => (
-              <label key={s.id} className={'subtask' + (s.done ? ' done' : '')}>
+              <label key={s.id} className="flex items-center gap-[0.55rem] border-0 border-b border-solid border-border py-[0.45rem] text-[0.9rem]">
                 <input type="checkbox" checked={s.done} onChange={() => toggleSubtask(s.id)} />
-                <span>{s.title}</span>
+                <span className={s.done ? 'text-muted line-through' : undefined}>{s.title}</span>
               </label>
             ))}
             <div className="add-row">
@@ -274,21 +283,21 @@ export default function TaskDetailPage() {
 
           <div className="card">
             <h2>Comentarios</h2>
-            {comments.length === 0 && <p className="module-note">Aún no hay comentarios.</p>}
+            {comments.length === 0 && <p className="text-[0.85rem] text-muted">Aún no hay comentarios.</p>}
             {comments.map((c) => (
-              <div className="comment" key={c.id}>
+              <div className="mb-[0.9rem] flex gap-[0.7rem]" key={c.id}>
                 <div className="avatar avatar-sm">{initials(c.userName)}</div>
-                <div className="comment-body"><strong>{c.userName}</strong><small>{timeAgo(c.createdAt)}</small><p>{c.text}</p></div>
+                <div className="min-w-0 text-[0.88rem]"><strong className="text-[0.85rem]">{c.userName}</strong><small className="ml-[0.4rem] text-muted">{timeAgo(c.createdAt)}</small><p className="mx-0 mt-[0.2rem] mb-0 wrap-anywhere whitespace-pre-wrap">{c.text}</p></div>
               </div>
             ))}
             <div className="add-row">
               <textarea rows={2} placeholder="Escribe un comentario…" value={commentText} onChange={(e) => setCommentText(e.target.value)} />
-              <button className="btn btn-sm" style={{ alignSelf: 'flex-end' }} onClick={addComment}>Comentar</button>
+              <button className="btn btn-sm self-end" onClick={addComment}>Comentar</button>
             </div>
           </div>
         </div>
 
-        <div className="stack">
+        <div className="flex flex-col gap-[1.1rem]">
           <div className="card">
             <h2>Detalles</h2>
             <div className="detail-row">
@@ -315,28 +324,28 @@ export default function TaskDetailPage() {
               <label>Fecha límite</label>
               <input type="date" value={task.dueDate} disabled={isOperator} onChange={(e) => save({ dueDate: e.target.value })} />
             </div>
-            <div className="detail-row" style={{ marginBottom: 0 }}>
+            <div className="detail-row mb-0">
               <label>Horas estimadas</label>
               <input type="number" min="0" step="0.5" value={task.estimatedHours ?? 0} disabled={isOperator} onChange={(e) => save({ estimatedHours: Number(e.target.value) })} />
             </div>
           </div>
 
-          <div className="card task-detail-history">
+          <div className="card">
             <h2>Historial de cambios de estado {!!task.statusHistory?.length && <small>{task.statusHistory.length}</small>}</h2>
 
             {!task.statusHistory?.length ? (
-              <p className="module-note">
+              <p className="text-[0.85rem] text-muted">
                 Esta tarea todavía no tiene cambios de estado registrados.
               </p>
             ) : (
-              <div className="stack">
+              <div className="flex flex-col">
                 {[...task.statusHistory]
                   .sort((a, b) => b.changedAt - a.changedAt)
                   .map((change, index) => (
-                    <div className="detail-row" key={`${change.changedAt}-${index}`}>
+                    <div className={historyItem} key={`${change.changedAt}-${index}`}>
                       <div>
                         <strong>{change.userName}</strong>
-                        <p className="module-note">
+                        <p className="text-[0.85rem] text-muted">
                           {STATUS_LABEL[change.from] ?? change.from} → {STATUS_LABEL[change.to] ?? change.to}
                         </p>
                       </div>
@@ -349,22 +358,22 @@ export default function TaskDetailPage() {
             )}
           </div>
 
-          <div className="card task-detail-history">
+          <div className="card">
             <h2>Historial de finalización</h2>
 
             {!task.completionHistory?.length ? (
-              <p className="module-note">
+              <p className="text-[0.85rem] text-muted">
                 Esta tarea todavía no tiene finalizaciones registradas.
               </p>
             ) : (
-              <div className="stack">
+              <div className="flex flex-col">
                 {[...task.completionHistory]
                   .sort((a, b) => b.completedAt - a.completedAt)
                   .map((entry, index) => (
-                    <div className="detail-row" key={`${entry.completedAt}-${index}`}>
+                    <div className={historyItem} key={`${entry.completedAt}-${index}`}>
                       <div>
                         <strong>{entry.userName}</strong>
-                        <p className="module-note">
+                        <p className="text-[0.85rem] text-muted">
                           Marcó la tarea como completada
                         </p>
                       </div>
@@ -379,11 +388,11 @@ export default function TaskDetailPage() {
 
           <div className="card">
             <h2>Tiempo registrado</h2>
-            <div className="big-hours">{formatHours(totalSeconds)} {!!task.estimatedHours && <small>/ {task.estimatedHours} h est.</small>}</div>
-            <div style={{ marginTop: '.8rem' }}>
-              {perPerson.length === 0 && <p className="module-note">Aún no hay tiempo registrado.</p>}
+            <div className="text-[1.9rem] font-bold [&>small]:text-[0.85rem] [&>small]:font-normal [&>small]:text-muted">{formatHours(totalSeconds)} {!!task.estimatedHours && <small>/ {task.estimatedHours} h est.</small>}</div>
+            <div className="mt-[0.8rem]">
+              {perPerson.length === 0 && <p className="text-[0.85rem] text-muted">Aún no hay tiempo registrado.</p>}
               {perPerson.map((p) => (
-                <div className="bar-row" key={p.userId} style={{ gridTemplateColumns: '80px 1fr 48px' }}>
+                <div className="bar-row grid-cols-[80px_1fr_48px]" key={p.userId}>
                   <span className="bar-label">{userName(p.userId)}</span>
                   <div className="bar-track"><div className="bar-fill" style={{ width: `${(p.seconds / maxSeconds) * 100}%` }} /></div>
                   <span className="bar-value">{formatHours(p.seconds)}</span>

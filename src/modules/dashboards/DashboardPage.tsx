@@ -25,7 +25,7 @@ function StatCard({ label, value, sub, highlight }: { label: string; value: Reac
 
 function Bars({ rows }: { rows: { key: string; name: string; seconds: number }[] }) {
   const max = Math.max(1, ...rows.map((r) => r.seconds))
-  if (rows.length === 0) return <p className="module-note">Sin horas registradas en el periodo.</p>
+  if (rows.length === 0) return <p className="text-[0.85rem] text-muted">Sin horas registradas en el periodo.</p>
   return (
     <>
       {rows.map((r) => (
@@ -123,9 +123,9 @@ export default function DashboardPage() {
     .slice(0, 6)
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>{isOperator ? 'Mi panel' : 'Panel de control'}</h1>
-      <p className="page-subtitle">Hola, {profile.name}</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Hola, {profile.name}</p>
 
       <div className="toolbar">
         <select value={period} onChange={(e) => setPeriod(e.target.value)}>
@@ -141,7 +141,7 @@ export default function DashboardPage() {
           <option value="">Cliente: Todos</option>
           {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
-        <button className="btn push-right no-print" onClick={() => window.print()}>Generar PDF</button>
+        <button className="btn ml-auto no-print" onClick={() => window.print()}>Generar PDF</button>
       </div>
 
       <div className="stats-grid">
@@ -152,41 +152,43 @@ export default function DashboardPage() {
       </div>
 
       {!isOperator && (
-        <div className="dashboard-columns">
+        <div className="mb-[1.1rem] grid grid-cols-[1fr_1fr] gap-[1.1rem] max-[860px]:grid-cols-1">
           <div className="card"><h2>Tiempo por empleado <small>horas del periodo</small></h2><Bars rows={byEmployee} /></div>
           <div className="card"><h2>Tiempo por cliente <small>horas del periodo</small></h2><Bars rows={byClient} /></div>
         </div>
       )}
       {isOperator && (
-        <div className="card" style={{ marginBottom: '1.1rem' }}><h2>Tiempo por cliente <small>horas del periodo</small></h2><Bars rows={byClient} /></div>
+        <div className="card mb-[1.1rem]"><h2>Tiempo por cliente <small>horas del periodo</small></h2><Bars rows={byClient} /></div>
       )}
 
       {!isOperator && (
-        <div className="card" style={{ marginBottom: '1.1rem' }}>
+        <div className="card mb-[1.1rem]">
           <h2>Distribución del tiempo <small>administradores vs. contadores</small></h2>
           <div className="stack-bar"><div className="seg-a" style={{ width: `${adminPct}%` }} /><div className="seg-b" style={{ width: `${totalSeconds > 0 ? 100 - adminPct : 100}%` }} /></div>
           <div className="legend">
-            <span><i style={{ background: 'var(--accent)' }} />Administradores · {adminPct}%</span>
-            <span><i style={{ background: '#dfe4ee' }} />Contadores · {totalSeconds > 0 ? 100 - adminPct : 0}%</span>
+            <span><i className="bg-accent" />Administradores · {adminPct}%</span>
+            <span><i className="bg-[#dfe4ee]" />Contadores · {totalSeconds > 0 ? 100 - adminPct : 0}%</span>
           </div>
         </div>
       )}
 
       <div className="card">
         <h2>Obligaciones próximas</h2>
-        {upcoming.length === 0 ? <p className="module-note">Sin obligaciones próximas.</p> : (
-          <table className="report-table">
-            <tbody>
-              {upcoming.map((o) => (
-                <tr key={o.id}>
-                  <td style={{ width: 24 }}><span className={'semaphore ' + obligationSemaphore(o.dueDate, o.status)} /></td>
-                  <td>{o.name}</td>
-                  <td className="muted">{clients.find((c) => c.id === o.clientId)?.name ?? '—'}</td>
-                  <td className="muted">{o.dueDate}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {upcoming.length === 0 ? <p className="text-[0.85rem] text-muted">Sin obligaciones próximas.</p> : (
+          <div className="min-w-0 overflow-x-auto print:overflow-visible">
+            <table className="report-table">
+              <tbody>
+                {upcoming.map((o) => (
+                  <tr key={o.id}>
+                    <td className="w-6"><span className={'semaphore ' + obligationSemaphore(o.dueDate, o.status)} /></td>
+                    <td>{o.name}</td>
+                    <td className="text-muted">{clients.find((c) => c.id === o.clientId)?.name ?? '—'}</td>
+                    <td className="text-muted">{o.dueDate}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

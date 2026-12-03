@@ -245,13 +245,13 @@ export default function ReportsPage() {
   }
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <ReportPrintout report={blocked ? null : buildSummary(true)} records={records} issuer={profile?.name} logoRef={printLogo} />
       <h1>Reportes</h1>
-      <p className="page-subtitle">Configura el reporte y expórtalo a PDF, CSV o Excel</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Configura el reporte y expórtalo a PDF, CSV o Excel</p>
 
-      <div className="report-layout">
-        <div className="card config-panel">
+      <div className="grid grid-cols-[minmax(260px,1fr)_1.2fr] gap-[1.1rem] max-[860px]:grid-cols-1 print:block">
+        <div className="card print:hidden">
           <h2>Configuración del reporte</h2>
           <div className="detail-row">
             <label htmlFor="report-type">Tipo de reporte</label>
@@ -299,32 +299,32 @@ export default function ReportsPage() {
             </div>
           )}
           {isHours && (
-            <label className="check-row">
+            <label className="mx-0 mt-[0.4rem] mb-4 flex items-center gap-2 text-[0.88rem]">
               <input type="checkbox" checked={withCharge} onChange={(e) => setWithCharge(e.target.checked)} />
               Incluir cobro estimado
             </label>
           )}
-          <button className="btn" style={{ width: '100%' }} disabled={blocked} onClick={handlePrint}>Generar PDF</button>
-          <div style={{ display: 'flex', gap: '.5rem', marginTop: '.5rem' }}>
-            <button className="btn btn-ghost" style={{ flex: 1 }} disabled={blocked || exporting} onClick={() => handleExport('csv')}>Descargar CSV</button>
-            <button className="btn btn-ghost" style={{ flex: 1 }} disabled={blocked || exporting} onClick={() => handleExport('xlsx')}>Descargar Excel</button>
+          <button className="btn w-full" disabled={blocked} onClick={handlePrint}>Generar PDF</button>
+          <div className="flex gap-2 mt-2">
+            <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('csv')}>Descargar CSV</button>
+            <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('xlsx')}>Descargar Excel</button>
           </div>
-          {exportError && <p role="alert" className="overdue footnote">{exportError}</p>}
+          {exportError && <p role="alert" className="mt-[0.8rem] text-[0.78rem] font-semibold text-danger">{exportError}</p>}
           {loadFailed ? <p role="alert">No se pudieron cargar los datos del reporte. <button type="button" onClick={() => setRetry(n => n + 1)}>Reintentar</button></p>
             : loading ? <p role="status">Cargando los datos del reporte…</p>
             : <>
               {incomplete > 0 && <p role="status">Registros por completar: {incomplete}. Abre «Completar detalle» antes de exportar.</p>}
               {undated.length > 0 && <p role="status">Hay {undated.length} registro(s) sin fecha. Indica la fecha para ubicarlos en su periodo.</p>}
-              {!records.length && !undated.length && <p className="footnote">No hay registros para exportar con estos filtros.</p>}
+              {!records.length && !undated.length && <p className="mt-[0.8rem] text-[0.78rem] text-muted">No hay registros para exportar con estos filtros.</p>}
             </>}
-          <p className="footnote">Se abre el cuadro de impresión del navegador: elige «Guardar como PDF».</p>
+          <p className="mt-[0.8rem] text-[0.78rem] text-muted">Se abre el cuadro de impresión del navegador: elige «Guardar como PDF».</p>
         </div>
 
         <div className="card">
           <h2>Resumen y actividades</h2>
-          <div className="report-preview">
+          <div className="rounded-[10px] border border-solid border-border bg-white p-[1.1rem] print:border-0 [&_h3]:m-0 [&_h3]:text-[1.05rem]">
             <h3>{TYPE_LABEL[type]}</h3>
-            <p className="report-meta">
+            <p className="mx-0 mt-[0.2rem] mb-4 text-[0.78rem] text-muted">
               {monthLabel(period)} · {clientId ? clientName(clientId) : 'Todos los clientes'} · {employeeId ? userName(employeeId) : 'Todos los empleados'}
               <br />Generado el {new Date().toLocaleDateString('es-MX')}
             </p>
@@ -333,16 +333,16 @@ export default function ReportsPage() {
               profitability && <ProfitabilityView report={profitability} clientName={clientName} userName={userName} />
             ) : isHours ? (
               <>
-                {rows.length === 0 && <p className="module-note">Sin registros para estos filtros.</p>}
+                {rows.length === 0 && <p className="text-[0.85rem] text-muted">Sin registros para estos filtros.</p>}
                 {rows.map((r) => (
-                  <div className="bar-row" key={r.key} style={{ gridTemplateColumns: withCharge ? '110px 1fr 56px 80px' : '110px 1fr 56px' }}>
+                  <div className={"bar-row" + " " + (withCharge ? "grid-cols-[110px_1fr_56px_80px]" : "grid-cols-[110px_1fr_56px]")} key={r.key}>
                     <span className="bar-label">{r.name}</span>
                     <div className="bar-track"><div className="bar-fill" style={{ width: `${(r.seconds / maxSeconds) * 100}%` }} /></div>
                     <span className="bar-value">{formatClock(r.seconds)}</span>
                     {withCharge && <span className="bar-value">{formatMoney(r.charge)}</span>}
                   </div>
                 ))}
-                <div className="report-total">
+                <div className="mt-[0.8rem] flex justify-between border-t border-solid border-border pt-[0.6rem] font-bold">
                   <span>Total</span>
                   <span>{formatClock(totalSeconds)}{withCharge && ` · ${formatMoney(totalCharge)}`}</span>
                 </div>
@@ -367,7 +367,7 @@ export default function ReportsPage() {
                   </section>
                 ))}
                 {withCharge && (
-                  <p className="footnote">
+                  <p className="mt-[0.8rem] text-[0.78rem] text-muted">
                     Cobro estimado con la tarifa vigente de cada cliente en la fecha trabajada.
                     {unpriced > 0 && ` ${formatClock(unpriced)} corresponden a clientes o fechas sin tarifa definida y no se incluyen en el cobro.`}
                   </p>
@@ -375,24 +375,26 @@ export default function ReportsPage() {
               </>
             ) : (
               <>
-                <p className="report-meta">
+                <p className="mx-0 mt-[0.2rem] mb-4 text-[0.78rem] text-muted">
                   Total: {obligationRows.length}
                   {' · '}Pendientes: {statusCounts.PENDING}
                   {' · '}En progreso: {statusCounts.IN_PROGRESS}
                   {' · '}Cumplidas: {statusCounts.DONE}
                   {' · '}Vencidas: {statusCounts.OVERDUE}
                 </p>
-                <table className="report-table">
-                <thead><tr><th>Obligación</th><th>Cliente</th><th>Responsable</th><th>Fecha límite</th><th>Estado</th></tr></thead>
-                <tbody>
-                  {obligationRows.length === 0 && <tr><td colSpan={5} className="muted">Sin obligaciones en este periodo.</td></tr>}
-                  {obligationRows.map((o) => (
-                    <tr key={o.id}>
-                      <td>{o.name}</td><td>{clientName(o.clientId)}</td><td>{userName(o.assignedUserId)}</td><td>{o.dueDate}</td><td>{OBLIGATION_STATUS[o.status]}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                </table>
+                <div className="min-w-0 overflow-x-auto print:overflow-visible">
+                  <table className="report-table">
+                  <thead><tr><th>Obligación</th><th>Cliente</th><th>Responsable</th><th>Fecha límite</th><th>Estado</th></tr></thead>
+                  <tbody>
+                    {obligationRows.length === 0 && <tr><td colSpan={5} className="text-muted">Sin obligaciones en este periodo.</td></tr>}
+                    {obligationRows.map((o) => (
+                      <tr key={o.id}>
+                        <td>{o.name}</td><td>{clientName(o.clientId)}</td><td>{userName(o.assignedUserId)}</td><td>{o.dueDate}</td><td>{OBLIGATION_STATUS[o.status]}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  </table>
+                </div>
               </>
             )}
             {!loadFailed && !loading && <ReportActivities key={type + period + clientId + employeeId + obligationStatusFilter}

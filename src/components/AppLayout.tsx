@@ -181,10 +181,7 @@ export default function AppLayout() {
   if (loadingCheck) {
     return (
       <div
-        style={{
-          textAlign: 'center',
-          marginTop: '50px'
-        }}
+        className="text-center mt-12.5"
       >
         Verificando seguridad de la cuenta...
       </div>
@@ -195,22 +192,10 @@ export default function AppLayout() {
   if (mustChangePassword) {
     return (
       <main
-        className="main-content"
-        style={{
-          maxWidth: '700px',
-          margin: '40px auto',
-          padding: '20px'
-        }}
+        className="main-content max-w-[700px] my-10 mx-auto p-5"
       >
         <div
-          className="alert alert-error"
-          style={{
-            marginBottom: '20px',
-            padding: '15px',
-            background: '#fff3cd',
-            color: '#856404',
-            borderRadius: '6px'
-          }}
+          className="alert alert-error mb-5 p-[15px] bg-[#fff3cd] text-[#856404] rounded-[6px]"
         >
           ⚠️ <strong>Cambio de contraseña obligatorio:</strong>{' '}
           Esta es una cuenta nueva. Por seguridad, debes
@@ -236,26 +221,26 @@ export default function AppLayout() {
   }
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="sidebar-brand">
+    <div className="flex min-h-screen max-[860px]:flex-col print:block">
+      <aside className="flex w-[232px] shrink-0 flex-col bg-brand py-[1.1rem] text-white max-[860px]:w-full max-[860px]:flex-row max-[860px]:overflow-x-auto max-[860px]:p-2 print:hidden">
+        <div className="flex items-center gap-[0.65rem] px-[1.2rem] pb-[1.3rem] max-[860px]:hidden">
           <img
             src="/logo.png"
             alt="Logo"
-            className="sidebar-logo"
+            className="size-[34px] rounded-lg bg-white p-0.5 object-contain"
             onError={hideBrokenLogo}
           />
-          <span className="sidebar-brand-text">
+          <span className="text-[1.02rem] font-bold">
             Proyecto Contable
           </span>
         </div>
 
-        <nav>
+        <nav className="flex flex-col gap-[0.15rem] max-[860px]:flex-row">
           {items.map((item, i) => (
             <React.Fragment key={item.to}>
               {item.section &&
                 item.section !== items[i - 1]?.section && (
-                  <div className="nav-section">
+                  <div className="px-[1.2rem] pt-[1.1rem] pb-[0.35rem] text-[0.68rem] tracking-[0.08em] text-[#8c97c4] uppercase max-[860px]:hidden">
                     {item.section}
                   </div>
                 )}
@@ -264,7 +249,9 @@ export default function AppLayout() {
                 to={item.to}
                 end={item.to === base}
                 className={({ isActive }) =>
-                  'nav-item' + (isActive ? ' active' : '')
+                  `border-0 border-l-[3px] border-solid px-[1.2rem] py-[0.6rem] text-[0.9rem] no-underline hover:bg-white/7 max-[860px]:border-l-0 max-[860px]:border-b-[3px] max-[860px]:px-[0.8rem] max-[860px]:py-2 max-[860px]:whitespace-nowrap ${
+                    isActive ? 'border-accent bg-accent/16 font-semibold text-white' : 'border-transparent text-[#c7cfec]'
+                  }`
                 }
               >
                 {item.label}
@@ -274,13 +261,13 @@ export default function AppLayout() {
         </nav>
       </aside>
 
-      <div className="main-area">
-        <header className="topbar">
-          <span className="role-badge">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center gap-[0.8rem] border-b border-solid border-border bg-surface px-6 py-[0.7rem] max-[860px]:flex-wrap print:hidden">
+          <span className="rounded-full bg-brand-soft px-[0.65rem] py-1 text-[0.75rem] font-semibold text-brand">
             {ROLE_LABEL[profile.role]}
           </span>
 
-          <span className="topbar-spacer" />
+          <span className="flex-1" />
 
           <QuickTimer />
 
@@ -294,7 +281,7 @@ export default function AppLayout() {
           )}
 
           <button
-            className="bell-btn"
+            className="relative flex h-9 w-[38px] cursor-pointer items-center justify-center rounded-lg border border-solid border-border bg-white text-brand"
             onClick={() => navigate(`${base}/notifications`)}
             aria-label="Notificaciones"
           >
@@ -313,7 +300,7 @@ export default function AppLayout() {
             </svg>
 
             {unread > 0 && (
-              <span className="bell-badge">
+              <span className="absolute -top-1.5 -right-1.5 flex h-[17px] min-w-[17px] items-center justify-center rounded-full bg-danger px-1 text-[0.65rem] font-bold text-white">
                 {unread > 9 ? '9+' : unread}
               </span>
             )}
@@ -326,19 +313,19 @@ export default function AppLayout() {
             {initials(profile.name)}
           </div>
 
-          <span className="user-name">
+          <span className="text-[0.88rem] font-semibold max-[860px]:hidden">
             {profile.name}
           </span>
 
           <button
-            className="logout-btn"
+            className="cursor-pointer rounded-lg border border-solid border-border bg-transparent px-[0.9rem] py-[0.4rem] text-[0.85rem]"
             onClick={handleLogout}
           >
             Salir
           </button>
         </header>
 
-        <main className="content">
+        <main className="min-w-0 flex-1 p-[1.7rem] max-[860px]:p-4 print:p-0">
           <Outlet />
         </main>
       </div>

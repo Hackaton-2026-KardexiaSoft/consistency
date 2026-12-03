@@ -20,7 +20,7 @@ export default function CaptureSettingsPage() {
   }, [profile])
 
   if (!profile) return null
-  if (!settings) return <div className="module-page"><p>Cargando…</p></div>
+  if (!settings) return <div className="min-w-0"><p>Cargando…</p></div>
 
   // ---------- HU-58: dominios excluidos ----------
   const addDomain = async (e: React.FormEvent) => {
@@ -51,15 +51,15 @@ export default function CaptureSettingsPage() {
   }
 
   return (
-    <div className="module-page">
+    <div className="min-w-0">
       <h1>Mi captura</h1>
-      <p className="page-subtitle">Decide qué sitios nunca se registran con Lea Memory</p>
+      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Decide qué sitios nunca se registran con Lea Memory</p>
 
       {notice && <div className="alert alert-success">{notice}</div>}
 
       <div className="card">
         <h2>Sitios excluidos</h2>
-        <p className="module-note" style={{ marginTop: 0 }}>
+        <p className="text-[0.85rem] text-muted mt-0">
           Aunque el Administrador haya autorizado una aplicación, nunca se registrará la actividad en estos sitios (ni en sus subdominios).
           Los cambios llegan a tu extensión de Chrome en un máximo de 5 minutos.
         </p>
@@ -67,10 +67,10 @@ export default function CaptureSettingsPage() {
           <input placeholder="Dominio (ej. facebook.com)" value={domainInput} onChange={(e) => setDomainInput(e.target.value)} required />
           <button className="btn btn-sm" type="submit">+ Excluir</button>
         </form>
-        {error && <div className="alert alert-error" style={{ marginTop: '.7rem' }}>{error}</div>}
+        {error && <div className="alert alert-error mt-[0.7rem]">{error}</div>}
 
         {pending && (
-          <div className="alert alert-info" style={{ marginTop: '.7rem' }}>
+          <div className="alert alert-info mt-[0.7rem]">
             Ya hay <strong>{pending.ids.length}</strong> actividad(es) capturada(s) de <strong>{pending.domain}</strong>. ¿Quieres eliminarlas?
             <div className="add-row">
               <button className="btn btn-danger btn-sm" onClick={deleteCaptured}>Eliminarlas</button>
@@ -80,11 +80,11 @@ export default function CaptureSettingsPage() {
         )}
 
         {settings.excludedDomains.length === 0 ? (
-          <p className="module-note">No has excluido ningún sitio.</p>
+          <p className="text-[0.85rem] text-muted">No has excluido ningún sitio.</p>
         ) : (
-          <div className="chips-row" style={{ marginTop: '.8rem' }}>
+          <div className="mb-4 flex flex-wrap items-center gap-[0.4rem] text-[0.85rem] mt-[0.8rem]">
             {settings.excludedDomains.map((d) => (
-              <span key={d} className="chip-btn domain-chip">{d} <button aria-label={`Quitar ${d}`} onClick={() => removeDomain(d)}>×</button></span>
+              <span key={d} className="chip-btn inline-flex items-center gap-[0.4rem]">{d} <button className="cursor-pointer border-0 bg-transparent p-0 text-base leading-none text-muted hover:text-danger" aria-label={`Quitar ${d}`} onClick={() => removeDomain(d)}>×</button></span>
             ))}
           </div>
         )}
