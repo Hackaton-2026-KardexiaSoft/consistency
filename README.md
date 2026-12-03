@@ -109,3 +109,14 @@ en la carpeta `dist/`.
 - Las ramas `feature/*` salen de `develop` y se integran allí con un commit de fusión.
 - Las ramas `release/*` salen de `develop`. Cuando termina la validación, se integran en `main` y `develop`. La etiqueta anotada `vX.Y.Z` se crea sobre el commit de fusión en `main`.
 - Las correcciones urgentes salen de `main` en ramas `hotfix/*` y se integran en `main` y `develop`.
+
+| Versión | Alcance |
+| --- | --- |
+| `v0.1.0` | Aplicación contable, configuración de Firebase, reglas de acceso y datos de prueba. |
+| `v0.2.0` | Pruebas de integración y navegador, CI para Gitflow, funciones de notificación opcionales y monitoreo local. |
+
+## Pruebas locales
+
+- `npm test` ejecuta las pruebas unitarias.
+- `firebase emulators:exec --project demo-contability-test --only firestore,storage "npm run test:rules"` prueba los permisos con Firebase Emulator Suite.
+- `npm run test:e2e` comprueba el arranque en Chromium. Instala el navegador con `npx playwright install chromium`.
