@@ -1,0 +1,101 @@
+[
+  {
+    "correo": "seed-admin@demo.test",
+    "nombre": "Laura Mendoza",
+    "telefono": "55 6100 0001",
+    "puesto": "Socia directora",
+    "nivel": 6,
+    "horasSemana": 40,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "seed-sup-1@demo.test",
+    "nombre": "Ricardo Salas",
+    "telefono": "55 6100 0002",
+    "puesto": "Supervisor fiscal",
+    "nivel": 5,
+    "horasSemana": 40,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "seed-sup-2@demo.test",
+    "nombre": "Patricia Núñez",
+    "telefono": "55 6100 0003",
+    "puesto": "Supervisora contable",
+    "nivel": 5,
+    "horasSemana": 40,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "seed-op-1@demo.test",
+    "nombre": "Andrea Cruz",
+    "telefono": "55 6100 0004",
+    "puesto": "Contadora senior",
+    "nivel": 4,
+    "horasSemana": 40,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "seed-op-2@demo.test",
+    "nombre": "Miguel Torres",
+    "telefono": "55 6100 0005",
+    "puesto": "Contador semisenior",
+    "nivel": 3,
+    "horasSemana": 40,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "seed-op-3@demo.test",
+    "nombre": "Sofía Herrera",
+    "telefono": "55 6100 0006",
+    "puesto": "Contadora junior",
+    "nivel": 2,
+    "horasSemana": 40,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "seed-op-4@demo.test",
+    "nombre": "Daniel Ortega",
+    "telefono": "55 6100 0007",
+    "puesto": "Auxiliar contable",
+    "nivel": 1,
+    "horasSemana": 30,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "seed-op-5@demo.test",
+    "nombre": "Valeria Ríos",
+    "telefono": "55 6100 0008",
+    "puesto": "Auxiliar fiscal",
+    "nivel": 1,
+    "horasSemana": 40,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "jorge.pacheco@despacho-demo.test",
+    "nombre": "Jorge Pacheco",
+    "telefono": "55 6100 0009",
+    "puesto": "Contador semisenior",
+    "nivel": 3,
+    "horasSemana": 40,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "carla.mendez@despacho-demo.test",
+    "nombre": "Carla Méndez",
+    "telefono": "55 6100 0010",
+    "puesto": "Auxiliar de nómina",
+    "nivel": 1,
+    "horasSemana": 20,
+    "estatus": "ACTIVO"
+  },
+  {
+    "correo": "luis.ramos@despacho-demo.test",
+    "nombre": "Luis Ramos",
+    "telefono": "55 6100 0011",
+    "puesto": "Auxiliar contable",
+    "nivel": 1,
+    "horasSemana": 40,
+    "estatus": "BAJA"
+  }
+]

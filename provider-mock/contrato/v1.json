@@ -1,0 +1,233 @@
+{
+  "nombre": "API del proveedor externo (simulada)",
+  "descripcion": "Catálogo maestro de clientes y colaboradores, y recepción de las horas aprobadas en el STC. Todos los datos son de prueba; la URL real se configura después (VITE_PROVIDER_URL).",
+  "referencias": ["ERS v0.3, IE-03", "RF-ADM-07", "CU-13"],
+  "version": "1.0.0",
+  "versionado": {
+    "ruta": "La versión mayor va en la ruta base (/v1). Un cambio incompatible se publica como /v2 sin retirar /v1.",
+    "respuestas": "Toda respuesta JSON trae el campo version (\"1.0\") y el encabezado X-Contrato-Version. El STC acepta cualquier 1.x e ignora los campos que no conoce.",
+    "compatibles": "Agregar campos opcionales o valores nuevos de catálogo sube la versión menor (1.1, 1.2...)."
+  },
+  "baseUrl": "http://127.0.0.1:4010/v1",
+  "endpoints": [
+    {
+      "metodo": "GET",
+      "ruta": "/clientes",
+      "descripcion": "Catálogo de clientes. El STC hace upsert por RFC normalizado (mayúsculas, sin espacios ni guiones) y nunca duplica.",
+      "respuesta": { "$ref": "#/$defs/RespuestaClientes" }
+    },
+    {
+      "metodo": "GET",
+      "ruta": "/colaboradores",
+      "descripcion": "Catálogo de colaboradores. El STC actualiza por correo y no crea cuentas: los que no existen se listan como por dar de alta.",
+      "respuesta": { "$ref": "#/$defs/RespuestaColaboradores" }
+    },
+    {
+      "metodo": "POST",
+      "ruta": "/horas-aprobadas",
+      "descripcion": "Recibe los bloques aprobados de un mes con su costo congelado.",
+      "cuerpo": { "$ref": "#/$defs/EnvioHorasAprobadas" },
+      "respuesta": { "$ref": "#/$defs/AcuseHorasAprobadas" },
+      "idempotencia": "Por blockId. Reenviar un bloque igual cuenta como duplicado y no se suma dos veces; si cambió, se reemplaza y cuenta como actualizado."
+    },
+    {
+      "metodo": "GET",
+      "ruta": "/horas-aprobadas?periodo=AAAA-MM",
+      "descripcion": "Solo en el simulador: lo recibido de un mes, para revisar la demo.",
+      "respuesta": { "$ref": "#/$defs/RespuestaHorasRecibidas" }
+    },
+    {
+      "metodo": "GET",
+      "ruta": "/contrato",
+      "descripcion": "Este documento."
+    }
+  ],
+  "errores": {
+    "formato": { "version": "1.0", "error": "Mensaje en español", "detalles": ["Opcional: una línea por problema"] },
+    "codigos": {
+      "400": "JSON inválido, versión de contrato no soportada o envío sin registros",
+      "404": "Ruta inexistente",
+      "405": "Método no permitido en esa ruta",
+      "413": "Cuerpo mayor a 2 MB",
+      "500": "Error interno del proveedor"
+    }
+  },
+  "mapeo": {
+    "tipoPersona": { "MORAL": "LEGAL_ENTITY", "FISICA": "PHYSICAL_PERSON" },
+    "estatus": { "ACTIVO": "ACTIVE", "SUSPENDIDO": "PAUSED", "BAJA": "INACTIVE" },
+    "regimenes": {
+      "601": "PM",
+      "603": "PM",
+      "620": "PM",
+      "622": "PM",
+      "623": "PM",
+      "624": "PM",
+      "612": "PF_AE",
+      "625": "PF_AE",
+      "626": "RESICO"
+    },
+    "tieneNomina": "true agrega PATRON a taxpayerTypes",
+    "igualaMensual": "monthlyFee (MXN sin IVA)"
+  },
+  "$defs": {
+    "Cliente": {
+      "type": "object",
+      "required": ["rfc", "razonSocial", "tipoPersona", "estatus"],
+      "properties": {
+        "rfc": { "type": "string", "description": "RFC del SAT: 12 caracteres persona moral, 13 persona física." },
+        "razonSocial": { "type": "string", "minLength": 1 },
+        "tipoPersona": { "enum": ["MORAL", "FISICA"] },
+        "regimenes": { "type": "array", "items": { "type": "string" }, "description": "Claves c_RegimenFiscal del SAT (601, 603, 612, 622, 626...)." },
+        "tieneNomina": { "type": "boolean" },
+        "correo": { "type": "string" },
+        "telefono": { "type": "string" },
+        "estatus": { "enum": ["ACTIVO", "SUSPENDIDO", "BAJA"] },
+        "igualaMensual": { "type": "number", "minimum": 0, "description": "MXN sin IVA." }
+      }
+    },
+    "Colaborador": {
+      "type": "object",
+      "required": ["correo", "nombre", "estatus"],
+      "properties": {
+        "correo": { "type": "string", "description": "Llave del colaborador en el STC (sin distinguir mayúsculas)." },
+        "nombre": { "type": "string", "minLength": 1 },
+        "telefono": { "type": "string" },
+        "puesto": { "type": "string" },
+        "nivel": { "type": "integer", "minimum": 1, "maximum": 6, "description": "Escalafón 1 a 6 (RF-ADM-03)." },
+        "horasSemana": { "type": "number", "exclusiveMinimum": 0, "maximum": 60 },
+        "estatus": { "enum": ["ACTIVO", "BAJA"] }
+      }
+    },
+    "RespuestaClientes": {
+      "type": "object",
+      "required": ["version", "generadoEn", "datos"],
+      "properties": {
+        "version": { "type": "string" },
+        "generadoEn": { "type": "string", "format": "date-time" },
+        "datos": { "type": "array", "items": { "$ref": "#/$defs/Cliente" } }
+      }
+    },
+    "RespuestaColaboradores": {
+      "type": "object",
+      "required": ["version", "generadoEn", "datos"],
+      "properties": {
+        "version": { "type": "string" },
+        "generadoEn": { "type": "string", "format": "date-time" },
+        "datos": { "type": "array", "items": { "$ref": "#/$defs/Colaborador" } }
+      }
+    },
+    "RegistroHoras": {
+      "type": "object",
+      "description": "Un bloque aprobado del STC (colección trackerBlocks) con nivel y costo congelados. Los nombres de campo son los del STC.",
+      "required": ["blockId", "userId", "userEmail", "clientId", "clientRfc", "date", "minutes", "process", "frozenLevel", "frozenHourlyCost", "frozenCost", "approvedBy", "approvedAt"],
+      "properties": {
+        "blockId": { "type": "string", "minLength": 1, "description": "Id del bloque; llave de idempotencia." },
+        "userId": { "type": "string", "minLength": 1 },
+        "userEmail": { "type": "string", "description": "Correo del colaborador para cruzarlo con el catálogo del proveedor." },
+        "clientId": { "type": "string", "description": "Vacío en trabajo interno sin cliente." },
+        "clientRfc": { "type": "string", "description": "RFC del cliente para cruzarlo con el catálogo del proveedor; vacío si no tiene." },
+        "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Fecha local del bloque; debe caer en el periodo." },
+        "minutes": { "type": "number", "minimum": 0 },
+        "process": { "type": "string", "description": "Proceso contable (NOMINAS, CONTABILIDAD, IMPUESTOS...)." },
+        "frozenLevel": { "type": ["integer", "null"], "minimum": 1, "maximum": 6 },
+        "frozenHourlyCost": { "type": ["number", "null"], "minimum": 0 },
+        "frozenCost": { "type": ["number", "null"], "minimum": 0 },
+        "approvedBy": { "type": "string", "description": "uid de quien aprobó." },
+        "approvedAt": { "type": ["integer", "null"], "description": "Milisegundos desde 1970 (UTC)." }
+      }
+    },
+    "EnvioHorasAprobadas": {
+      "type": "object",
+      "required": ["version", "periodo", "enviadoEn", "enviadoPor", "registros", "totales"],
+      "properties": {
+        "version": { "type": "string", "description": "Versión del contrato con la que se armó el envío (1.x)." },
+        "periodo": { "type": "string", "pattern": "^\\d{4}-\\d{2}$" },
+        "enviadoEn": { "type": "string", "format": "date-time" },
+        "enviadoPor": { "type": "string", "description": "uid de quien envía." },
+        "registros": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/RegistroHoras" } },
+        "totales": {
+          "type": "object",
+          "required": ["registros", "minutos", "costo"],
+          "properties": {
+            "registros": { "type": "integer" },
+            "minutos": { "type": "number" },
+            "costo": { "type": "number" }
+          }
+        }
+      }
+    },
+    "AcuseHorasAprobadas": {
+      "type": "object",
+      "required": ["version", "acuse", "periodo", "recibidos", "nuevos", "actualizados", "duplicados", "rechazados"],
+      "properties": {
+        "version": { "type": "string" },
+        "acuse": { "type": "string", "description": "Folio del envío." },
+        "periodo": { "type": "string" },
+        "recibidos": { "type": "integer" },
+        "nuevos": { "type": "integer" },
+        "actualizados": { "type": "integer" },
+        "duplicados": { "type": "integer" },
+        "rechazados": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["indice", "blockId", "error"],
+            "properties": {
+              "indice": { "type": "integer" },
+              "blockId": { "type": "string" },
+              "error": { "type": "string" }
+            }
+          }
+        },
+        "advertencias": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "RespuestaHorasRecibidas": {
+      "type": "object",
+      "required": ["version", "periodo", "totales", "datos"],
+      "properties": {
+        "version": { "type": "string" },
+        "periodo": { "type": "string" },
+        "totales": { "type": "object" },
+        "datos": { "type": "array", "items": { "$ref": "#/$defs/RegistroHoras" } }
+      }
+    }
+  },
+  "ejemplos": {
+    "EnvioHorasAprobadas": {
+      "version": "1.0",
+      "periodo": "2026-11",
+      "enviadoEn": "2026-12-04T15:30:00.000Z",
+      "enviadoPor": "seed-admin",
+      "registros": [
+        {
+          "blockId": "simblk_seed-cli-1_2026-11_0",
+          "userId": "seed-op-1",
+          "userEmail": "seed-op-1@demo.test",
+          "clientId": "seed-cli-1",
+          "clientRfc": "GTV150312KD4",
+          "date": "2026-11-03",
+          "minutes": 90,
+          "process": "CONTABILIDAD",
+          "frozenLevel": 4,
+          "frozenHourlyCost": 420,
+          "frozenCost": 630,
+          "approvedBy": "seed-sup-1",
+          "approvedAt": 1796400000000
+        }
+      ],
+      "totales": { "registros": 1, "minutos": 90, "costo": 630 }
+    },
+    "AcuseHorasAprobadas": {
+      "version": "1.0",
+      "acuse": "ACU-2026-11-0001",
+      "periodo": "2026-11",
+      "recibidos": 1,
+      "nuevos": 1,
+      "actualizados": 0,
+      "duplicados": 0,
+      "rechazados": [],
+      "advertencias": []
+    }
+  }
+}
