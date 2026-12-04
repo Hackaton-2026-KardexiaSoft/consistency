@@ -1,0 +1,882 @@
+"""Pruebas de la lógica del agente que no depende de Windows.
+
+Se simulan el reloj, la última entrada de teclado o ratón y la ventana al frente;
+Firebase se reemplaza por dobles en memoria. Correr desde la carpeta agent:
+
+    python -m pytest tests -q
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import socket
+import subprocess
+import sys
+import threading
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+import requests
+
+import agente_firestore as af
+
+AGENT_DIR = Path(__file__).resolve().parent.parent
+T0 = int(datetime(2026, 12, 3, 10, 0, 0).timestamp() * 1000)  # jueves 10:00 hora local
+SEG = 1000
+MIN = 60 * SEG
+DEVICE = "pc-prueba"
+CAMPOS_EVENTO = {
+    "userId", "deviceId", "deviceName", "app", "title", "url", "path", "start", "end",
+    "durationSec", "kind", "date", "source", "createdAt",
+}
+CAMPOS_DEVICE = {
+    "userId", "userName", "name", "os", "agentVersion", "lastSync", "status", "currentApp",
+    "currentTitle", "currentUrl", "idle", "consentAt", "queued",
+}
+
+
+# ------------------------------------------------------------------ dobles y utilidades
+class SesionFalsa:
+    """Sesión sin red: lo que se enviaría a Firestore queda en `enviados`."""
+
+    def __init__(self, uid: str = "u1"):
+        self.uid = uid
+        self.necesita_login = False
+        self.enviados: list[tuple[str, dict]] = []
+        self.docs: dict[str, dict | None] = {"users/u1": {"active": True, "name": "Ana"}, "trackerSettings/params": None}
+
+    def retomar(self):
+        return None
+
+    def get_doc(self, path):
+        return self.docs.get(path)
+
+    def commit(self, docs, merge_fields=False):
+        self.enviados.extend(docs)
+
+
+class Resp:
+    def __init__(self, status: int, data: dict | None = None):
+        self.status_code = status
+        self._data = data if data is not None else {}
+        self.text = json.dumps(self._data)
+
+    def json(self):
+        return self._data
+
+
+def campos(doc: dict) -> dict:
+    return {"fields": {k: af.to_value(v) for k, v in doc.items()}}
+
+
+class FirebaseFalso:
+    """Auth (securetoken) y Firestore REST en memoria."""
+
+    def __init__(self):
+        self.refresh_validos = {"bueno"}
+        self.deshabilitados: set[str] = set()
+        self.usuarios = {"u1": {"active": True, "name": "Ana"}}
+        self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5, "inheritWindowMin": 10}
+        self.escrituras: list[dict] = []
+        self.status_commit = 200
+
+    def post(self, url, json=None, data=None, headers=None, timeout=None):  # noqa: A002 - firma de requests
+        if "securetoken.googleapis.com" in url:
+            token = data["refresh_token"]
+            if token in self.deshabilitados:
+                return Resp(400, {"error": {"message": "USER_DISABLED"}})
+            if token not in self.refresh_validos:
+                return Resp(400, {"error": {"message": "INVALID_REFRESH_TOKEN"}})
+            return Resp(200, {"id_token": f"id-{token}", "user_id": "u1", "refresh_token": token, "expires_in": "3600"})
+        if url.endswith(":commit"):
+            assert headers["Authorization"].startswith("Bearer id-")
+            if self.status_commit != 200:
+                return Resp(self.status_commit, {"error": {"message": "PERMISSION_DENIED"}})
+            self.escrituras.extend(json["writes"])
+            return Resp(200, {})
+        raise AssertionError(f"POST inesperado: {url}")
+
+    def get(self, url, headers=None, timeout=None):
+        assert headers["Authorization"].startswith("Bearer id-")
+        if "/users/" in url:
+            usuario = self.usuarios.get(url.rsplit("/", 1)[1])
+            return Resp(200, campos(usuario)) if usuario else Resp(404)
+        if url.endswith("/trackerSettings/params"):
+            return Resp(200, campos(self.params))
+        return Resp(404)
+
+    def eventos(self) -> list[str]:
+        return [w["update"]["name"].rsplit("/", 1)[1] for w in self.escrituras if "/trackerEvents/" in w["update"]["name"]]
+
+
+def sin_consola(monkeypatch):
+    """Dentro del ciclo nunca se debe pedir correo ni contraseña."""
+
+    def prohibido(*_a, **_k):
+        raise AssertionError("se pidió un dato por consola")
+
+    monkeypatch.setattr("builtins.input", prohibido)
+    monkeypatch.setattr(af.getpass, "getpass", prohibido)
+
+
+@pytest.fixture
+def cola(tmp_path, monkeypatch):
+    monkeypatch.setattr(af, "win32crypt", None)  # sin DPAPI: la cola guarda base64
+    q = af.Queue(tmp_path / "cola.db")
+    yield q
+    q.db.close()
+
+
+@pytest.fixture
+def config_tmp(tmp_path, monkeypatch):
+    monkeypatch.setattr(af, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(af, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(af, "read_env_file", lambda: {})
+    return tmp_path / "config.json"
+
+
+@pytest.fixture
+def agente(tmp_path, monkeypatch, cola):
+    monkeypatch.setattr(af, "PAUSE_FILE", tmp_path / "PAUSA")
+    monkeypatch.setattr(af, "url_actual", "")
+    a = af.Agent(SesionFalsa(), cola, {"deviceId": DEVICE, "apiKey": "k", "projectId": "p"}, {"name": "Ana"})
+    a.ancla = T0  # como run() al arrancar
+    a.params_cargados = True
+    return a
+
+
+class Escena:
+    """Reloj, última entrada de teclado/ratón y ventana al frente; muestrea cada 5 s como el agente."""
+
+    def __init__(self, agente, monkeypatch, ventana=("EXCEL.EXE", "Libro1.xlsx - Excel")):
+        self.a = agente
+        self.now = T0
+        self.ultima_entrada = T0
+        self.ventana = ventana
+        monkeypatch.setattr(af, "segundos_inactivo", lambda: (self.now - self.ultima_entrada) / 1000)
+        monkeypatch.setattr(af, "ventana_activa", lambda: self.ventana)
+
+    def muestrear(self, ms: int, entrada: bool = True, paso: int = af.SAMPLE_SECONDS * SEG) -> None:
+        fin = self.now + ms
+        while self.now < fin:
+            self.now += paso
+            if entrada:
+                self.ultima_entrada = self.now
+            self.a.sample(self.now)
+
+    def cerrar(self) -> None:
+        """Como al detener el agente."""
+        self.a.close_segment(self.now)
+        self.a.liberar()
+
+    def eventos(self) -> list[dict]:
+        return sorted((d for _, d in self.a.q.take(100_000)), key=lambda d: d["start"])
+
+
+def evento(**cambios) -> dict:
+    base = {
+        "userId": "u1", "deviceId": DEVICE, "deviceName": "PC", "app": "excel.exe", "title": "Libro1", "url": "",
+        "path": "", "start": T0, "end": T0 + MIN, "durationSec": 60, "kind": "WINDOW", "date": "2026-12-03",
+        "source": "AGENT", "createdAt": T0,
+    }
+    return {**base, **cambios}
+
+
+def sin_enciman(eventos: list[dict]) -> bool:
+    ordenados = sorted(eventos, key=lambda d: d["start"])
+    return all(a["end"] <= b["start"] for a, b in zip(ordenados, ordenados[1:]))
+
+
+# ------------------------------------------------------------------ importación
+def test_se_importa_sin_pywin32(tmp_path):
+    codigo = (
+        "import sys\n"
+        "for m in ('win32gui', 'win32process', 'win32crypt'): sys.modules[m] = None\n"
+        "import agente_firestore as a\n"
+        "assert a.win32gui is None and a.win32process is None and a.win32crypt is None\n"
+        "print('ok')\n"
+    )
+    entorno = {**os.environ, "APPDATA": str(tmp_path)}
+    r = subprocess.run([sys.executable, "-c", codigo], cwd=AGENT_DIR, env=entorno, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "ok"
+
+
+# ------------------------------------------------------------------ exclusiones (RF-CAP-05 / RN-08)
+@pytest.mark.parametrize(
+    "app,url,esperado",
+    [
+        ("WhatsApp.exe", "", True),  # app excluida, sin importar mayúsculas
+        ("whatsapp.exe", "", True),
+        ("excel.exe", "", False),
+        ("brave.exe", "https://banco.com/estado", True),
+        ("brave.exe", "https://www.banco.com/x", True),  # subdominio
+        ("brave.exe", "https://a.b.banco.com/", True),
+        ("brave.exe", "https://notbanco.com/", False),  # termina igual pero no es subdominio
+        ("brave.exe", "https://banco.com.mx/", False),
+        ("brave.exe", "https://mail.google.com/mail/u/0", True),  # regla *.google.com
+        ("brave.exe", "https://google.com/", True),
+        ("brave.exe", "facebook.com/perfil", True),  # sin esquema
+        ("brave.exe", "https://WWW.FACEBOOK.COM/", True),
+        ("brave.exe", "https://sat.gob.mx/", False),
+        ("brave.exe", "", False),
+    ],
+)
+def test_exclusiones_por_app_y_dominio(agente, app, url, esperado):
+    agente.params = {
+        **agente.params,
+        "excludedApps": ["WhatsApp.exe"],
+        "excludedDomains": ["banco.com", "*.google.com", "Facebook.com"],
+    }
+    assert agente.excluded(app, url) is esperado
+
+
+def test_ventana_excluida_no_se_encola_ni_aparece_en_el_monitor(agente, monkeypatch):
+    agente.params = {**agente.params, "excludedApps": ["whatsapp.exe"]}
+    e = Escena(agente, monkeypatch, ventana=("WhatsApp.exe", "Chat con el contador"))
+    e.muestrear(2 * MIN)
+    assert agente.current == {"app": "", "title": "", "url": "", "idle": False}
+    e.ventana = ("excel.exe", "Libro1")
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [d["app"] for d in e.eventos()] == ["excel.exe"]
+
+
+def test_dominio_excluido_en_el_navegador(agente, monkeypatch):
+    agente.params = {**agente.params, "excludedDomains": ["banco.com"]}
+    monkeypatch.setattr(af, "url_actual", "https://portal.banco.com/cuentas")
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "Portal - Brave"))
+    e.muestrear(MIN)
+    monkeypatch.setattr(af, "url_actual", "https://sat.gob.mx/")
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [d["url"] for d in e.eventos()] == ["https://sat.gob.mx/"]
+
+
+def test_url_solo_de_navegadores(agente, monkeypatch):
+    monkeypatch.setattr(af, "url_actual", "https://sat.gob.mx/")
+    e = Escena(agente, monkeypatch, ventana=("excel.exe", "Libro1"))
+    e.muestrear(MIN)
+    e.cerrar()
+    assert {d["url"] for d in e.eventos()} == {""}
+
+
+# ------------------------------------------------------------------ umbral de inactividad (a)
+@pytest.mark.parametrize(
+    "valor,segundos",
+    [
+        (5, 300), (10, 600), (3, 180), (2.5, 150), ("7", 420),
+        (1, 60), (0.5, 60), (0, 60), (-4, 60),  # mínimo 60 s
+        (None, 60), ("x", 60), (True, 60), (float("nan"), 60), (float("inf"), 60), ([5], 60),  # inválidos
+    ],
+)
+def test_umbral_de_inactividad(valor, segundos):
+    assert af.umbral_inactividad({"idleThresholdMin": valor}) == segundos
+
+
+def test_umbral_sin_parametro_es_60_s():
+    assert af.umbral_inactividad({}) == 60
+
+
+@pytest.mark.parametrize("minutos", [1, 3, 5, 10])
+def test_el_idle_se_abre_justo_al_llegar_al_umbral_y_empieza_en_la_ultima_entrada(agente, monkeypatch, minutos):
+    agente.params = {**agente.params, "idleThresholdMin": minutos}
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    salida = e.ultima_entrada
+    e.muestrear(minutos * MIN - 5 * SEG, entrada=False)
+    assert agente.segment["kind"] == "WINDOW"
+    e.muestrear(5 * SEG, entrada=False)
+    assert agente.segment["kind"] == "IDLE"
+    assert agente.segment["start"] == salida
+    assert agente.current["idle"] is True
+
+
+# ------------------------------------------------------------------ corte de 5 min (f, g)
+def test_una_ventana_se_corta_cada_5_min_exactos(agente, monkeypatch):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(12 * MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    assert [(d["start"] - T0, d["durationSec"]) for d in eventos] == [(5 * SEG, 300), (305 * SEG, 300), (605 * SEG, 115)]
+    assert all(a["end"] == b["start"] for a, b in zip(eventos, eventos[1:]))
+
+
+@pytest.mark.parametrize("app", ["mstsc.exe", "MSTSC.EXE", "msrdc.exe", "Msrdc.exe"])
+def test_escritorio_remoto_es_server_con_el_titulo_tal_cual_y_corte_de_5_min(agente, monkeypatch, app):
+    titulo = "SRV-CONTA01 - Conexión a Escritorio remoto  [Cliente: Ferretería López]"
+    e = Escena(agente, monkeypatch, ventana=(app, titulo))
+    e.muestrear(11 * MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    assert len(eventos) == 3
+    assert {d["kind"] for d in eventos} == {"SERVER"}
+    assert {d["title"] for d in eventos} == {titulo}
+    assert {d["app"] for d in eventos} == {app}
+    assert all(0 < d["durationSec"] <= 300 for d in eventos)
+
+
+def test_trozos_contiguos_de_5_min_que_no_cruzan_la_medianoche():
+    ini = int(datetime(2026, 12, 3, 23, 52, 30).timestamp() * 1000)
+    fin = ini + 20 * MIN + 1234
+    partes = af.trozos(ini, fin)
+    medianoche = int(datetime(2026, 12, 4).timestamp() * 1000)
+    assert partes[0][0] == ini and partes[-1][1] == fin
+    assert all(0 < b - a <= af.MAX_SEGMENT_MS for a, b in partes)
+    assert all(partes[k][1] == partes[k + 1][0] for k in range(len(partes) - 1))
+    assert medianoche in [a for a, _ in partes]
+    assert not any(a < medianoche < b for a, b in partes)
+
+
+def test_corte_alineado():
+    assert af.corte_alineado(T0, T0 + 299_999) == T0
+    assert af.corte_alineado(T0, T0 + 300_000) == T0 + 300_000
+    assert af.corte_alineado(T0, T0 + 905_000) == T0 + 900_000
+
+
+def test_un_tramo_largo_se_encola_en_trozos_con_su_id_y_su_fecha(agente):
+    ini = int(datetime(2026, 12, 3, 23, 58).timestamp() * 1000)
+    agente.segment = {"kind": "IDLE", "app": "", "title": "", "url": "", "start": ini, "excluded": False}
+    agente.close_segment(ini + 11 * MIN)
+    eventos = dict(agente.q.take())
+    esperado = [ini, ini + 2 * MIN, ini + 7 * MIN]  # 23:58-00:00, 00:00-00:05, 00:05-00:09
+    assert sorted(eventos) == sorted(f"{DEVICE}_{s}" for s in esperado)
+    assert [eventos[f"{DEVICE}_{s}"]["date"] for s in esperado] == ["2026-12-03", "2026-12-04", "2026-12-04"]
+    assert [eventos[f"{DEVICE}_{s}"]["durationSec"] for s in esperado] == [120, 300, 240]
+
+
+# ------------------------------------------------------------------ IDLE contiguo (g) y sin encimarse
+@pytest.mark.parametrize("minutos_umbral", [3, 5, 10])
+def test_un_idle_largo_sale_en_trozos_contiguos_del_mismo_equipo(agente, monkeypatch, minutos_umbral):
+    agente.params = {**agente.params, "idleThresholdMin": minutos_umbral}
+    e = Escena(agente, monkeypatch)
+    e.muestrear(2 * MIN)
+    salida = e.ultima_entrada
+    e.muestrear(47 * MIN, entrada=False)
+    # La ausencia se envía mientras sigue, no hasta que vuelve el usuario.
+    assert sum(d["kind"] == "IDLE" for d in e.eventos()) >= 8
+    e.muestrear(MIN)
+    regreso = e.ultima_entrada - MIN + 5 * SEG  # primera muestra con entrada
+    e.cerrar()
+
+    eventos = e.eventos()
+    idle = [d for d in eventos if d["kind"] == "IDLE"]
+    assert idle[0]["start"] == salida
+    assert idle[-1]["end"] == regreso
+    assert all(d["deviceId"] == DEVICE and d["app"] == d["title"] == d["url"] == "" for d in idle)
+    assert all(0 < d["durationSec"] <= 300 and d["end"] - d["start"] <= af.MAX_SEGMENT_MS for d in idle)
+    for anterior, siguiente in zip(idle, idle[1:]):
+        assert 0 <= siguiente["start"] - anterior["end"] <= 1000
+    assert sum(d["end"] - d["start"] for d in idle) == regreso - salida
+    assert sin_enciman(eventos)
+
+
+def test_la_inactividad_no_se_encima_con_ventanas_ya_cortadas(agente, monkeypatch):
+    # Umbral de 5 min: el tramo de ventana se corta a los 5 min mientras no hay entrada;
+    # al llegar al umbral, lo posterior a la última entrada no se cuenta como ventana.
+    e = Escena(agente, monkeypatch)
+    e.muestrear(3 * MIN)
+    salida = e.ultima_entrada
+    e.muestrear(6 * MIN, entrada=False)
+    e.ventana = ("WINWORD.EXE", "Contrato.docx - Word")
+    e.muestrear(MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    ventanas_antes = [d for d in eventos if d["kind"] == "WINDOW" and d["start"] < salida]
+    idle = [d for d in eventos if d["kind"] == "IDLE"]
+    assert idle and idle[0]["start"] == salida
+    assert all(d["end"] <= salida for d in ventanas_antes)
+    assert sum(d["end"] - d["start"] for d in ventanas_antes) == salida - (T0 + 5 * SEG)  # el trabajo sí cuenta
+    assert sin_enciman(eventos)
+
+
+def test_una_pausa_corta_sin_teclado_cuenta_como_trabajo(agente, monkeypatch):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(4 * MIN)
+    e.muestrear(4 * MIN, entrada=False)  # leyendo, sin tocar nada (menos que el umbral de 5 min)
+    e.muestrear(2 * MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    assert {d["kind"] for d in eventos} == {"WINDOW"}
+    assert sum(d["end"] - d["start"] for d in eventos) == e.now - (T0 + 5 * SEG)
+    assert sin_enciman(eventos)
+
+
+# ------------------------------------------------------------------ sesión bloqueada (d)
+@pytest.mark.parametrize(
+    "hwnd,pid,app,esperado",
+    [
+        (0, 123, "excel.exe", True),
+        (5, 0, "excel.exe", True),
+        (5, 4, "LockApp.exe", True),
+        (5, 4, "LOGONUI.EXE", True),
+        (5, 4, "System Idle Process", True),
+        (5, 4, "excel.exe", False),
+        (5, 4, "desconocido", False),
+    ],
+)
+def test_sesion_sin_usuario(hwnd, pid, app, esperado):
+    assert af.es_sesion_sin_usuario(hwnd, pid, app) is esperado
+
+
+def test_sesion_bloqueada_es_inactividad_aunque_no_llegue_al_umbral(agente, monkeypatch):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(2 * MIN)
+    bloqueo = e.ultima_entrada
+    e.ventana = None  # ventana_activa() devuelve None: pantalla de bloqueo o sin ventana al frente
+    e.muestrear(30 * SEG, entrada=False)
+    assert agente.segment["kind"] == "IDLE"
+    assert agente.segment["start"] == bloqueo
+    e.ventana = ("excel.exe", "Libro1")
+    e.muestrear(MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    assert [d["kind"] for d in eventos] == ["WINDOW", "IDLE", "WINDOW"]
+    assert eventos[1]["app"] == eventos[1]["title"] == ""
+    assert sin_enciman(eventos)
+
+
+# ------------------------------------------------------------------ GetTickCount (c)
+def test_inactividad_con_desbordamiento_de_gettickcount():
+    assert af.segundos_desde(5_000, 0xFFFFFFFF - 4_999) == 10.0  # el contador dio la vuelta
+    assert af.segundos_desde(10_000, 4_000) == 6.0
+    assert af.segundos_desde(7, 7) == 0.0
+
+
+# ------------------------------------------------------------------ saltos de reloj (h)
+def test_la_suspension_cierra_el_tramo_y_no_cuenta(agente, monkeypatch, capsys):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    antes = e.now
+    e.now += 2 * 60 * MIN  # dos horas con la tapa cerrada
+    e.ultima_entrada = e.now  # la despertó con el teclado
+    agente.sample(e.now)
+    regreso = e.now
+    e.muestrear(MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    assert eventos[0]["end"] == antes + af.SAMPLE_SECONDS * SEG
+    assert eventos[1]["start"] == regreso
+    assert not any(d["start"] < regreso and d["end"] > antes + af.SAMPLE_SECONDS * SEG for d in eventos)
+    assert "suspendido" in capsys.readouterr().out
+
+
+def test_tras_la_suspension_el_idle_no_cubre_el_tiempo_dormido(agente, monkeypatch):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    antes = e.now
+    e.now += 3 * 60 * MIN  # sin entrada: la inactividad incluye la suspensión (GetTickCount sigue contando)
+    agente.sample(e.now)
+    regreso = e.now
+    e.muestrear(MIN, entrada=False)
+    assert agente.segment["kind"] == "IDLE"
+    assert agente.segment["start"] >= regreso
+    e.cerrar()
+    assert not any(d["start"] < regreso and d["end"] > antes + af.SAMPLE_SECONDS * SEG for d in e.eventos())
+
+
+def test_reloj_que_retrocede_no_deja_duraciones_negativas(agente, monkeypatch):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(2 * MIN)
+    e.now -= 10 * MIN
+    e.ultima_entrada = e.now
+    agente.sample(e.now)
+    e.muestrear(MIN)
+    e.cerrar()
+    assert all(d["end"] > d["start"] and d["durationSec"] >= 1 for d in e.eventos())
+
+
+# ------------------------------------------------------------------ pausa privada
+def test_pausa_privada_no_registra_y_no_cuenta_como_inactividad(agente, monkeypatch):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    af.PAUSE_FILE.write_text("")
+    e.muestrear(20 * MIN, entrada=False)
+    assert agente.paused and agente.segment is None
+    agente.heartbeat()
+    _, beat = agente.s.enviados[-1]
+    assert beat["status"] == "PAUSED" and beat["currentApp"] == beat["currentTitle"] == ""
+    af.PAUSE_FILE.unlink()
+    e.muestrear(5 * SEG, entrada=False)
+    reanuda = e.now
+    assert agente.segment["kind"] == "IDLE" and agente.segment["start"] >= reanuda
+    e.cerrar()
+    assert all(d["end"] <= T0 + MIN + 5 * SEG or d["start"] >= reanuda for d in e.eventos())
+
+
+# ------------------------------------------------------------------ formato (contrato con la web)
+def test_formato_del_evento_e_id_deviceid_start(agente, monkeypatch):
+    monkeypatch.setattr(af.socket, "gethostname", lambda: "PC-CONTA")
+    agente.segment = {"kind": "WINDOW", "app": "excel.exe", "title": "Libro1", "url": "", "start": T0, "excluded": False}
+    agente.close_segment(T0 + 90_500)
+    agente.liberar()
+    [(event_id, d)] = agente.q.take()
+    assert event_id == f"{DEVICE}_{T0}"
+    assert set(d) == CAMPOS_EVENTO
+    assert d == {
+        "userId": "u1", "deviceId": DEVICE, "deviceName": "PC-CONTA", "app": "excel.exe", "title": "Libro1",
+        "url": "", "path": "", "start": T0, "end": T0 + 90_500, "durationSec": 90, "kind": "WINDOW",
+        "date": "2026-12-03", "source": "AGENT", "createdAt": d["createdAt"],
+    }
+    for campo in ("start", "end", "durationSec", "createdAt"):
+        assert type(d[campo]) is int
+
+
+def test_campos_largos_se_recortan_a_lo_que_aceptan_las_reglas(agente):
+    agente.segment = {"kind": "WINDOW", "app": "a" * 400, "title": "t" * 1500, "url": "u" * 1500, "start": T0, "excluded": False}
+    agente.close_segment(T0 + MIN)
+    agente.liberar()
+    [(_, d)] = agente.q.take()
+    assert (len(d["app"]), len(d["title"]), len(d["url"])) == (300, 1000, 1000)
+
+
+def test_tramos_de_menos_de_1_s_no_se_envian(agente):
+    agente.segment = {"kind": "WINDOW", "app": "x", "title": "", "url": "", "start": T0, "excluded": False}
+    agente.close_segment(T0 + 999)
+    agente.liberar()
+    assert agente.q.size() == 0
+
+
+def test_heartbeat_con_los_campos_de_devices(agente, monkeypatch):
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "SAT - Brave"))
+    monkeypatch.setattr(af, "url_actual", "https://sat.gob.mx/aplicacion")
+    e.muestrear(10 * SEG)
+    agente.cfg["consentAt"] = T0
+    agente.heartbeat()
+    path, d = agente.s.enviados[-1]
+    assert path == f"devices/{DEVICE}"
+    assert set(d) == CAMPOS_DEVICE
+    assert d["status"] == "CAPTURING" and d["currentApp"] == "brave.exe" and d["currentUrl"] == "https://sat.gob.mx/aplicacion"
+    assert d["idle"] is False and d["userName"] == "Ana" and d["consentAt"] == T0
+    assert isinstance(d["lastSync"], int) and isinstance(d["queued"], int)
+
+
+def test_commit_rest_con_integervalue_y_nombre_del_documento(monkeypatch, config_tmp):
+    capturado = {}
+
+    def post(url, json=None, data=None, headers=None, timeout=None):  # noqa: A002
+        if "securetoken" in url:
+            return Resp(200, {"id_token": "tok", "user_id": "u1", "refresh_token": "r", "expires_in": "3600"})
+        capturado.update(url=url, body=json, headers=headers)
+        return Resp(200, {})
+
+    monkeypatch.setattr(af.requests, "post", post)
+    s = af.Session({"apiKey": "k", "projectId": "demo-p", "refreshToken": "r", "uid": "u1"})
+    s.commit([(f"trackerEvents/{DEVICE}_{T0}", evento(consentAt=None, idle=False))])
+    assert capturado["url"].endswith("/v1/projects/demo-p/databases/(default)/documents:commit")
+    assert capturado["headers"] == {"Authorization": "Bearer tok"}
+    update = capturado["body"]["writes"][0]["update"]
+    assert update["name"] == f"projects/demo-p/databases/(default)/documents/trackerEvents/{DEVICE}_{T0}"
+    f = update["fields"]
+    assert f["start"] == {"integerValue": str(T0)} and f["durationSec"] == {"integerValue": "60"}
+    assert f["kind"] == {"stringValue": "WINDOW"} and f["idle"] == {"booleanValue": False}
+    assert f["consentAt"] == {"nullValue": None}
+
+
+# ------------------------------------------------------------------ cola local
+def test_cola_put_take_drop_sin_dpapi(cola):
+    cola.put(f"{DEVICE}_1", {"a": 1})
+    cola.put(f"{DEVICE}_2", {"a": 2})
+    cola.put(f"{DEVICE}_1", {"a": 3})  # mismo id: se reemplaza (reenvío sin duplicados)
+    assert cola.size() == 2
+    assert dict(cola.take()) == {f"{DEVICE}_1": {"a": 3}, f"{DEVICE}_2": {"a": 2}}
+    crudo = cola.db.execute("SELECT payload FROM cola WHERE id = ?", (f"{DEVICE}_2",)).fetchone()[0]
+    assert json.loads(base64.b64decode(crudo)) == {"a": 2}
+    cola.drop([f"{DEVICE}_1", "no-existe"])
+    assert [i for i, _ in cola.take()] == [f"{DEVICE}_2"]
+    assert len(cola.take(limit=0)) == 0
+
+
+def test_la_cola_sobrevive_a_un_reinicio(tmp_path, monkeypatch):
+    monkeypatch.setattr(af, "win32crypt", None)
+    q = af.Queue(tmp_path / "c.db")
+    q.put("x", {"a": 1})
+    q.db.close()
+    q2 = af.Queue(tmp_path / "c.db")
+    assert q2.take() == [("x", {"a": 1})]
+    q2.db.close()
+
+
+def test_filas_ilegibles_se_apartan_sin_bloquear_la_cola(cola):
+    cola.put("bueno", {"a": 1})
+    with cola.lock:
+        cola.db.execute("INSERT INTO cola VALUES (?, ?)", ("malo", b"esto no es base64 ni json"))
+        cola.db.commit()
+    assert cola.take() == [("bueno", {"a": 1})]
+    assert cola.db.execute("SELECT id FROM ilegibles").fetchall() == [("malo",)]
+    assert cola.size() == 1
+
+
+def test_apartar_y_recuperar_eventos_de_otra_cuenta(cola):
+    cola.put("e1", {"userId": "u2"})
+    cola.put("e2", {"userId": "u3"})
+    cola.apartar(["e1", "e2"])
+    assert cola.size() == 0
+    assert cola.recuperar("u2") == 1
+    assert dict(cola.take()) == {"e1": {"userId": "u2"}}
+
+
+def test_cola_cifrada_con_dpapi(tmp_path, monkeypatch):
+    win32crypt = pytest.importorskip("win32crypt")
+    monkeypatch.setattr(af, "win32crypt", win32crypt)
+    q = af.Queue(tmp_path / "c.db")
+    q.put("x", {"title": "Declaración anual - secreto"})
+    crudo = q.db.execute("SELECT payload FROM cola").fetchone()[0]
+    assert b"secreto" not in crudo
+    assert q.take() == [("x", {"title": "Declaración anual - secreto"})]
+    q.db.close()
+
+
+# ------------------------------------------------------------------ envío
+def test_flush_envia_y_vacia_la_cola(agente):
+    agente.q.put(f"{DEVICE}_{T0}", evento())
+    agente.flush()
+    assert [p for p, _ in agente.s.enviados] == [f"trackerEvents/{DEVICE}_{T0}"]
+    assert agente.q.size() == 0
+
+
+def test_flush_descarta_lo_excluido_y_aparta_lo_de_otra_cuenta(agente, capsys):
+    agente.params = {**agente.params, "excludedApps": ["whatsapp.exe"], "excludedDomains": ["banco.com"]}
+    agente.q.put("ok", evento())
+    agente.q.put("app", evento(app="WhatsApp.exe", start=T0 + 1))
+    agente.q.put("dom", evento(app="brave.exe", url="https://www.banco.com/x", start=T0 + 2))
+    agente.q.put("idle", evento(kind="IDLE", app="", title="", start=T0 + 3))
+    agente.q.put("ajeno", evento(userId="otro", start=T0 + 4))
+    agente.flush()
+    assert sorted(p for p, _ in agente.s.enviados) == ["trackerEvents/idle", "trackerEvents/ok"]
+    assert agente.q.size() == 0
+    assert agente.q.recuperar("otro") == 1
+    assert "otra cuenta" in capsys.readouterr().out
+
+
+def test_sin_parametros_no_sale_nada(agente):
+    agente.params_cargados = False
+
+    def sin_red(_path):
+        raise requests.ConnectionError("sin red")
+
+    agente.s.get_doc = sin_red
+    agente.q.put("e", evento())
+    agente.flush()
+    agente.heartbeat()
+    assert agente.s.enviados == []
+    assert agente.q.size() == 1
+
+
+def test_sin_red_los_eventos_esperan_en_la_cola(agente, capsys):
+    def sin_red(_docs, merge_fields=False):
+        raise requests.ConnectionError("sin red")
+
+    agente.s.commit = sin_red
+    agente.q.put("e", evento())
+    agente.flush()
+    agente.flush()
+    assert agente.q.size() == 1 and agente.online is False
+    assert capsys.readouterr().out.count("quedan en la cola cifrada") == 1
+
+
+# ------------------------------------------------------------------ sesión (e)
+def test_refresh_rechazado_marca_necesita_login_sin_pedir_datos(monkeypatch, config_tmp):
+    sin_consola(monkeypatch)
+    llamadas = []
+
+    def post(url, **_kw):
+        llamadas.append(url)
+        return Resp(400, {"error": {"message": "TOKEN_EXPIRED"}})
+
+    monkeypatch.setattr(af.requests, "post", post)
+    s = af.Session({"apiKey": "k", "projectId": "p", "refreshToken": "viejo", "uid": "u1"})
+    with pytest.raises(af.SesionVencida):
+        s.token()
+    assert s.necesita_login
+    with pytest.raises(af.SesionVencida):
+        s.token()
+    assert len(llamadas) == 1  # no insiste contra la red
+
+
+@pytest.mark.parametrize("motivo", ["USER_DISABLED", "USER_NOT_FOUND"])
+def test_cuenta_deshabilitada_en_auth(monkeypatch, config_tmp, motivo):
+    sin_consola(monkeypatch)
+    monkeypatch.setattr(af.requests, "post", lambda url, **_k: Resp(400, {"error": {"message": motivo}}))
+    s = af.Session({"apiKey": "k", "projectId": "p", "refreshToken": "r", "uid": "u1"})
+    with pytest.raises(af.UsuarioInactivo):
+        s.token()
+
+
+def test_error_del_servidor_de_auth_no_pide_login(monkeypatch, config_tmp):
+    sin_consola(monkeypatch)
+    monkeypatch.setattr(af.requests, "post", lambda url, **_k: Resp(503, {}))
+    s = af.Session({"apiKey": "k", "projectId": "p", "refreshToken": "r", "uid": "u1"})
+    with pytest.raises(RuntimeError):
+        s.token()
+    assert not s.necesita_login
+    assert af.es_transitorio(RuntimeError("x")) and af.es_transitorio(requests.ConnectionError("x"))
+    assert af.es_transitorio(af.ErrorFirestore(503, "")) and not af.es_transitorio(af.ErrorFirestore(403, ""))
+
+
+@pytest.fixture
+def con_firebase(tmp_path, monkeypatch, config_tmp, cola):
+    sin_consola(monkeypatch)
+    fb = FirebaseFalso()
+    monkeypatch.setattr(af.requests, "post", fb.post)
+    monkeypatch.setattr(af.requests, "get", fb.get)
+    monkeypatch.setattr(af, "PAUSE_FILE", tmp_path / "PAUSA")
+    monkeypatch.setattr(af, "url_actual", "")
+    cfg = {"apiKey": "k", "projectId": "p", "refreshToken": "bueno", "uid": "u1", "email": "ana@x.mx", "deviceId": DEVICE}
+    af.save_config(cfg)
+    s = af.Session(cfg)
+    a = af.Agent(s, cola, cfg, {"name": "Ana"})
+    a.ancla = T0
+    a.load_params()
+    assert a.params_cargados and not a.inactivo
+    return fb, s, a
+
+
+def test_sesion_vencida_a_mitad_sigue_capturando_y_retoma_la_sesion_nueva(monkeypatch, con_firebase, capsys):
+    fb, s, a = con_firebase
+    fb.refresh_validos = set()  # se revoca la sesión
+    s.id_token = ""  # y vence el idToken
+    e = Escena(a, monkeypatch)
+    e.muestrear(6 * MIN)
+    for _ in range(3):
+        a.flush()
+        a.heartbeat()
+    a.load_params()
+    assert s.necesita_login
+    assert a.q.size() >= 1 and fb.escrituras == []  # siguen en la cola, nada salió
+    assert not a.detener.is_set()  # sigue capturando
+    e.muestrear(MIN)
+    assert a.segment is not None
+    assert capsys.readouterr().out.count("La sesión del Time Tracker expiró") == 1  # avisa una vez
+
+    # Otro proceso (--login o --configurar) guarda una sesión nueva en config.json.
+    fb.refresh_validos = {"nuevo"}
+    af.actualizar_config({"refreshToken": "nuevo"})
+    a.flush()
+    assert not s.necesita_login
+    assert a.q.size() == 0 and len(fb.eventos()) >= 1
+    assert a.revisar_ya  # se vuelve a revisar que el usuario siga activo
+
+
+def test_otra_cuenta_inicia_sesion_y_el_agente_se_detiene(con_firebase):
+    _fb, _s, a = con_firebase
+    af.actualizar_config({"refreshToken": "de-otra", "uid": "u9"})
+    a.flush()
+    assert a.inactivo and a.detener.is_set()
+
+
+def test_usuario_inactivo_al_releer_parametros_deja_de_capturar(con_firebase, capsys):
+    fb, _s, a = con_firebase
+    fb.usuarios["u1"]["active"] = False
+    a.load_params()
+    assert a.inactivo and a.detener.is_set()
+    assert "deja de capturar" in capsys.readouterr().out
+
+
+def test_usuario_borrado_deja_de_capturar(con_firebase):
+    fb, _s, a = con_firebase
+    del fb.usuarios["u1"]
+    a.load_params()
+    assert a.inactivo
+
+
+def test_cuenta_deshabilitada_a_mitad_deja_de_capturar(con_firebase):
+    fb, s, a = con_firebase
+    fb.deshabilitados = {"bueno"}
+    s.id_token = ""
+    a.q.put("e", evento())
+    a.flush()
+    assert a.inactivo and a.detener.is_set()
+
+
+def test_un_403_al_enviar_adelanta_la_revision_del_usuario(con_firebase):
+    fb, _s, a = con_firebase
+    fb.status_commit = 403
+    a.q.put("e", evento())
+    a.flush()
+    assert a.revisar_ya and a.q.size() == 1
+
+
+def test_run_con_usuario_inactivo_no_guarda_lo_abierto(monkeypatch, con_firebase):
+    fb, _s, a = con_firebase
+    fb.usuarios["u1"]["active"] = False
+    monkeypatch.setattr(af, "ventana_activa", lambda: ("excel.exe", "x"))
+    monkeypatch.setattr(af, "segundos_inactivo", lambda: 0.0)
+    a.segment = {"kind": "WINDOW", "app": "excel.exe", "title": "x", "url": "", "start": T0, "excluded": False}
+    a.run()  # load_params detecta al usuario inactivo y run() termina sin capturar
+    assert a.segment is None and a.q.size() == 0
+    assert fb.eventos() == []
+
+
+# ------------------------------------------------------------------ config.json
+def test_config_viejo_en_texto_plano_se_lee_y_se_cifra(monkeypatch, config_tmp):
+    win32crypt = pytest.importorskip("win32crypt")
+    monkeypatch.setattr(af, "win32crypt", win32crypt)
+    config_tmp.write_text(json.dumps({"apiKey": "k", "projectId": "p", "refreshToken": "secreto", "uid": "u1"}), encoding="utf-8")
+    cfg = af.load_config()
+    assert cfg["refreshToken"] == "secreto"
+    texto = config_tmp.read_text(encoding="utf-8")
+    assert "secreto" not in texto and "refreshTokenDpapi" in texto
+    assert af.leer_config_guardada()["refreshToken"] == "secreto"
+    assert af.leer_config_guardada()["uid"] == "u1"
+
+
+def test_config_con_bom_y_sin_dpapi(monkeypatch, config_tmp):
+    monkeypatch.setattr(af, "win32crypt", None)
+    config_tmp.write_bytes(b"\xef\xbb\xbf" + json.dumps({"apiKey": "k", "projectId": "p", "refreshToken": "r"}).encode())
+    cfg = af.load_config()
+    assert cfg["refreshToken"] == "r" and cfg["deviceId"]
+    af.actualizar_config({"refreshToken": "r2"})
+    assert json.loads(config_tmp.read_text(encoding="utf-8"))["refreshToken"] == "r2"
+
+
+def test_apikey_vacia_en_config_usa_el_env(monkeypatch, config_tmp):
+    monkeypatch.setattr(af, "read_env_file", lambda: {"VITE_FIREBASE_API_KEY": "AIza-env", "VITE_FIREBASE_PROJECT_ID": "proy"})
+    config_tmp.write_text(json.dumps({"apiKey": "", "projectId": ""}), encoding="utf-8")
+    cfg = af.load_config()
+    assert (cfg["apiKey"], cfg["projectId"]) == ("AIza-env", "proy")
+
+
+def test_config_corrupto_no_tumba_la_lectura(config_tmp):
+    config_tmp.write_text("{a medio escribir", encoding="utf-8")
+    assert af.leer_config_guardada() == {}
+
+
+# ------------------------------------------------------------------ receptor de la extensión
+def puerto_libre() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_solo_un_agente_por_equipo(monkeypatch):
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto_libre())
+    primero = af.abrir_receptor()
+    assert primero is not None
+    try:
+        assert af.abrir_receptor() is None
+    finally:
+        primero.server_close()
+
+
+def test_receptor_solo_acepta_extensiones(monkeypatch):
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    monkeypatch.setattr(af, "url_actual", "")
+    servidor = af.abrir_receptor()
+    hilo = threading.Thread(target=servidor.serve_forever, daemon=True)
+    hilo.start()
+    try:
+        url = f"http://127.0.0.1:{puerto}"
+        cuerpo = json.dumps({"url": "https://sat.gob.mx/"})
+        r = requests.post(url, data=cuerpo, headers={"Origin": "chrome-extension://abcdef"}, timeout=10)
+        assert r.status_code == 204 and af.url_actual == "https://sat.gob.mx/"
+        r = requests.post(url, data=json.dumps({"url": "https://malo.com/"}), headers={"Origin": "https://malo.com"}, timeout=10)
+        assert r.status_code == 403 and af.url_actual == "https://sat.gob.mx/"
+        r = requests.post(url, data="no es json", headers={"Origin": "chrome-extension://abcdef"}, timeout=10)
+        assert r.status_code == 400
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
