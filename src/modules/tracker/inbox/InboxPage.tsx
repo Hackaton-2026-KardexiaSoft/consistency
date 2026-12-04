@@ -83,6 +83,14 @@ export default function InboxPage() {
     }
   }
 
+  // Tarjetas y ventanas muestran su propio error; al guardar bien se limpian los avisos de la página
+  // para que no quede uno viejo, como el de «No se puede confirmar el día» (#1).
+  const saved = async (fn: () => Promise<unknown>, ok = '') => {
+    await fn()
+    setError('')
+    setMsg(ok)
+  }
+
   // CU-02: al llegar eventos nuevos se clasifican y englobán solos.
   const process = async (manual = false) => {
     if (!profile || lock.current || locked) return
@@ -239,7 +247,7 @@ export default function InboxPage() {
             <span className="muted">Toda inactividad de {trackerParams.idleThresholdMin} min o más necesita motivo (RN-19).</span>
           </div>
           {idle.map((p) => (
-            <IdleCard key={p.id} period={p} clients={clients} locked={locked} hasConfirmed={hasConfirmed} onSave={(d) => act.resolveIdle(profile, p, d, blocks, idle)} />
+            <IdleCard key={p.id} period={p} clients={clients} locked={locked} hasConfirmed={hasConfirmed} onSave={(d) => saved(() => act.resolveIdle(profile, p, d, blocks, idle))} />
           ))}
         </>
       )}
@@ -295,9 +303,9 @@ export default function InboxPage() {
         ))
       )}
 
-      {modal?.kind === 'adjust' && <AdjustModal block={modal.block} onClose={() => setModal(null)} onSave={(m, r) => act.adjustMinutes(profile, modal.block, m, r, idle)} />}
-      {modal?.kind === 'split' && <SplitModal block={modal.block} clients={clients} onClose={() => setModal(null)} onSave={(part, c, p) => act.split(profile, modal.block, part, c, p, idle)} />}
-      {modal?.kind === 'flags' && <FlagsModal block={modal.block} onClose={() => setModal(null)} onSave={(d) => act.updateBlock(profile, modal.block, d, 'marcar')} />}
+      {modal?.kind === 'adjust' && <AdjustModal block={modal.block} onClose={() => setModal(null)} onSave={(m, r) => saved(() => act.adjustMinutes(profile, modal.block, m, r, idle))} />}
+      {modal?.kind === 'split' && <SplitModal block={modal.block} clients={clients} onClose={() => setModal(null)} onSave={(part, c, p) => saved(() => act.split(profile, modal.block, part, c, p, idle))} />}
+      {modal?.kind === 'flags' && <FlagsModal block={modal.block} onClose={() => setModal(null)} onSave={(d) => saved(() => act.updateBlock(profile, modal.block, d, 'marcar'))} />}
       {modal?.kind === 'rule' && (
         <RuleModal
           block={modal.block}
@@ -305,7 +313,7 @@ export default function InboxPage() {
           initialPattern={suggestPattern(modal.block)}
           onClose={() => setModal(null)}
           onSave={(kind, pattern) =>
-            act.learnRule(profile, kind, pattern, modal.block.clientId, '', modal.block.tools[0]?.app).then(() => setMsg('Regla guardada: se aplicará en la siguiente clasificación.'))
+            saved(() => act.learnRule(profile, kind, pattern, modal.block.clientId, '', modal.block.tools[0]?.app), 'Regla guardada: se aplicará en la siguiente clasificación.')
           }
         />
       )}
@@ -315,7 +323,7 @@ export default function InboxPage() {
           clients={clients}
           orders={ordersQ.items}
           onClose={() => setModal(null)}
-          onSave={(d) => act.createManual(profile, { ...d, userId: profile.id, date }).then(() => setMsg('Actividad registrada.'))}
+          onSave={(d) => saved(() => act.createManual(profile, { ...d, userId: profile.id, date }), 'Actividad registrada.')}
         />
       )}
     </div>
