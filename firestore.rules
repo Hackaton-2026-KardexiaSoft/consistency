@@ -908,14 +908,15 @@ service cloud.firestore {
       return o.assignedUserId == '' || levelOf(o.assignedUserId) >= o.requiredLevel;
     }
 
+    // RN-11 vale también para la administradora (reviewer() la incluye): al crear y al cambiar a quién se asigna
+    // o el nivel requerido. Sin asignar siempre se puede. El nivel requerido solo lo cambia la administradora.
     match /workOrders/{orderId} {
       allow read: if isSignedIn() && isActive();
-      allow create: if isAdminRole() || (reviewer() && orderLevelOk(request.resource.data));
-      allow update: if isAdminRole()
-        || (reviewer()
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requiredLevel'])
-          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['assignedUserId'])
-            || orderLevelOk(request.resource.data)));
+      allow create: if reviewer() && orderLevelOk(request.resource.data);
+      allow update: if reviewer()
+        && (isAdminRole() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requiredLevel']))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['assignedUserId', 'requiredLevel'])
+          || orderLevelOk(request.resource.data));
       allow delete: if isAdminRole();
     }
 
