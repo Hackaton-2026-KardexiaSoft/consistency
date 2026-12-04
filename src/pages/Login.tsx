@@ -4,6 +4,8 @@ import { useAuth, homeRouteForRole } from '../hooks/useAuth'
 import { doc, getDoc } from 'firebase/firestore'
 import { db, auth } from '../firebase/config'
 import { AuthForm } from '../components/AuthForm'
+import { Field } from '../components/ui'
+import { LogIn } from 'lucide-react'
 
 // Antes cualquier fallo decía "correo o contraseña incorrectos", aunque fuera otra cosa.
 function loginErrorMessage(err: unknown): string {
@@ -54,21 +56,22 @@ export default function Login() {
 
   return (
     <AuthForm onSubmit={handleSubmit}>
-      <div className="mb-2">
-        <h1>Iniciar sesión</h1>
+      <div className="grid gap-1.5">
+        <p className="eyebrow">Acceso</p>
+        <h1 className="m-0">Iniciar sesión</h1>
         <p className="m-0 text-sm text-muted">Ingresa con el correo de tu cuenta.</p>
       </div>
       {error && <div role="alert" className="alert alert-error mb-0">{error}</div>}
-      <label className="flex flex-col gap-[0.3rem] text-[0.85rem] text-muted">
-        Correo electrónico
-        <input className="field min-h-11 text-base" type="email" name="email" autoComplete="username" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} required />
-      </label>
-      <label className="flex flex-col gap-[0.3rem] text-[0.85rem] text-muted">
-        Contraseña
-        <input className="field min-h-11 text-base" type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-      </label>
-      <button className="btn border-0 p-[0.7rem]" type="submit" disabled={busy}>{busy ? 'Ingresando…' : 'Ingresar'}</button>
-      <Link className="self-center text-sm font-semibold text-action underline-offset-4 hover:underline" to="/forgot-password">¿Olvidaste tu contraseña?</Link>
+      <Field label="Correo electrónico">
+        <input className="field min-h-11 w-full text-base" type="email" name="email" autoComplete="username" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} required />
+      </Field>
+      <div className="grid gap-1.5">
+        <Field label="Contraseña">
+          <input className="field min-h-11 w-full text-base" type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        </Field>
+        <Link className="justify-self-end text-sm font-semibold text-action underline-offset-4 hover:underline" to="/forgot-password">¿Olvidaste tu contraseña?</Link>
+      </div>
+      <button className="btn min-h-11 w-full" type="submit" disabled={busy}><LogIn size={17} aria-hidden="true" />{busy ? 'Ingresando…' : 'Ingresar'}</button>
     </AuthForm>
   )
 }

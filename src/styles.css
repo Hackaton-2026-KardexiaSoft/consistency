@@ -37,6 +37,11 @@
   --color-info-soft: var(--info-soft);
   --color-info-ink: var(--info-ink);
   --color-nav-text: var(--nav-text);
+  --color-brass-hover: var(--brass-hover);
+  --color-info-line: var(--info-line);
+  --color-info-mid: var(--info-mid);
+  --color-segment: var(--segment);
+  --color-track: var(--track);
   --color-nav-label: var(--nav-label);
   --color-focus: var(--focus);
   --color-unread: var(--unread);
@@ -56,6 +61,11 @@
     --accent-soft: #F6EEDC;
     --brass: #C9973F;
     --brass-ink: #8C5E14;
+    --brass-hover: #B9862F;
+    --info-line: #C9D4EA;
+    --info-mid: #8FA6D3;
+    --segment: #ECEAE3;
+    --track: #EFEDE6;
     --bg: #F5F4EF;
     --card: #ffffff;
     --subtle: #F0EEE8;
@@ -216,7 +226,9 @@
   /* ===== Reportes ===== */
 
   .report-table { width: 100%; border-collapse: collapse; font-size: .84rem; }
-  .report-table th, .report-table td { text-align: left; padding: .4rem .3rem; border-bottom: 1px solid var(--border); }
+  .report-table th, .report-table td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid #EFEDE6; }
+  .report-table th { font-size: .68rem; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); border-bottom-color: var(--border); }
+  .report-table td.num, .report-table th.num { text-align: right; font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
   .positive { color: var(--ok); }
   .negative { color: var(--danger); }
 

@@ -124,10 +124,8 @@ export default function AppLayout() {
 
   if (loadingCheck) {
     return (
-      <div
-        className="text-center mt-12.5"
-      >
-        Verificando seguridad de la cuenta...
+      <div role="status" className="grid min-h-dvh place-items-center bg-canvas text-sm text-muted">
+        Verificando la seguridad de la cuenta…
       </div>
     )
   }
@@ -135,23 +133,15 @@ export default function AppLayout() {
   // ===== CAMBIO OBLIGATORIO DE CONTRASEÑA =====
   if (mustChangePassword) {
     return (
-      <main
-        className="main-content max-w-[700px] my-10 mx-auto p-5"
-      >
-        <div
-          className="alert alert-warning mb-5 flex items-start gap-2"
-        >
-          <TriangleAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
-          <span><strong>Cambio de contraseña obligatorio:</strong>{' '}
-          Esta es una cuenta nueva. Por seguridad, debes
-          cambiar tu contraseña temporal para poder utilizar
-          el sistema.</span>
+      <main className="grid min-h-dvh place-items-center bg-canvas px-4 py-10">
+        <div className="grid w-full max-w-[560px] gap-5">
+          <WorkspaceBrand to="#" tone="light" />
+          <div className="alert alert-warning m-0 flex items-start gap-2">
+            <TriangleAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <span><strong>Cambio de contraseña obligatorio.</strong> Es una cuenta nueva: por seguridad, cambia tu contraseña temporal para usar el sistema.</span>
+          </div>
+          <PanelUser isForced={true} onSuccessChange={() => setMustChangePassword(false)} />
         </div>
-
-        <PanelUser
-          isForced={true}
-          onSuccessChange={() => setMustChangePassword(false)}
-        />
       </main>
     )
   }

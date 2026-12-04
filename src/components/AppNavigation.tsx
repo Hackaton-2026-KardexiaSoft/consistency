@@ -36,13 +36,13 @@ const sections: { label: string; items: Item[]; adminOnly?: boolean }[] = [
   ] },
 ]
 
-export function WorkspaceBrand({ to, onNavigate }: { to: string; onNavigate?: () => void }) {
+export function WorkspaceBrand({ to, onNavigate, tone = 'dark' }: { to: string; onNavigate?: () => void; tone?: 'dark' | 'light' }) {
   return (
     <Link to={to} onClick={onNavigate} className="inline-flex min-h-11 shrink-0 items-center gap-2.5 text-inherit no-underline">
       <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-brass font-display text-lg font-semibold text-ink">S</span>
       <span className="grid leading-tight">
-        <span className="font-display text-[1.2rem] font-semibold text-white">Siscount</span>
-        <span className="text-[0.66rem] font-medium tracking-[0.12em] text-nav-label uppercase">Despacho contable</span>
+        <span className={`font-display text-[1.2rem] font-semibold ${tone === 'dark' ? 'text-white' : 'text-ink'}`}>Siscount</span>
+        <span className={`text-[0.66rem] font-medium tracking-[0.12em] uppercase ${tone === 'dark' ? 'text-nav-label' : 'text-muted'}`}>Despacho contable</span>
       </span>
     </Link>
   )
