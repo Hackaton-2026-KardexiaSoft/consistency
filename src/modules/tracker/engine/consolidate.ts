@@ -247,6 +247,14 @@ export function idlePeriodsFrom(events: TrackerEvent[], userId: string, threshol
   return planIdlePeriods(events, [], userId, thresholdMin, now).create
 }
 
+// Aviso de «Procesar actividad» (CU-02). events: eventos que quedaron en un bloque; idle: periodos creados
+// o alargados. Si nada cambió no hay actividad nueva, aunque queden eventos que nunca forman un bloque.
+export function processMessage(r: { events: number; created: number; updated: number; idle: number }): string {
+  if (!r.created && !r.updated && !r.idle) return 'No hay actividad nueva por procesar.'
+  const changes = `${r.created} bloque(s) nuevo(s), ${r.updated} actualizado(s), ${r.idle} inactividad(es)`
+  return r.events ? `Procesados ${r.events} eventos: ${changes}.` : `Actividad procesada: ${changes}.`
+}
+
 // ===== Acciones de conciliación (RF-CON-03, RF-CON-10) =====
 
 // Divide un bloque: devuelve los minutos que quedan y los del bloque nuevo.

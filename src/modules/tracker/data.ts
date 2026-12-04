@@ -398,7 +398,8 @@ export async function processDay(
     excludedApps: ctx.params.excludedApps,
     excludedDomains: ctx.params.excludedDomains,
   })
-  const plan = mergeWithExisting(consolidate(classified, userId), blocks)
+  const newBlocks = consolidate(classified, userId)
+  const plan = mergeWithExisting(newBlocks, blocks)
   // Une los trozos IDLE del agente antes del umbral; alarga los periodos pendientes que siguieron creciendo.
   const idle = planIdlePeriods(fresh, savedIdle, userId, ctx.params.idleThresholdMin)
 
@@ -415,7 +416,10 @@ export async function processDay(
   const now = Date.now()
   for (const x of idle.extend) ops.push((b) => b.update(doc(db, COL.idle, x.id), { end: x.end, minutes: x.minutes, updatedAt: now }))
   await commitInChunks(ops)
-  return { events: fresh.length, created: plan.create.length, updated: plan.update.length, idle: idle.create.length + idle.extend.length }
+  // Solo cuentan los eventos que quedaron en un bloque: los IDLE, los excluidos y los sueltos de menos
+  // de un minuto nunca forman uno y se volvían a contar como nuevos en cada proceso.
+  const placed = newBlocks.reduce((s, b) => s + b.eventIds.length, 0)
+  return { events: placed, created: plan.create.length, updated: plan.update.length, idle: idle.create.length + idle.extend.length }
 }
 
 export async function commitInChunks(ops: ((b: ReturnType<typeof writeBatch>) => void)[], size = 400): Promise<void> {

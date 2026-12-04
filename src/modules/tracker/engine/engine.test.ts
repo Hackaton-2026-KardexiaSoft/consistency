@@ -16,6 +16,7 @@ import {
   planIdlePeriods,
   planIdleResolution,
   planSplit,
+  processMessage,
   splitMinutes,
   validateAdjust,
 } from './consolidate'
@@ -224,6 +225,23 @@ describe('englobe', () => {
     expect(resolved.create).toHaveLength(1)
     expect(resolved.create[0]).toMatchObject({ start: s + 600000, minutes: 10 })
     expect(planIdlePeriods(first, [{ ...p, resolution: 'PENDING' }], 'u1', 5)).toEqual({ create: [], extend: [] })
+  })
+
+  it('procesar cuenta solo los eventos que quedan en un bloque y avisa si no hay nada nuevo (#5, #13)', () => {
+    // Lo que nunca forma un bloque: la inactividad, un dominio excluido y un evento suelto de segundos.
+    const loose = [
+      ev({ kind: 'IDLE', durationSec: 3720 }),
+      ev({ app: 'chrome.exe', url: 'https://mibanco-personal.com/', durationSec: 300 }),
+      ev({ title: 'Documento sin cliente', durationSec: 20 }),
+    ]
+    const work = ev({ title: 'Esperanza polizas.xlsx', durationSec: 600 })
+    const ctx = { userId: 'u1', clients, rules: [], orders: [], inheritWindowMin: 5, excludedDomains: ['mibanco-personal.com'] }
+    const placed = (events: TrackerEvent[]) => consolidate(classifyEvents(events, ctx), 'u1').flatMap((b) => b.eventIds)
+    expect(placed(loose)).toEqual([])
+    expect(placed([...loose, work])).toEqual([work.id])
+    expect(processMessage({ events: 0, created: 0, updated: 0, idle: 0 })).toBe('No hay actividad nueva por procesar.')
+    expect(processMessage({ events: 1, created: 0, updated: 1, idle: 0 })).toBe('Procesados 1 eventos: 0 bloque(s) nuevo(s), 1 actualizado(s), 0 inactividad(es).')
+    expect(processMessage({ events: 0, created: 0, updated: 0, idle: 1 })).toBe('Actividad procesada: 0 bloque(s) nuevo(s), 0 actualizado(s), 1 inactividad(es).')
   })
 
   it('valida dividir y fusionar (RF-CON-10)', () => {

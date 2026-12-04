@@ -6,7 +6,7 @@ import { useAuth } from '../../../hooks/useAuth'
 import type { ClassificationRule, IdlePeriod, TrackerBlock, TrackerEvent, WeekApproval, WorkOrder } from '../types'
 import { COL, processDay, useLive, useParams } from '../data'
 import { addDays, fmtDay, fmtHM, todayKey, weekKeyOf } from '../engine/dates'
-import { dayBlockers, planIdlePeriods, validateDay } from '../engine/consolidate'
+import { dayBlockers, planIdlePeriods, processMessage, validateDay } from '../engine/consolidate'
 import { isExcluded, suggestPattern } from '../engine/classify'
 import { ErrorNote, Stat, useClients } from '../ui'
 import BlockCard from './BlockCard'
@@ -98,7 +98,7 @@ export default function InboxPage() {
     setProcessing(true)
     try {
       const r = await processDay(profile.id, date, { clients, rules: rulesQ.items, orders: ordersQ.items, params: trackerParams })
-      if (manual || r.events) setMsg(r.events ? `Procesados ${r.events} eventos: ${r.created} bloque(s) nuevo(s), ${r.updated} actualizado(s), ${r.idle} inactividad(es).` : 'No hay actividad nueva por procesar.')
+      if (manual || r.created + r.updated + r.idle) setMsg(processMessage(r))
     } catch (e) {
       setError('No se pudo procesar la actividad. ' + errorText(e, ''))
     } finally {
