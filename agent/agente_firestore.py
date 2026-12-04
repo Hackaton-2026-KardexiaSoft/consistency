@@ -667,12 +667,15 @@ class Receptor(BaseHTTPRequestHandler):
             largo = int(self.headers.get("Content-Length", 0))
         except ValueError:
             largo = -1
+        # El cuerpo se lee aunque se vaya a rechazar: si se responde y se cierra con datos sin
+        # leer, Windows corta la conexión (error 10053) en lugar de cerrarla limpio.
         if not 0 <= largo <= MAX_CUERPO:
+            restante = min(max(largo, 0), 1024 * 1024)  # se descarta hasta 1 MB; más ya es abuso
+            while restante > 0 and (trozo := self.rfile.read(min(restante, 65536))):
+                restante -= len(trozo)
             self.send_response(413)
             self.end_headers()
             return
-        # El cuerpo se lee aunque se vaya a rechazar: si se responde y se cierra con datos sin
-        # leer, Windows corta la conexión (error 10053) en lugar de cerrarla limpio.
         cuerpo = self.rfile.read(largo)
         if not self.headers.get("Origin", "").startswith("chrome-extension://"):
             self.send_response(403)
