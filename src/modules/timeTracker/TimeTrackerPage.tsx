@@ -5,8 +5,8 @@ import { can } from '../../services/permissions'
 import LateTimeInbox from './LateTimeInbox'
 import LateTimeForm from './LateTimeForm'
 import React, { useEffect, useMemo, useState } from 'react'
-import { ChevronRight, FileClock, FolderOpen, Pause, Play, Plus, Square } from 'lucide-react'
-import { Avatar, EmptyState, Field, FilterBar, FormPanel, Modal, SectionCard } from '../../components/ui'
+import { ChevronLeft, ChevronRight, FileClock, FolderOpen, Pause, Play, Plus, Square } from 'lucide-react'
+import { Avatar, Drawer, EmptyState, Field, Modal, SectionCard } from '../../components/ui'
 import { auth, db } from '../../firebase/config'
 import { addDoc, collection, serverTimestamp, where } from 'firebase/firestore'
 import { timeEntriesService, startOfWeek, WEEKLY_GOAL_SECONDS } from './timeTrackerService'
@@ -30,14 +30,6 @@ function weekLabel(start: number): string {
   const b = new Date(start + 6 * DAY)
   const mon = b.toLocaleDateString('es-MX', { month: 'short' }).replace('.', '')
   return `Semana del ${a.getDate()}–${b.getDate()} ${mon}`
-}
-
-function weekOptions(count = 10) {
-  const first = startOfWeek()
-  return Array.from({ length: count }, (_, i) => {
-    const start = first - i * 7 * DAY
-    return { value: String(start), label: weekLabel(start) }
-  })
 }
 
 export default function TimeTrackerPage() {
@@ -146,16 +138,36 @@ export default function TimeTrackerPage() {
     .sort((a, b) => userName(a).localeCompare(userName(b), 'es'))
   const maxCollaborator = Math.max(1, ...collaborators.map(id => groups.get(id)?.seconds ?? 0))
 
+  // ----- Semana en 7 columnas (lunes de la fecha "Desde") -----
+  const fromDate = new Date((from || localDay(Date.now())) + 'T00:00:00')
+  const monday = startOfWeek(fromDate)
+  const goToWeek = (start: number) => {
+    setWeek(String(start))
+    setFrom(localDay(start))
+    setTo(weekEnd(start))
+  }
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const start = monday + i * DAY
+    const key = localDay(start)
+    const items = rows.filter(e => localDay(entryDate(e)) === key).sort((x, y) => entryDate(x) - entryDate(y))
+    return { key, start, items, seconds: items.reduce((sum, e) => sum + e.duration, 0) }
+  })
+  const dayMax = Math.max(8 * 3600, ...days.map(d => d.seconds))
+  const todayKey = localDay(Date.now())
+  const hourLabel = (ms: number | null) => ms ? new Date(ms).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }) : '—'
+  const byDay = Array.from(new Set(rows.map(e => localDay(entryDate(e))))).sort().reverse()
+    .map(key => ({ key, items: rows.filter(e => localDay(entryDate(e)) === key).sort((x, y) => entryDate(y) - entryDate(x)) }))
+
   return (
     <div className="min-w-0">
       <PageHeader
         eyebrow="Trabajo"
         title="Registro de tiempos"
-        description={isOperator ? 'Tu cronómetro, tu avance semanal y el tiempo que registraste.' : 'Cronómetro, solicitudes y tiempo registrado por el equipo.'}
+        description={isOperator ? 'Tu semana de trabajo día por día, tus solicitudes y tu historial.' : 'La semana del equipo día por día, solicitudes por revisar e historial.'}
         actions={<>
           {isOperator && <Link to="../expedientes" className="btn btn-ghost no-underline"><FolderOpen size={16} aria-hidden="true" /> Expedientes</Link>}
-          <button className="btn btn-ghost" type="button" aria-haspopup="dialog" onClick={openLate}><FileClock size={16} aria-hidden="true" /> Registro extemporáneo</button>
-          <button className="btn" type="button" aria-expanded={showManual} onClick={() => { setSent(false); setShowManual(v => !v) }}><Plus size={16} aria-hidden="true" /> Solicitar registro</button>
+          <button className="btn btn-ghost" type="button" aria-haspopup="dialog" onClick={openLate}><FileClock size={16} aria-hidden="true" /> Extemporáneo</button>
+          <button className="btn" type="button" onClick={() => { setSent(false); setShowManual(true) }}><Plus size={16} aria-hidden="true" /> Solicitar registro</button>
         </>}
       />
 
@@ -168,111 +180,129 @@ export default function TimeTrackerPage() {
       )}
       {sent && <p role="status" className="alert alert-success">Solicitud enviada a revisión. Las horas se sumarán al aprobarla.</p>}
 
-      <div className="mb-5 flex flex-wrap items-stretch gap-5">
-        <section aria-labelledby="cronometro-titulo" className="grid min-w-0 flex-[3_1_420px] content-between gap-4 rounded-[10px] bg-ink p-6 text-white">
-          <div className="flex items-center justify-between gap-3">
-            <h2 id="cronometro-titulo" className="m-0 text-[1.15rem] text-white">Mi cronómetro</h2>
-            {timer.active && (
-              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-xs font-semibold">
-                <span aria-hidden="true" className={`size-2 rounded-full ${timer.running ? 'bg-[#6FCF97] motion-safe:animate-[qt-pulse_1.4s_ease-in-out_infinite]' : 'bg-white/40'}`} />
-                {timer.running ? 'En curso' : 'En pausa'}
-              </span>
-            )}
-          </div>
-          {timer.active ? (
-            <>
-              <div className="grid gap-1">
-                <span className="font-mono text-[3.4rem] leading-none font-medium tabular-nums">{formatClock(timer.elapsed)}</span>
-                <span className="text-sm text-nav-text">{activeTask?.title ?? (timer.active.description || 'Sin descripción')}</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {timer.running
-                  ? <button className="btn border-white/20 bg-white/10 text-white hover:bg-white/20" onClick={timer.pause}><Pause size={15} aria-hidden="true" /> Pausar</button>
-                  : <button className="btn bg-white text-ink hover:bg-white/90" onClick={timer.resume}><Play size={15} aria-hidden="true" /> Reanudar</button>}
-                <button className="btn bg-brass text-ink hover:bg-brass-hover" onClick={() => (isUnassigned(timer.active) ? setStopOpen(true) : timer.stop())}><Square size={13} aria-hidden="true" /> Detener</button>
-              </div>
-            </>
-          ) : (
-            <>
-              <span className="font-mono text-[3.4rem] leading-none font-medium text-white/35 tabular-nums">00:00:00</span>
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))] gap-2 [&_.field]:border-white/20 [&_.field]:bg-white/8 [&_.field]:text-white [&_option]:text-ink">
-                <ActivityPicker clients={clients} projects={projects} tasks={tasks} value={pick} onChange={setPick} />
-                <input aria-label="Descripción" className="field placeholder:text-white/50" placeholder="Descripción" value={description} onChange={(e) => setDescription(e.target.value)} />
-                <button type="button" className="btn bg-brass text-ink hover:bg-brass-hover" onClick={handleStart}><Play size={15} aria-hidden="true" /> Iniciar</button>
-              </div>
-            </>
+      <section aria-label="Cronómetro" className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-4 rounded-[10px] bg-ink px-5 py-4 text-white">
+        <div className="flex items-center gap-4">
+          <span className="grid leading-tight">
+            <span className="inline-flex items-center gap-2 text-[0.62rem] font-semibold tracking-[0.1em] text-nav-label uppercase">
+              {timer.active && <span aria-hidden="true" className={`size-2 rounded-full ${timer.running ? 'bg-[#6FCF97] motion-safe:animate-[qt-pulse_1.4s_ease-in-out_infinite]' : 'bg-white/40'}`} />}
+              {timer.active ? (timer.running ? 'En curso' : 'En pausa') : 'Cronómetro'}
+            </span>
+            <span className={`font-mono text-[2rem] font-medium tabular-nums ${timer.active ? '' : 'text-white/35'}`}>{timer.active ? formatClock(timer.elapsed) : '00:00:00'}</span>
+          </span>
+          {timer.active && (
+            <span className="flex gap-2">
+              {timer.running
+                ? <button className="inline-grid size-10 cursor-pointer place-items-center rounded-md border-0 bg-white/10 text-white hover:bg-white/20" onClick={timer.pause} aria-label="Pausar"><Pause size={16} aria-hidden="true" /></button>
+                : <button className="inline-grid size-10 cursor-pointer place-items-center rounded-md border-0 bg-white text-ink hover:bg-white/90" onClick={timer.resume} aria-label="Reanudar"><Play size={16} aria-hidden="true" /></button>}
+              <button className="inline-grid size-10 cursor-pointer place-items-center rounded-md border-0 bg-brass text-ink hover:bg-brass-hover" onClick={() => (isUnassigned(timer.active) ? setStopOpen(true) : timer.stop())} aria-label="Detener"><Square size={14} aria-hidden="true" /></button>
+            </span>
           )}
-          {error && <p role="alert" className="m-0 rounded-md bg-danger-soft px-3 py-2 text-[0.85rem] text-danger-ink">{error}</p>}
-        </section>
-
-        <section aria-labelledby="semana-titulo" className="card grid min-w-0 flex-[2_1_300px] content-between gap-4">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 id="semana-titulo" className="m-0 text-[1.15rem]">Mi semana</h2>
-            <span className="font-mono text-xs text-brass-ink">META {WEEKLY_GOAL_SECONDS / 3600} h</span>
+        </div>
+        {timer.active ? (
+          <span className="min-w-0 flex-1 truncate text-sm text-nav-text">{activeTask?.title ?? (timer.active.description || 'Sin descripción')}</span>
+        ) : (
+          <div className="grid min-w-0 flex-[1_1_480px] grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-2 [&_.field]:border-white/20 [&_.field]:bg-white/8 [&_.field]:text-white [&_option]:text-ink">
+            <ActivityPicker clients={clients} projects={projects} tasks={tasks} value={pick} onChange={setPick} />
+            <input aria-label="Descripción" className="field placeholder:text-white/50" placeholder="Descripción" value={description} onChange={(e) => setDescription(e.target.value)} />
+            <button type="button" className="btn bg-brass text-ink hover:bg-brass-hover" onClick={handleStart}><Play size={15} aria-hidden="true" /> Iniciar</button>
           </div>
-          <dl className="m-0 grid grid-cols-2 gap-4">
-            <div className="grid gap-1"><dt className="text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Registrado</dt><dd className="m-0 font-mono text-[1.6rem] font-medium text-ink">{hm(timer.weekSeconds)}</dd></div>
-            <div className="grid gap-1"><dt className="text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Restante</dt><dd className="m-0 font-mono text-[1.6rem] font-medium text-ink">{hm(remaining)}</dd></div>
-          </dl>
-          <div className="grid gap-1.5">
-            <div aria-hidden="true" className="h-2.5 overflow-hidden rounded-sm bg-subtle"><div className="h-full bg-action" style={{ width: `${weekPct}%` }} /></div>
-            <span className="text-xs text-muted"><span className="font-mono">{Math.round(weekPct)}%</span> de la meta semanal</span>
-          </div>
-        </section>
-      </div>
+        )}
+        <div className="grid w-full gap-1.5 sm:w-56 sm:ml-auto">
+          <span className="flex items-baseline justify-between text-xs text-nav-text"><span>Mi semana</span><span className="font-mono text-white">{hm(timer.weekSeconds)} / {WEEKLY_GOAL_SECONDS / 3600} h</span></span>
+          <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-sm bg-white/10"><span className="block h-full bg-brass" style={{ width: `${weekPct}%` }} /></span>
+          <span className="text-[0.7rem] text-nav-label">Restan <span className="font-mono">{hm(remaining)}</span></span>
+        </div>
+        {error && <p role="alert" className="m-0 w-full rounded-md bg-danger-soft px-3 py-2 text-[0.85rem] text-danger-ink">{error}</p>}
+      </section>
 
       {stopOpen && <StopTimerModal timer={timer} onClose={() => setStopOpen(false)} />}
 
       {showManual && (
-        <FormPanel
+        <Drawer
           title="Solicitar registro de tiempo"
           description="Registra un intervalo ya trabajado. Se sumará a tus horas cuando se apruebe."
-          onClose={submitting ? undefined : () => setShowManual(false)}
+          onClose={() => setShowManual(false)}
+          busy={submitting}
           onSubmit={handleManual}
           footer={<>
             <button type="button" className="btn btn-ghost" disabled={submitting} onClick={() => setShowManual(false)}>Cancelar</button>
             <button className="btn" disabled={submitting} type="submit">{submitting ? 'Enviando…' : 'Solicitar registro'}</button>
           </>}
         >
-          <div className="col-span-full grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-3 [&_select]:w-full">
+          <div className="grid gap-2.5 [&_select]:w-full">
             <ActivityPicker clients={clients} projects={projects} tasks={tasks} value={manualPick} onChange={setManualPick} />
           </div>
-          <Field label="Fecha" required><input className="field w-full font-mono" type="date" value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} required /></Field>
-          <Field label="Inicio" required><input className="field w-full font-mono" type="time" value={manual.from} onChange={(e) => setManual({ ...manual, from: e.target.value })} required /></Field>
-          <Field label="Término" required><input className="field w-full font-mono" type="time" value={manual.to} onChange={(e) => setManual({ ...manual, to: e.target.value })} required /></Field>
-          <Field label="Descripción" className="col-span-full"><input className="field w-full" maxLength={1000} placeholder="Opcional" value={manualDescription} onChange={(e) => setManualDescription(e.target.value)} /></Field>
-          {manualError && <p role="alert" className="alert alert-error col-span-full m-0">{manualError}</p>}
-        </FormPanel>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Fecha" required><input className="field w-full font-mono" type="date" value={manual.date} onChange={(e) => setManual({ ...manual, date: e.target.value })} required /></Field>
+            <Field label="Inicio" required><input className="field w-full font-mono" type="time" value={manual.from} onChange={(e) => setManual({ ...manual, from: e.target.value })} required /></Field>
+            <Field label="Término" required><input className="field w-full font-mono" type="time" value={manual.to} onChange={(e) => setManual({ ...manual, to: e.target.value })} required /></Field>
+          </div>
+          <Field label="Descripción"><input className="field w-full" maxLength={1000} placeholder="Opcional" value={manualDescription} onChange={(e) => setManualDescription(e.target.value)} /></Field>
+          {manualError && <p role="alert" className="alert alert-error m-0">{manualError}</p>}
+        </Drawer>
       )}
 
-      {profile && <LateTimeInbox key={profile.id} profile={profile} users={users} tasks={tasks} />}
-
-      <FilterBar label="Periodo del historial" actions={!invalidPeriod && <span className="text-sm text-muted">Total <span className="font-mono font-semibold text-ink">{formatClock(periodSeconds)}</span></span>}>
-        <Field label="Periodo">
-          <select className="field" value={week} onChange={e => {
-            setWeek(e.target.value)
-            if (e.target.value) {
-              setFrom(localDay(Number(e.target.value)))
-              setTo(weekEnd(Number(e.target.value)))
-            }
-          }}>
-            <option value="">Rango personalizado</option>
-            {weekOptions().map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}
-          </select>
-        </Field>
-        <Field label="Desde"><input className="field font-mono" type="date" value={from} onChange={e => { setWeek(''); setFrom(e.target.value) }} /></Field>
-        <Field label="Hasta"><input className="field font-mono" type="date" value={to} onChange={e => { setWeek(''); setTo(e.target.value) }} /></Field>
-        {team && (
-          <Field label="Colaborador">
-            <select className="field max-w-60" value={employee} onChange={(e) => setEmployee(e.target.value)}>
-              <option value="">Todos</option>
-              {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-            </select>
-          </Field>
+      <section aria-labelledby="semana-titulo" className="mb-6">
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <h2 id="semana-titulo" className="m-0 text-[1.2rem]">{weekLabel(monday)}</h2>
+          <span className="flex gap-1">
+            <button type="button" className="btn btn-ghost size-9 p-0" aria-label="Semana anterior" onClick={() => goToWeek(monday - 7 * DAY)}><ChevronLeft size={16} aria-hidden="true" /></button>
+            <button type="button" className="btn btn-ghost btn-sm min-h-9" onClick={() => goToWeek(startOfWeek())}>Esta semana</button>
+            <button type="button" className="btn btn-ghost size-9 p-0" aria-label="Semana siguiente" onClick={() => goToWeek(monday + 7 * DAY)}><ChevronRight size={16} aria-hidden="true" /></button>
+          </span>
+          {team && (
+            <label className="flex items-center gap-2 text-sm text-muted">
+              Colaborador
+              <select className="field max-w-56" value={employee} onChange={(e) => setEmployee(e.target.value)}>
+                <option value="">Todo el equipo</option>
+                {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </select>
+            </label>
+          )}
+          <details className="relative ml-auto">
+            <summary className="btn btn-ghost btn-sm min-h-9 list-none [&::-webkit-details-marker]:hidden">Rango personalizado</summary>
+            <div className="absolute right-0 z-20 mt-2 flex gap-3 rounded-[10px] border border-solid border-border bg-surface p-4 shadow-[0_12px_32px_rgba(20,28,46,0.14)]">
+              <Field label="Desde"><input className="field font-mono" type="date" value={from} onChange={e => { setWeek(''); setFrom(e.target.value) }} /></Field>
+              <Field label="Hasta"><input className="field font-mono" type="date" value={to} onChange={e => { setWeek(''); setTo(e.target.value) }} /></Field>
+            </div>
+          </details>
+        </div>
+        {invalidPeriod ? <p role="alert" className="alert alert-warning">Selecciona ambas fechas. La fecha final debe ser igual o posterior a la inicial.</p> : (
+          <div className="overflow-x-auto">
+            <ol className="m-0 grid min-w-[840px] list-none grid-cols-7 gap-2 p-0">
+              {days.map(d => {
+                const date = new Date(d.start)
+                const isToday = d.key === todayKey
+                const weekend = date.getDay() === 0 || date.getDay() === 6
+                return (
+                  <li key={d.key} className={`grid min-h-[220px] content-start gap-2 rounded-[10px] border border-solid p-2.5 ${isToday ? 'border-action bg-surface shadow-[inset_0_3px_0_var(--action)]' : weekend ? 'border-border bg-canvas' : 'border-border bg-surface'}`}>
+                    <header className="grid gap-1 px-0.5">
+                      <span className="flex items-baseline justify-between">
+                        <span className="text-[0.66rem] font-semibold tracking-[0.08em] text-muted uppercase">{date.toLocaleDateString('es-MX', { weekday: 'short' })}</span>
+                        <span className={`font-mono text-sm font-semibold ${isToday ? 'text-action' : 'text-ink'}`}>{date.getDate()}</span>
+                      </span>
+                      <span className="font-mono text-[0.95rem] font-medium">{d.seconds ? formatClock(d.seconds).slice(0, 5) : '—'}</span>
+                      <span aria-hidden="true" className="block h-1 overflow-hidden rounded-sm bg-subtle"><span className="block h-full bg-action" style={{ width: `${(d.seconds / dayMax) * 100}%` }} /></span>
+                    </header>
+                    <ul className="m-0 grid list-none gap-1.5 p-0">
+                      {d.items.slice(0, 5).map(e => (
+                        <li key={e.id} className="grid gap-0.5 rounded-md bg-info-soft px-2 py-1.5 text-[0.72rem] leading-snug text-info-ink" title={`${clientName(e.clientId)} · ${taskTitle(e.taskId)}`}>
+                          <span className="font-mono">{hourLabel(e.startTime)} · {formatClock(e.duration).slice(0, 5)}</span>
+                          <span className="truncate font-semibold">{e.taskId ? taskTitle(e.taskId) : (e.description || clientName(e.clientId))}</span>
+                          {team && !employee && <span className="truncate text-[0.68rem] opacity-80">{userName(e.userId)}</span>}
+                        </li>
+                      ))}
+                      {d.items.length > 5 && <li className="px-1 text-[0.7rem] text-muted">y {d.items.length - 5} más</li>}
+                    </ul>
+                  </li>
+                )
+              })}
+            </ol>
+          </div>
         )}
-      </FilterBar>
+      </section>
 
-      {invalidPeriod && <p role="alert" className="alert alert-warning">Selecciona ambas fechas. La fecha final debe ser igual o posterior a la inicial.</p>}
+      {profile && <LateTimeInbox key={profile.id} profile={profile} users={users} tasks={tasks} />}
 
       {team && !invalidPeriod && (
         <SectionCard title="Horas por colaborador" description="Abre un colaborador para ver su desglose por cliente, proyecto y tarea." className="mb-5">
@@ -313,40 +343,41 @@ export default function TimeTrackerPage() {
         </SectionCard>
       )}
 
-      <SectionCard
-        flush
-        title={team ? 'Historial de actividades del equipo' : 'Mi historial de actividades'}
-        description="Cada registro toma el nivel del empleado (Junior, Senior o Administrador) para el cobro estimado."
-      >
-        {rows.length === 0 ? (
-          <div className="px-5 pb-5"><EmptyState compact title="Sin registros finalizados en el periodo">Cambia las fechas para consultar otro periodo.</EmptyState></div>
+      <section aria-labelledby="historial-titulo">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="historial-titulo" className="m-0 text-[1.2rem]">{team ? 'Historial del equipo' : 'Mi historial'}</h2>
+          <span className="text-sm text-muted"><span className="font-mono">{from}</span> a <span className="font-mono">{to}</span> · Total <span className="font-mono font-semibold text-ink">{formatClock(periodSeconds)}</span></span>
+        </div>
+        {byDay.length === 0 ? (
+          <EmptyState compact title="Sin registros finalizados en el periodo">Cambia de semana o de rango para consultar otro periodo.</EmptyState>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="data-table rounded-none border-x-0 border-b-0">
-              <thead>
-                <tr><th>Fecha</th>{team && <th>Empleado</th>}<th>Cliente</th><th>Proyecto</th><th>Tarea</th><th>Origen</th><th>Nivel</th><th className="num">Duración</th></tr>
-              </thead>
-              <tbody>
-                {rows.map((e) => (
-                  <tr key={e.id}>
-                    <td className="font-mono text-[0.82rem] whitespace-nowrap">{new Date(entryDate(e)).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
-                    {team && <td>{userName(e.userId)}</td>}
-                    <td>{clientName(e.clientId)}</td>
-                    <td className="text-muted">{projectName(e.projectId)}</td>
-                    <td>{taskTitle(e.taskId)}{!e.taskId && e.description && <span className="text-muted"> · {e.description}</span>}</td>
-                    <td className="text-muted">{originLabel[e.type] || 'Sin clasificar'}</td>
-                    <td><span className="pill neutral">{LEVEL_LABEL[entryLevel(e, users)]}</span></td>
-                    <td className="num">{formatClock(e.duration)}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr><td colSpan={team ? 7 : 6} className="border-0 font-semibold">Total del periodo</td><td className="num border-0 font-semibold">{formatClock(periodSeconds)}</td></tr>
-              </tfoot>
-            </table>
+          <div className="grid gap-4">
+            {byDay.map(({ key, items }) => (
+              <section key={key} aria-label={key} className="overflow-hidden rounded-[10px] border border-solid border-border bg-surface">
+                <header className="flex items-baseline justify-between gap-3 border-0 border-b border-solid border-border bg-subtle px-4 py-2">
+                  <span className="text-sm font-semibold first-letter:uppercase">{new Date(key + 'T12:00:00').toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+                  <span className="font-mono text-sm font-semibold">{formatClock(items.reduce((sum, e) => sum + e.duration, 0))}</span>
+                </header>
+                <ul className="m-0 list-none p-0">
+                  {items.map(e => (
+                    <li key={e.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-0 border-b border-solid border-subtle px-4 py-2.5 text-sm last:border-b-0">
+                      <span className="w-14 font-mono text-xs text-muted">{hourLabel(e.startTime)}</span>
+                      <span className="grid min-w-0 flex-[1_1_240px] gap-0.5">
+                        <span className="truncate font-semibold">{e.taskId ? taskTitle(e.taskId) : (e.description || 'Sin descripción')}</span>
+                        <span className="truncate text-xs text-muted">{clientName(e.clientId)} · {projectName(e.projectId)}{team && ` · ${userName(e.userId)}`}</span>
+                      </span>
+                      <span className="text-xs text-muted">{originLabel[e.type] || 'Sin clasificar'}</span>
+                      <span className="pill neutral">{LEVEL_LABEL[entryLevel(e, users)]}</span>
+                      <span className="w-20 text-right font-mono font-semibold">{formatClock(e.duration)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
           </div>
         )}
-      </SectionCard>
+        <p className="mt-3 text-xs text-muted">Cada registro toma el nivel del empleado (Junior, Senior o Administrador) para el cálculo del cobro estimado.</p>
+      </section>
     </div>
   )
 }

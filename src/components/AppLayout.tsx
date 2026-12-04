@@ -1,6 +1,6 @@
 
 import { useEffect, useRef, useState } from 'react'
-import { Bell, LogOut, Menu, Plus, TriangleAlert, X } from 'lucide-react'
+import { Bell, ChevronRight, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, TriangleAlert, X } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { where, getFirestore, doc, getDoc } from 'firebase/firestore'
 import { useAuth, homeRouteForRole } from '../hooks/useAuth'
@@ -8,10 +8,13 @@ import { notificationsService } from '../modules/notifications/notificationsServ
 import { checkMyDeadlines } from '../modules/notifications/deadlineAlerts'
 import { can } from '../services/permissions'
 import QuickTimer from '../modules/timeTracker/QuickTimer'
-import { Role } from '../models'
+import { AppNotification, Role } from '../models'
+import { NotificationsPanel } from '../modules/notifications/NotificationsPanel'
 import PanelUser from '../modules/panel_user/PanelUser'
 import { AppNavigation, WorkspaceBrand } from './AppNavigation'
 import { Avatar } from './ui'
+import { GlobalSearch } from './GlobalSearch'
+import { routeMeta } from './navigationConfig'
 
 const ROLE_LABEL: Record<Role, string> = {
   SUPERUSER: 'Superusuario',
@@ -26,6 +29,14 @@ export default function AppLayout() {
   const { pathname } = useLocation()
   const menu = useRef<HTMLDialogElement>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  // Menú lateral contraído a una franja de iconos; se recuerda en este navegador.
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('siscount.navCollapsed') === '1' } catch { return false }
+  })
+  const toggleCollapsed = () => setCollapsed(v => {
+    try { localStorage.setItem('siscount.navCollapsed', v ? '0' : '1') } catch { /* sin almacenamiento */ }
+    return !v
+  })
 
   useEffect(() => {
     menu.current?.close()
@@ -40,7 +51,9 @@ export default function AppLayout() {
     return () => desktop.removeEventListener('change', closeOnDesktop)
   }, [])
 
-  const [unread, setUnread] = useState(0)
+  const [notifications, setNotifications] = useState<AppNotification[]>([])
+  const unread = notifications.filter((n) => !n.read).length
+  const [panelOpen, setPanelOpen] = useState(false)
   const [mustChangePassword, setMustChangePassword] = useState(false)
   const [loadingCheck, setLoadingCheck] = useState(true)
 
@@ -50,7 +63,7 @@ export default function AppLayout() {
     if (!profile) return
 
     return notificationsService.subscribe(
-      (items) => setUnread(items.filter((n) => !n.read).length),
+      setNotifications,
       [where('userId', '==', profile.id)]
     )
   }, [profile])
@@ -155,21 +168,58 @@ export default function AppLayout() {
     navigate('/login', { replace: true })
   }
 
+  const meta = routeMeta(pathname, base)
+
+  // Pie del menú: cronómetro rápido y cuenta. Se usa en el menú fijo y en el móvil.
+  const sidebarFooter = (compact: boolean, onNavigate?: () => void) => (
+    <div className={`mt-auto grid gap-3 border-0 border-t border-solid border-white/10 ${compact ? 'px-2.5 py-4' : 'px-4 py-4'}`}>
+      <QuickTimer compact={compact} />
+      <div className={`flex items-center ${compact ? 'flex-col gap-2' : 'gap-2'}`}>
+        <Link
+          to={`${base}/panel-user`}
+          onClick={onNavigate}
+          title={compact ? `${profile.name} · Mi perfil` : undefined}
+          className={`flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg text-white no-underline hover:bg-white/6 ${compact ? 'justify-center p-1' : 'flex-1 px-2'}`}
+        >
+          <Avatar name={profile.name} size={34} />
+          <span className={compact ? 'sr-only' : 'grid min-w-0 leading-tight'}>
+            <span className="truncate text-sm font-semibold">{profile.name}</span>
+            <span className="truncate text-xs text-nav-label">{ROLE_LABEL[profile.role]}</span>
+          </span>
+        </Link>
+        <button type="button" aria-label="Cerrar sesión" title="Cerrar sesión" onClick={handleLogout} className="inline-grid size-10 shrink-0 cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-nav-text hover:bg-white/10 hover:text-white">
+          <LogOut size={17} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  )
+
   return (
     <div className="flex min-h-screen bg-canvas print:block">
       <a href="#contenido-principal" className="fixed top-3 left-3 z-50 -translate-y-[200%] rounded-lg bg-action px-4 py-2 font-semibold text-white no-underline focus:translate-y-0 print:hidden">
         Saltar al contenido
       </a>
-      <aside className="sticky top-0 hidden h-dvh w-[256px] shrink-0 flex-col overflow-y-auto bg-ink text-white lg:flex print:hidden">
-        <div className="px-5 pt-5 pb-6">
-          <WorkspaceBrand to={base} />
+      <aside aria-label="Menú lateral" className={`sticky top-0 hidden h-dvh shrink-0 flex-col overflow-y-auto bg-ink text-white transition-[width] duration-200 lg:flex print:hidden ${collapsed ? 'w-[76px]' : 'w-[256px]'}`}>
+        <div className={`flex items-center pt-5 pb-6 ${collapsed ? 'flex-col gap-3 px-2.5' : 'justify-between gap-2 px-5'}`}>
+          <WorkspaceBrand to={base} compact={collapsed} />
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? 'Expandir menú' : 'Contraer menú'}
+            aria-expanded={!collapsed}
+            title={collapsed ? 'Expandir menú' : 'Contraer menú'}
+            className="inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-nav-text hover:bg-white/10 hover:text-white"
+          >
+            {collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
+          </button>
         </div>
-        <AppNavigation base={base} role={profile.role} />
+        <AppNavigation base={base} role={profile.role} collapsed={collapsed} />
+        {sidebarFooter(collapsed)}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 border-0 border-b border-solid border-border bg-surface print:hidden">
-          <div className="mx-auto flex max-w-[1560px] flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 sm:px-6 lg:justify-start lg:py-3">
+        <header className="sticky top-0 z-30 border-0 border-b border-solid border-border bg-surface/95 backdrop-blur print:hidden">
+          <div className="mx-auto flex max-w-[1560px] flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5 sm:px-6 lg:px-8">
             <div className="flex min-w-0 items-center gap-2 lg:hidden">
               <button
                 type="button"
@@ -184,27 +234,33 @@ export default function AppLayout() {
               >
                 <Menu size={20} aria-hidden="true" />
               </button>
-              <WorkspaceBrand to={base} />
+              <WorkspaceBrand to={base} tone="light" />
             </div>
 
-            <span className="hidden rounded-full border border-solid border-border bg-subtle px-3 py-1 text-xs font-semibold tracking-wide text-muted lg:inline">
-              {ROLE_LABEL[profile.role]}
-            </span>
+            <nav aria-label="Ruta" className="hidden min-w-0 items-center gap-1.5 text-sm lg:flex">
+              {meta.section && <><span className="text-muted">{meta.section}</span><ChevronRight size={14} aria-hidden="true" className="text-control" /></>}
+              <span className="truncate font-semibold text-ink" aria-current="page">{meta.label}</span>
+              {meta.detail && <><ChevronRight size={14} aria-hidden="true" className="text-control" /><span className="text-muted">Detalle</span></>}
+            </nav>
 
-            <div className="order-last flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-border pt-2 lg:order-none lg:ml-auto lg:w-auto lg:justify-start lg:border-t-0 lg:pt-0">
-              <QuickTimer />
+            <div className="order-last w-full min-w-0 lg:order-none lg:ml-auto lg:w-auto lg:flex-1 lg:max-w-[460px]">
+              <GlobalSearch base={base} role={profile.role} userId={profile.id} />
+            </div>
+
+            <div className="ml-auto flex items-center gap-2 lg:ml-0">
+              <span className="lg:hidden"><QuickTimer bar /></span>
               {canCreateTask && (
-                <Link to={`${base}/tasks?new=1`} className="btn min-h-10 px-4 no-underline">
+                <Link to={`${base}/tasks?new=1`} className="btn min-h-10 px-3.5 no-underline">
                   <Plus size={16} aria-hidden="true" />
-                  Nueva tarea
+                  <span className="hidden sm:inline">Nueva tarea</span>
+                  <span className="sr-only sm:hidden">Nueva tarea</span>
                 </Link>
               )}
-            </div>
-
-            <div className="flex items-center gap-1 sm:gap-2">
-              <Link
-                to={`${base}/notifications`}
-                className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-solid border-border bg-surface text-ink hover:bg-subtle"
+              <button
+                type="button"
+                onClick={() => setPanelOpen(true)}
+                aria-haspopup="dialog"
+                className="relative inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-solid border-border bg-surface text-ink hover:bg-subtle"
                 aria-label={unread > 0 ? `Notificaciones, ${unread} sin leer` : 'Notificaciones'}
               >
                 <Bell size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -213,18 +269,12 @@ export default function AppLayout() {
                     {unread > 9 ? '9+' : unread}
                   </span>
                 )}
-              </Link>
-              <Link to={`${base}/panel-user`} aria-label="Mi perfil" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-1 text-ink no-underline hover:bg-subtle sm:px-2">
-                <Avatar name={profile.name} size={34} />
-                <span className="hidden max-w-36 truncate text-sm font-semibold xl:inline">{profile.name}</span>
-              </Link>
-              <button type="button" aria-label="Salir" onClick={handleLogout} className="inline-flex min-h-11 min-w-10 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-transparent px-2 text-muted hover:bg-subtle hover:text-ink">
-                <LogOut size={17} strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden text-sm lg:inline">Salir</span>
               </button>
             </div>
           </div>
         </header>
+
+        {panelOpen && <NotificationsPanel items={notifications} base={base} onClose={() => setPanelOpen(false)} />}
 
         <main id="contenido-principal" tabIndex={-1} className="mx-auto w-full max-w-[1560px] min-w-0 flex-1 scroll-mt-32 px-4 py-6 sm:px-6 lg:px-8 print:p-0">
           <Outlet />
@@ -241,14 +291,14 @@ export default function AppLayout() {
         className="inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-[min(20rem,calc(100%-1rem))] max-w-none border-0 bg-ink p-0 text-white backdrop:bg-ink/55"
       >
         <div className="flex min-h-full flex-col">
-          <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
+          <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-5">
             <WorkspaceBrand to={base} onNavigate={() => menu.current?.close()} />
             <button type="button" autoFocus aria-label="Cerrar menú" className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-white/10 text-white hover:bg-white/18" onClick={() => menu.current?.close()}>
               <X size={20} aria-hidden="true" />
             </button>
           </div>
-          <p className="mx-6 mt-0 mb-4 text-sm text-nav-text">{ROLE_LABEL[profile.role]}</p>
           <AppNavigation base={base} role={profile.role} onNavigate={() => menu.current?.close()} />
+          {sidebarFooter(false, () => menu.current?.close())}
         </div>
       </dialog>
     </div>

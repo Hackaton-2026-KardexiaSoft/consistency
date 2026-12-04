@@ -47,9 +47,9 @@ export default function TrackedAppsPage() {
   const missing = SUGGESTIONS.filter((s) => !apps.some((a) => normalizeDomain(a.domain) === s.domain))
 
   return (
-    <div className="mx-auto min-w-0 max-w-[1000px]">
+    <div className="min-w-0">
       {dialog}
-      <PageHeader eyebrow="Administración" title="Aplicaciones a registrar" description="Lea Memory solo registra la actividad de tu equipo cuando entra a las aplicaciones de esta lista." />
+      <PageHeader level={2} title="Aplicaciones a registrar" description="Lea Memory solo registra la actividad de tu equipo cuando entra a las aplicaciones de esta lista." />
 
       <div className="alert alert-info flex items-start gap-2.5">
         <Info size={18} aria-hidden="true" className="mt-0.5 shrink-0" />

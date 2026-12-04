@@ -103,13 +103,12 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
         eyebrow="Trabajo"
         title="Tablero Kanban"
         description="Avance de las tareas por estado. Arrastra una tarjeta para cambiar su estado."
-        actions={<>
-          <TaskViewLinks base={base} />
-          {can(profile.role, 'tasks.create') && (
-            <Link className="btn no-underline" to={`${base}/tasks?new=1`}><Plus size={16} aria-hidden="true" /> Nueva tarea</Link>
-          )}
-        </>}
+        actions={can(profile.role, 'tasks.create') && (
+          <Link className="btn no-underline" to={`${base}/tasks?new=1`}><Plus size={16} aria-hidden="true" /> Nueva tarea</Link>
+        )}
       />
+
+      <TaskViewLinks base={base} />
 
       <FilterBar label="Filtros del tablero" actions={<span className="text-sm text-muted"><span className="font-mono font-semibold text-ink">{visible.length}</span> tareas</span>}>
         <Field label="Buscar" className="min-w-[14rem] grow sm:max-w-80">

@@ -13,7 +13,8 @@ import {
   query,
   where,
 } from 'firebase/firestore'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { TaskViewLinks } from '../tasks/TaskViewLinks'
 import { db } from '../../firebase/config'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import type { Task, Obligation, Project } from '../../models'
@@ -171,7 +172,9 @@ export default function FiscalCalendarPage() {
   const [error, setError] = useState('')
   const [view, setView] = useState<View>(Views.MONTH)
   const [date, setDate] = useState(new Date())
-  const [filter, setFilter] = useState('all')
+  const [params] = useSearchParams()
+  const fromTasks = params.get('mostrar') === 'task'
+  const [filter, setFilter] = useState(() => ['task', 'obligation', 'project'].includes(params.get('mostrar') ?? '') ? params.get('mostrar')! : 'all')
   const [selected, setSelected] = useState(new Date())
 
   const isOperator = profile?.role === 'OPERATOR'
@@ -382,9 +385,9 @@ export default function FiscalCalendarPage() {
   return (
     <div className="min-w-0">
       <PageHeader
-        eyebrow="Calendario fiscal · SAT, IMSS y estatales"
-        title="Calendario fiscal"
-        description="Fechas límite de obligaciones, tareas y proyectos del despacho."
+        eyebrow={fromTasks ? 'Trabajo' : 'Calendario fiscal · SAT, IMSS y estatales'}
+        title={fromTasks ? 'Tareas' : 'Calendario fiscal'}
+        description={fromTasks ? 'Fechas límite de tus tareas en el calendario.' : 'Fechas límite de obligaciones, tareas y proyectos del despacho.'}
         actions={
           <label className="flex items-center gap-2 text-sm text-muted">
             Mostrar
@@ -397,6 +400,8 @@ export default function FiscalCalendarPage() {
           </label>
         }
       />
+
+      {fromTasks && profile && <TaskViewLinks base={base} />}
 
       {settingsError && <p role="alert" className="alert alert-error">{settingsError}</p>}
 
