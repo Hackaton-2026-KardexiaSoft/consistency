@@ -8,7 +8,7 @@ propio, arma eventos (aplicación + título + URL + inicio + fin) y los escribe
 directo en Firestore con la sesión del colaborador, igual que la app web.
 
 - RF-CAP-01/02: eventos con app, título, URL, inicio y fin; usuario y equipo.
-- RF-CAP-03: la conexión de Escritorio Remoto (mstsc.exe) se marca como SERVER.
+- RF-CAP-03: la conexión de Escritorio Remoto (mstsc.exe o msrdc.exe) se marca como SERVER.
 - RF-CAP-04: cola local en SQLite, cifrada con DPAPI de Windows; reenvío sin
   duplicados (el id del evento es equipo + inicio).
 - RF-CAP-05 / RN-08: apps y dominios excluidos nunca salen de la PC.
@@ -16,13 +16,22 @@ directo en Firestore con la sesión del colaborador, igual que la app web.
   el archivo PAUSA en la carpeta de configuración.
 - RF-CAP-07: la inactividad se envía como evento IDLE; la web pide el motivo.
 - RF-CAP-08: registra el equipo; un usuario inactivo no captura nada.
+- RF-CAP-09: ruta completa del documento activo en Excel, Word y PowerPoint (COM) o
+  del archivo con el que se abrió el programa.
+- RF-CAP-10: al volver de la inactividad, un globo en la bandeja recuerda indicar el motivo.
 - RNF-11 / HU-34: no captura hasta que el colaborador acepta el aviso.
 - RN-01: no toma capturas de pantalla ni registra teclas.
 
 Uso:
     pip install -r requirements.txt
-    python agente_firestore.py            # la primera vez pide correo y contraseña
-    python agente_firestore.py --logout   # olvida la sesión guardada
+    python agente_firestore.py               # la primera vez muestra el aviso y pide correo y contraseña
+    python agente_firestore.py --login       # vuelve a iniciar sesión (por ejemplo, si la sesión expiró)
+    python agente_firestore.py --configurar  # aviso y login si hace falta; termina sin capturar
+    python agente_firestore.py --logout      # olvida la sesión guardada
+
+El login interactivo solo ocurre al arrancar (o con --login / --configurar). Si la
+sesión vence mientras corre, el agente no pide nada: sigue capturando, guarda los
+eventos en la cola cifrada y avisa una vez; los envía cuando se vuelve a iniciar sesión.
 """
 from __future__ import annotations
 
@@ -31,42 +40,74 @@ import base64
 import ctypes
 import getpass
 import json
+import math
 import os
 import platform
+import re
 import socket
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import psutil
 import requests
-import win32gui
-import win32process
+
+# pywin32 solo existe en Windows; los imports son opcionales para que la lógica
+# (segmentos, exclusiones, cola) se pueda probar en cualquier equipo.
+try:
+    import win32gui
+    import win32process
+except ImportError:  # pragma: no cover
+    win32gui = win32process = None
 
 try:
     import win32crypt  # parte de pywin32: DPAPI para cifrar la cola local
 except ImportError:  # pragma: no cover
     win32crypt = None
 
+try:
+    import pythoncom  # parte de pywin32: COM para la ruta del documento activo de Office
+    import win32com.client
+except ImportError:  # pragma: no cover
+    pythoncom = win32com = None
+
 VERSION = "1.0.0"
 SAMPLE_SECONDS = 5  # muestreo de la ventana activa
+SALTO_MAX_SECONDS = 60  # más de 1 min entre dos muestras = equipo suspendido, hibernado o proceso congelado
 FLUSH_SECONDS = 60  # envío de eventos cerrados (CU-01: cada 60 s)
 HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
-PARAMS_SECONDS = 600  # relee exclusiones y umbral (RF-ADM-05: < 15 min)
-MAX_SEGMENT_SECONDS = 300  # un evento largo se corta cada 5 min para que llegue pronto (RNF-02)
-IDLE_START_SECONDS = 60  # a partir de 1 min sin teclado ni ratón se abre un tramo inactivo
-SERVER_APPS = {"mstsc.exe"}
+PARAMS_SECONDS = 600  # relee exclusiones, umbral y si el usuario sigue activo (RF-ADM-05: < 15 min)
+PUERTO_EXTENSION = 8765  # la extensión del navegador manda aquí la URL de la pestaña activa
+MAX_SEGMENT_SECONDS = 300  # ningún evento dura más de 5 min, de ningún tipo, para que llegue pronto (RNF-02)
+MAX_SEGMENT_MS = MAX_SEGMENT_SECONDS * 1000
+IDLE_MIN_SECONDS = 60  # umbral mínimo (y de respaldo) de inactividad: 1 min sin teclado ni ratón
+# Escritorio Remoto: el cliente clásico (mstsc) y el de la app nueva de Windows (msrdc). En minúsculas.
+SERVER_APPS = {"mstsc.exe", "msrdc.exe"}
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
+# Navegadores en los que, sin URL verificable, los dominios excluidos se buscan en el título.
+NAVEGADORES = BROWSERS | {"firefox.exe", "opera.exe", "vivaldi.exe"}
+# Partes de un dominio que no lo identifican (no se buscan en el título).
+ETIQUETAS_GENERICAS = {"www", "com", "net", "org", "gob", "edu", "web", "app", "online", "site", "info", "mail", "login"}
+# Sesión bloqueada o sin usuario al frente: se cuenta como inactividad, no como ventana. En minúsculas.
+PROCESOS_SIN_USUARIO = {"lockapp.exe", "logonui.exe", "system idle process"}
 
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "TimeTrackerAgent"
+if os.environ.get("FIRESTORE_EMULATOR_HOST") or os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):
+    # Con los emuladores, sesión, cola y config van aparte: nunca se mezclan con las de producción.
+    CONFIG_DIR = CONFIG_DIR / "emulador"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 QUEUE_FILE = CONFIG_DIR / "cola.db"
 PAUSE_FILE = CONFIG_DIR / "PAUSA"
+LOG_FILE = CONFIG_DIR / "agente.log"
+SIN_CONSOLA = False  # corre con pythonw (acceso directo de Inicio): sin consola para mensajes
 
 AVISO = """
 ================= AVISO DE PRIVACIDAD (resumen) =================
@@ -90,18 +131,52 @@ def read_env_file() -> dict:
             for line in candidate.read_text(encoding="utf-8").splitlines():
                 if "=" in line and not line.strip().startswith("#"):
                     k, v = line.split("=", 1)
-                    env[k.strip()] = v.strip()
+                    env[k.strip()] = v.strip().strip('"').strip("'")
             break
     return env
 
 
+def _leer_disco() -> dict:
+    """config.json crudo; {} si no existe o está a medio escribir."""
+    try:
+        # utf-8-sig: tolera el BOM que agregan algunos editores y PowerShell 5.1
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _proteger(texto: str) -> str:
+    return base64.b64encode(win32crypt.CryptProtectData(texto.encode("utf-8"), "tt-agent", None, None, None, 0)).decode("ascii")
+
+
+def _desproteger(cifrado: str) -> str:
+    return win32crypt.CryptUnprotectData(base64.b64decode(cifrado), None, None, None, 0)[1].decode("utf-8")
+
+
+def _desde_disco(data: dict) -> dict:
+    """Descifra el refreshToken guardado con DPAPI; acepta configs viejos con el token en texto plano."""
+    cifrado = data.pop("refreshTokenDpapi", None)
+    if cifrado:
+        try:
+            data["refreshToken"] = _desproteger(cifrado)
+        except Exception:  # noqa: BLE001 - otra cuenta de Windows o se perdió la clave: hay que volver a entrar
+            data.pop("refreshToken", None)
+    return data
+
+
 def load_config() -> dict:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+    crudo = _leer_disco()
+    en_texto_plano = bool(crudo.get("refreshToken")) and win32crypt is not None
+    cfg = _desde_disco(crudo)
+    if en_texto_plano:
+        actualizar_config({"refreshToken": cfg["refreshToken"]})  # config viejo: se cifra el token
     env = read_env_file()
-    cfg.setdefault("apiKey", env.get("VITE_FIREBASE_API_KEY", ""))
-    cfg.setdefault("projectId", env.get("VITE_FIREBASE_PROJECT_ID", ""))
-    cfg.setdefault("deviceId", f"{socket.gethostname()}-{getpass.getuser()}".lower().replace(" ", "-"))
+    # Un valor vacío en config.json no tapa al .env.
+    cfg["apiKey"] = cfg.get("apiKey") or env.get("VITE_FIREBASE_API_KEY", "")
+    cfg["projectId"] = cfg.get("projectId") or env.get("VITE_FIREBASE_PROJECT_ID", "")
+    cfg["deviceId"] = cfg.get("deviceId") or f"{socket.gethostname()}-{getpass.getuser()}".lower().replace(" ", "-")
     if os.environ.get("FIRESTORE_EMULATOR_HOST"):
         cfg["projectId"] = os.environ.get("GCLOUD_PROJECT", "demo-contability-test")
         cfg["apiKey"] = cfg["apiKey"] or "emulador"
@@ -111,7 +186,164 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    """Guarda config.json. El refreshToken va cifrado con DPAPI (solo esta cuenta de Windows lo abre)."""
+    datos = dict(cfg)
+    token = datos.pop("refreshToken", None)
+    datos.pop("refreshTokenDpapi", None)
+    if token:
+        if win32crypt:
+            datos["refreshTokenDpapi"] = _proteger(token)
+        else:
+            datos["refreshToken"] = token
+    texto = json.dumps(datos, indent=2)
+    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    tmp.write_text(texto, encoding="utf-8")
+    for _ in range(10):  # reemplazo atómico; en Windows falla si otro proceso lo está leyendo justo ahora
+        try:
+            os.replace(tmp, CONFIG_FILE)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+    CONFIG_FILE.write_text(texto, encoding="utf-8")
+    tmp.unlink(missing_ok=True)
+
+
+def leer_config_guardada() -> dict:
+    """config.json tal como está en disco (otro proceso pudo iniciar sesión mientras el agente corre)."""
+    return _desde_disco(_leer_disco())
+
+
+def actualizar_config(cambios: dict) -> None:
+    """Guarda solo estos campos sobre lo que haya en disco, sin pisar lo que otro proceso escribió."""
+    actual = leer_config_guardada()
+    actual.update(cambios)
+    save_config(actual)
+
+
+class Bitacora:
+    """Salida de pythonw: cada línea va a agente.log con fecha y hora."""
+
+    def __init__(self, archivo):
+        self.archivo = archivo
+        self.lock = threading.Lock()
+        self.inicio_linea = True
+
+    def write(self, texto: str) -> int:
+        with self.lock:
+            for parte in texto.splitlines(keepends=True):
+                if self.inicio_linea:
+                    self.archivo.write(datetime.now().strftime("[%Y-%m-%d %H:%M:%S] "))
+                self.archivo.write(parte)
+                self.inicio_linea = parte.endswith("\n")
+            self.archivo.flush()
+        return len(texto)
+
+    def flush(self) -> None:
+        self.archivo.flush()
+
+
+def preparar_salida() -> None:
+    """Con pythonw no hay consola: los mensajes van a agente.log y los avisos, además, a un cuadro."""
+    global SIN_CONSOLA
+    if sys.stdout is not None:
+        return
+    SIN_CONSOLA = True
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        if LOG_FILE.stat().st_size > 1_000_000:
+            LOG_FILE.replace(LOG_FILE.with_name("agente.log.1"))
+    except OSError:
+        pass
+    sys.stdout = sys.stderr = Bitacora(open(LOG_FILE, "a", encoding="utf-8"))
+
+
+def cuadro(texto: str) -> None:
+    """Cuadro de diálogo de Windows (bloquea al hilo que lo muestra)."""
+    try:
+        ctypes.windll.user32.MessageBoxW(None, texto, "Time Tracker", 0x30 | 0x40000)  # advertencia, encima
+    except Exception:  # noqa: BLE001
+        pass
+
+
+_avisos_abiertos: list[threading.Thread] = []
+
+
+def avisar(texto: str) -> None:
+    """Aviso para el colaborador: en consola se imprime; con pythonw además se muestra un cuadro."""
+    print(texto)
+    if SIN_CONSOLA:
+        hilo = threading.Thread(target=cuadro, args=(texto,), name="aviso", daemon=True)
+        hilo.start()
+        _avisos_abiertos.append(hilo)
+
+
+def esperar_avisos() -> None:
+    """Espera a que el colaborador cierre los cuadros que siguen en pantalla.
+
+    Con pythonw, un aviso mostrado justo antes de salir («tu usuario está inactivo», «la sesión
+    se cerró») desaparecía al instante porque el proceso terminaba y se llevaba al hilo del cuadro.
+    """
+    while _avisos_abiertos:
+        _avisos_abiertos.pop().join()
+
+
+def salir_con_aviso(texto: str) -> None:
+    if SIN_CONSOLA:
+        cuadro(texto)
+    sys.exit(texto)
+
+
+def umbral_inactividad(params: dict) -> int:
+    """Segundos sin teclado ni ratón para abrir un tramo IDLE (RF-CAP-07).
+
+    Usa idleThresholdMin de trackerSettings/params (en minutos) × 60, con 60 s
+    como mínimo; si falta o no es un número válido, 60 s.
+    """
+    valor = params.get("idleThresholdMin")
+    if isinstance(valor, bool):
+        return IDLE_MIN_SECONDS
+    try:
+        segundos = float(valor) * 60
+    except (TypeError, ValueError):
+        return IDLE_MIN_SECONDS
+    if not math.isfinite(segundos):
+        return IDLE_MIN_SECONDS
+    return max(IDLE_MIN_SECONDS, int(segundos))
+
+
+def texto_aviso_inactividad(inicio: int, fin: int) -> str:
+    minutos = max(1, round((fin - inicio) / 60_000))
+    de, a = (datetime.fromtimestamp(x / 1000).strftime("%H:%M") for x in (inicio, fin))
+    return (
+        f"Estuviste inactivo {minutos} min ({de}–{a}). En la bandeja de conciliación indica el motivo: "
+        "no es trabajo, mantener en la actividad anterior o registrar como actividad."
+    )
+
+
+def siguiente_medianoche(ms: int) -> int:
+    """Instante (ms) de la siguiente medianoche local después de ms."""
+    dia = datetime.fromtimestamp(ms / 1000).date() + timedelta(days=1)
+    return int(datetime(dia.year, dia.month, dia.day).timestamp() * 1000)
+
+
+def trozos(start: int, end: int) -> list[tuple[int, int]]:
+    """Divide [start, end] en trozos contiguos de ≤ 5 min que no cruzan la medianoche local.
+
+    Cada trozo empieza exactamente donde terminó el anterior, así la web puede volver a
+    unir un periodo IDLE largo (mismo deviceId, end == start del siguiente).
+    """
+    partes = []
+    t = start
+    while t < end:
+        fin = min(t + MAX_SEGMENT_MS, end, siguiente_medianoche(t))
+        partes.append((t, fin))
+        t = fin
+    return partes
+
+
+def corte_alineado(start: int, now: int) -> int:
+    """Último múltiplo de 5 min desde start que no pasa de now (para cortar en trozos exactos)."""
+    return start + (now - start) // MAX_SEGMENT_MS * MAX_SEGMENT_MS
 
 
 # ---------------------------------------------------------------- Firebase REST
@@ -158,6 +390,28 @@ def from_value(v: dict):
     return None
 
 
+class SesionVencida(Exception):
+    """El refresh token ya no sirve: hay que volver a iniciar sesión (--login)."""
+
+
+class UsuarioInactivo(Exception):
+    """La cuenta está deshabilitada o ya no existe en Auth: no se captura nada (RF-CAP-08)."""
+
+
+class ErrorFirestore(RuntimeError):
+    def __init__(self, status: int, texto: str):
+        super().__init__(f"Firestore respondió {status}: {texto}")
+        self.status = status
+
+
+def motivo_error(r) -> str:
+    """Código de error de la API REST de Firebase (TOKEN_EXPIRED, USER_DISABLED, ...)."""
+    try:
+        return str(r.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return f"HTTP {r.status_code}"
+
+
 class Session:
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -165,49 +419,105 @@ class Session:
         self.uid = cfg.get("uid", "")
         self.expires = 0.0
         self.lock = threading.Lock()
+        # El refresh token falló: no se envía nada ni se pide login dentro del ciclo (los eventos
+        # esperan en la cola cifrada) hasta que otro proceso guarde una sesión nueva.
+        self.necesita_login = False
 
     def login(self) -> None:
+        """Login por consola. Solo al arrancar (sin sesión, con --login o con --configurar)."""
         print("Inicia sesión con tu cuenta del Time Tracker.")
         email = input("Correo: ").strip()
         password = getpass.getpass("Contraseña: ")
-        r = requests.post(
-            f"{auth_base()}identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={self.cfg['apiKey']}",
-            json={"email": email, "password": password, "returnSecureToken": True},
-            timeout=15,
-        )
+        try:
+            r = requests.post(
+                f"{auth_base()}identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={self.cfg['apiKey']}",
+                json={"email": email, "password": password, "returnSecureToken": True},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            sys.exit(f"Sin conexión: no se pudo iniciar sesión ({e}). Revisa la red e inténtalo otra vez.")
         if r.status_code != 200:
-            sys.exit("Credenciales inválidas: no se captura nada (RF-CAP-08).")
+            motivo = motivo_error(r)
+            if motivo.startswith("USER_DISABLED"):
+                sys.exit("La cuenta está deshabilitada: no se captura nada (RF-CAP-08).")
+            sys.exit(f"Correo o contraseña incorrectos ({motivo}): no se captura nada (RF-CAP-08).")
         data = r.json()
         self.cfg.update({"email": email, "uid": data["localId"], "refreshToken": data["refreshToken"]})
         save_config(self.cfg)
         self.uid = data["localId"]
         self.id_token = data["idToken"]
         self.expires = time.time() + int(data.get("expiresIn", 3600)) - 120
+        self.necesita_login = False
 
     def token(self) -> str:
+        """idToken vigente. Nunca pide datos por consola: si el refresh token ya no sirve, SesionVencida."""
         with self.lock:
+            if self.necesita_login:
+                raise SesionVencida("hace falta iniciar sesión")
             if self.id_token and time.time() < self.expires:
                 return self.id_token
             if not self.cfg.get("refreshToken"):
-                self.login()
-                return self.id_token
+                self.necesita_login = True
+                raise SesionVencida("no hay sesión guardada")
             r = requests.post(
                 f"{auth_base()}securetoken.googleapis.com/v1/token?key={self.cfg['apiKey']}",
                 data={"grant_type": "refresh_token", "refresh_token": self.cfg["refreshToken"]},
                 timeout=15,
             )
             if r.status_code != 200:
-                print("La sesión expiró; vuelve a iniciar sesión.")
-                self.cfg.pop("refreshToken", None)
-                self.login()
-                return self.id_token
+                motivo = motivo_error(r)
+                if motivo.startswith(("USER_DISABLED", "USER_NOT_FOUND")):
+                    raise UsuarioInactivo(motivo)
+                if r.status_code in (400, 401, 403):
+                    self.necesita_login = True
+                    raise SesionVencida(motivo)
+                raise RuntimeError(f"No se pudo renovar la sesión ({motivo}); se reintenta.")
             data = r.json()
             self.id_token = data["id_token"]
             self.uid = data["user_id"]
-            self.cfg["refreshToken"] = data["refresh_token"]
-            save_config(self.cfg)
             self.expires = time.time() + int(data.get("expires_in", 3600)) - 120
+            if data.get("refresh_token") and data["refresh_token"] != self.cfg.get("refreshToken"):
+                self.cfg["refreshToken"] = data["refresh_token"]
+                actualizar_config({"refreshToken": data["refresh_token"]})
             return self.id_token
+
+    def retomar(self) -> str | None:
+        """Compara la sesión en memoria con la que otro proceso haya guardado en config.json.
+
+        - "retomada": la misma cuenta inició sesión otra vez; se adopta aquí mismo.
+        - "otra_cuenta": hay sesión de otro usuario; el agente la adopta con adoptar() cuando
+          cerró lo capturado con la cuenta anterior.
+        - "cerrada": se borró la sesión (--logout).
+        - None: nada cambió.
+        """
+        guardada = leer_config_guardada()
+        token = guardada.get("refreshToken")
+        if not token:
+            return "cerrada" if self.cfg.get("refreshToken") else None
+        if token == self.cfg.get("refreshToken"):
+            return None
+        uid = guardada.get("uid") or self.uid
+        if self.uid and uid != self.uid:
+            return "otra_cuenta"
+        self.adoptar(guardada)
+        return "retomada"
+
+    def adoptar(self, guardada: dict) -> None:
+        with self.lock:
+            uid = guardada.get("uid") or self.uid
+            self.cfg.update({"refreshToken": guardada["refreshToken"], "uid": uid, "email": guardada.get("email", "")})
+            self.uid = uid
+            self.id_token = ""
+            self.expires = 0.0
+            self.necesita_login = False
+
+    def olvidar(self) -> None:
+        """--logout con el agente corriendo: no se vuelve a usar el token que se tenía en memoria."""
+        with self.lock:
+            self.cfg.pop("refreshToken", None)
+            self.id_token = ""
+            self.expires = 0.0
+            self.necesita_login = True
 
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
@@ -216,7 +526,10 @@ class Session:
         r = requests.get(f"{firestore_base(self.cfg['projectId'])}/{path}", headers=self.headers(), timeout=15)
         if r.status_code == 404:
             return None
-        r.raise_for_status()
+        if r.status_code == 401:
+            self.id_token = ""  # token revocado: se renueva en la siguiente llamada
+        if r.status_code >= 300:
+            raise ErrorFirestore(r.status_code, r.text[:300])
         return {k: from_value(v) for k, v in r.json().get("fields", {}).items()}
 
     def commit(self, docs: list[tuple[str, dict]], merge_fields: bool = False) -> None:
@@ -229,15 +542,53 @@ class Session:
                 w["updateMask"] = {"fieldPaths": list(data.keys())}
             writes.append(w)
         r = requests.post(f"{base}:commit", json={"writes": writes}, headers=self.headers(), timeout=20)
+        if r.status_code == 401:
+            self.id_token = ""
         if r.status_code >= 300:
-            raise RuntimeError(f"Firestore respondió {r.status_code}: {r.text[:300]}")
+            raise ErrorFirestore(r.status_code, r.text[:300])
+
+
+def es_transitorio(e: Exception) -> bool:
+    """Errores de red o del servidor que vale la pena reintentar (no credenciales ni permisos)."""
+    if isinstance(e, ErrorFirestore):
+        return e.status >= 500 or e.status in (401, 429)
+    return isinstance(e, (requests.RequestException, RuntimeError))
+
+
+def intentar_al_arrancar(fn, intentos: int = 1, espera: float = 5):
+    """(resultado, True), o (None, False) si no hubo conexión con Firebase.
+
+    Al arrancar sin red (al entrar a Windows antes de que conecte el Wi-Fi, o en la oficina de
+    un cliente) el agente no espera: captura a la cola cifrada y verifica la sesión, el usuario
+    y las exclusiones desde el hilo de sincronización cuando vuelva la red. En consola
+    (--configurar, --login) se reintenta un poco y luego se sigue con un aviso.
+    """
+    for n in range(1, intentos + 1):
+        try:
+            return fn(), True
+        except Exception as e:  # noqa: BLE001
+            if not es_transitorio(e):
+                raise
+            if n < intentos:
+                print(f"Sin conexión con Firebase ({str(e)[:150]}); reintento en {espera:.0f} s.")
+                time.sleep(espera)
+                espera *= 2
+            else:
+                print(f"Sin conexión con Firebase ({str(e)[:150]}).")
+    return None, False
 
 
 # ---------------------------------------------------------------- cola local cifrada
 class Queue:
-    def __init__(self):
-        self.db = sqlite3.connect(QUEUE_FILE, check_same_thread=False)
+    def __init__(self, path: Path | str | None = None):
+        self.db = sqlite3.connect(path or QUEUE_FILE, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS cola (id TEXT PRIMARY KEY, payload BLOB)")
+        # Eventos de otra cuenta (se cambió de sesión en este equipo) y filas que ya no se pueden
+        # descifrar: se apartan para que no bloqueen el envío de todo lo demás.
+        self.db.execute("CREATE TABLE IF NOT EXISTS otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS ilegibles (id TEXT PRIMARY KEY, payload BLOB)")
+        # Respaldo del tramo abierto (una sola fila): si Windows se apaga sin cerrar el agente.
+        self.db.execute("CREATE TABLE IF NOT EXISTS abierto (id INTEGER PRIMARY KEY CHECK (id = 1), payload BLOB)")
         self.db.commit()
         self.lock = threading.Lock()
 
@@ -262,7 +613,74 @@ class Queue:
     def take(self, limit: int = 200) -> list[tuple[str, dict]]:
         with self.lock:
             rows = self.db.execute("SELECT id, payload FROM cola LIMIT ?", (limit,)).fetchall()
-        return [(i, self._open(p)) for i, p in rows]
+        eventos, malos = [], []
+        for i, p in rows:
+            try:
+                eventos.append((i, self._open(p)))
+            except Exception:  # noqa: BLE001 - p. ej. DPAPI ya no puede descifrar (se restableció la contraseña)
+                malos.append(i)
+        if malos:
+            self._mover(malos, "ilegibles")
+        return eventos
+
+    def _mover(self, ids: list[str], tabla: str, origen: str = "cola") -> None:
+        with self.lock:
+            for i in ids:
+                self.db.execute(f"INSERT OR REPLACE INTO {tabla} SELECT id, payload FROM {origen} WHERE id = ?", (i,))
+                self.db.execute(f"DELETE FROM {origen} WHERE id = ?", (i,))
+            self.db.commit()
+
+    def apartar(self, ids: list[str]) -> None:
+        """Aparta eventos de otra cuenta: se envían si esa cuenta vuelve a iniciar sesión aquí."""
+        self._mover(ids, "otra_cuenta")
+
+    def recuperar(self, uid: str) -> int:
+        """Regresa a la cola los eventos apartados de esta cuenta. Devuelve cuántos."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, payload FROM otra_cuenta").fetchall()
+        mios = []
+        for i, p in rows:
+            try:
+                if self._open(p).get("userId") == uid:
+                    mios.append(i)
+            except Exception:  # noqa: BLE001
+                continue
+        if mios:
+            self._mover(mios, "cola", origen="otra_cuenta")
+        return len(mios)
+
+    def guardar_abierto(self, estado: dict | None) -> None:
+        with self.lock:
+            if estado is None:
+                self.db.execute("DELETE FROM abierto")
+            else:
+                self.db.execute("INSERT OR REPLACE INTO abierto VALUES (1, ?)", (self._seal(estado),))
+            self.db.commit()
+
+    def leer_abierto(self) -> dict | None:
+        with self.lock:
+            fila = self.db.execute("SELECT payload FROM abierto WHERE id = 1").fetchone()
+        if not fila:
+            return None
+        try:
+            return self._open(fila[0])
+        except Exception:  # noqa: BLE001 - ilegible: se pierde ese tramo, como antes
+            return None
+
+    def descartar_desde(self, uid: str, desde_ms: int) -> int:
+        """Borra los eventos de esta cuenta encolados desde desde_ms. Devuelve cuántos."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, payload FROM cola").fetchall()
+        borrar = []
+        for i, p in rows:
+            try:
+                d = self._open(p)
+            except Exception:  # noqa: BLE001
+                continue
+            if d.get("userId") == uid and d.get("createdAt", 0) >= desde_ms:
+                borrar.append(i)
+        self.drop(borrar)
+        return len(borrar)
 
     def drop(self, ids: list[str]) -> None:
         with self.lock:
@@ -275,28 +693,225 @@ class Queue:
 
 
 # ---------------------------------------------------------------- sensores (del agente original)
-url_actual = ""
+url_actual = ""  # extensión 1.1 (manda la URL sin el título de la pestaña): vale para cualquier ventana
+MAX_CUERPO = 16 * 1024  # la extensión manda {"url": ..., "title": ...}; nada legítimo pesa más
+
+
+class Pestanas:
+    """URL de la pestaña activa de cada navegador o perfil, con el título de esa pestaña.
+
+    Una sola URL global se pegaba a la ventana equivocada: la de otro navegador, una ventana
+    de incógnito (que la extensión no ve) o la pestaña nueva antes de que llegara su reporte.
+    Ahora la URL solo se usa si el título de su pestaña coincide con el de la ventana al
+    frente (Chromium lo arma como «<pestaña> - Brave»); si ninguna coincide, no se sabe.
+    """
+
+    MAXIMO = 30
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reportes: list[tuple[str, str]] = []  # (título normalizado, url), del más viejo al más nuevo
+
+    @staticmethod
+    def _normal(texto: str) -> str:
+        return " ".join(texto.split()).casefold()
+
+    def reportar(self, titulo: str, url: str) -> None:
+        t = self._normal(titulo)
+        if not t:
+            return
+        with self.lock:
+            self.reportes = [r for r in self.reportes if r[0] != t][-(self.MAXIMO - 1):] + [(t, url)]
+
+    def url_para(self, ventana: str) -> str | None:
+        """URL de la pestaña que está en la ventana con este título, o None si no se sabe."""
+        v = self._normal(ventana)
+        mejor: tuple[str, str] | None = None
+        with self.lock:
+            for t, url in self.reportes:
+                # Edge: «<pestaña> y 3 páginas más - Perfil - Microsoft Edge»; título recortado a 511.
+                coincide = v == t or any(v.startswith(t + sep) for sep in (" - ", " y ", " and ", " — "))
+                if coincide or (len(v) >= 500 and t.startswith(v)):
+                    if mejor is None or len(t) >= len(mejor[0]):
+                        mejor = (t, url)
+        return None if mejor is None else mejor[1]
+
+    def vaciar(self) -> None:
+        with self.lock:
+            self.reportes = []
+
+
+pestanas = Pestanas()
+
+
+def titulo_menciona_dominio(titulo: str, dominios: list) -> bool:
+    """RN-08 sin URL: ¿el título nombra a un dominio excluido? («Facebook - Brave» → facebook.com)."""
+    t = titulo.casefold()
+    compacto = re.sub(r"[\s\-_.]", "", t)
+    for d in dominios:
+        d = str(d).casefold().lstrip("*.").strip()
+        if not d:
+            continue
+        if d in t:
+            return True
+        for etiqueta in d.split("."):
+            nombre = re.sub(r"[\-_]", "", etiqueta)
+            if len(nombre) >= 4 and etiqueta not in ETIQUETAS_GENERICAS and nombre in compacto:
+                return True
+    return False
+
+
+def limpiar_url(valor: str) -> str:
+    """Sitio y ruta, sin usuario, query, fragmento ni ;parámetros: pueden traer tokens o datos de clientes.
+
+    La extensión ya los quita; se repite aquí por si llega una versión vieja o un cliente
+    distinto, porque el contrato con la web es que trackerEvents.url nunca los lleve.
+    """
+    try:
+        u = urlsplit(valor.strip())
+    except ValueError:
+        return ""
+    if u.scheme in ("http", "https") and u.netloc:
+        sitio = u.netloc.rsplit("@", 1)[-1].lower()
+        ruta = re.sub(r";[^/]*", "", u.path)  # parámetros de ruta: ;jsessionid=… es un token de sesión
+        return f"{u.scheme}://{sitio}{ruta or '/'}"[:1000]
+    return f"{u.scheme}:" if u.scheme else ""
 
 
 class LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
 
 
+if sys.platform == "win32":
+    # GetTickCount devuelve un DWORD; sin restype ctypes lo lee como int con signo.
+    ctypes.windll.kernel32.GetTickCount.restype = ctypes.c_uint
+
+
+def segundos_desde(tick_actual: int, tick_entrada: int) -> float:
+    """Segundos entre dos lecturas de GetTickCount.
+
+    El contador es de 32 bits y vuelve a 0 cada ~49.7 días; la resta módulo 2³²
+    da el intervalo correcto aunque haya dado la vuelta entre las dos lecturas.
+    """
+    return ((tick_actual - tick_entrada) & 0xFFFFFFFF) / 1000
+
+
 def segundos_inactivo() -> float:
     info = LASTINPUTINFO()
     info.cbSize = ctypes.sizeof(info)
-    ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info))
-    return (ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 1000
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return 0.0  # sin dato no se inventa inactividad
+    return segundos_desde(ctypes.windll.kernel32.GetTickCount(), info.dwTime)
 
 
-def ventana_activa() -> tuple[str, str]:
+def es_sesion_sin_usuario(hwnd: int, pid: int, app: str) -> bool:
+    """True si no hay ventana al frente, el pid es 0 o el proceso es la pantalla de bloqueo."""
+    return not hwnd or not pid or app.lower() in PROCESOS_SIN_USUARIO
+
+
+def ventana_activa() -> tuple[str, str, int] | None:
+    """(app, título, pid) de la ventana en primer plano, o None si la sesión está bloqueada o no hay ventana."""
     hwnd = win32gui.GetForegroundWindow()
-    _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    if not hwnd:
+        return None
+    try:
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    except Exception:  # noqa: BLE001 - la ventana se cerró entre las dos llamadas
+        return "desconocido", "", 0
     try:
         app = psutil.Process(pid).name()
     except (psutil.Error, ValueError):
         app = "desconocido"
-    return app, win32gui.GetWindowText(hwnd)
+    if es_sesion_sin_usuario(hwnd, pid, app):
+        return None
+    return app, win32gui.GetWindowText(hwnd), pid
+
+
+# ---------------------------------------------------------------- ruta del archivo activo (RF-CAP-09)
+# Aplicación de Office → (ProgID de COM, propiedad con el documento activo).
+OFFICE_COM = {
+    "excel.exe": ("Excel.Application", "ActiveWorkbook"),
+    "winword.exe": ("Word.Application", "ActiveDocument"),
+    "powerpnt.exe": ("PowerPoint.Application", "ActivePresentation"),
+}
+
+
+def ruta_valida(ruta: str) -> str:
+    """Ruta local o de red tal cual; si es de OneDrive/SharePoint (https), sin query ni fragmento."""
+    if ruta.lower().startswith(("http://", "https://")):
+        return limpiar_url(ruta)
+    return ruta[:1000]
+
+
+def ruta_office(app: str, title: str) -> str:
+    """Ruta completa del documento activo de Excel, Word o PowerPoint, si es el de la ventana.
+
+    Con varias instancias de Office, COM devuelve la primera: por eso se exige que el nombre
+    del documento (con o sin extensión, según cómo lo muestre Windows) esté en el título.
+    """
+    prog = OFFICE_COM.get(app.lower())
+    if not prog or win32com is None:
+        return ""
+    try:
+        doc = getattr(win32com.client.GetActiveObject(prog[0]), prog[1])
+        nombre, ruta = str(doc.Name), str(doc.FullName)
+    except Exception:  # noqa: BLE001 - Office cerrado, ocupado (editando una celda) o sin documento
+        return ""
+    titulo = title.lower()
+    if not nombre or not (nombre.lower() in titulo or Path(nombre).stem.lower() in titulo):
+        return ""
+    return ruta_valida(ruta)
+
+
+def ruta_por_linea_de_comandos(pid: int, title: str) -> str:
+    """Archivo con el que se abrió el programa (doble clic), si su nombre está en el título."""
+    if not pid:
+        return ""
+    try:
+        argumentos = psutil.Process(pid).cmdline()[1:]
+    except (psutil.Error, OSError, ValueError):
+        return ""
+    titulo = title.lower()
+    for arg in reversed(argumentos):
+        ruta = Path(arg.strip('"'))
+        try:
+            if ruta.is_absolute() and ruta.name and ruta.name.lower() in titulo and ruta.is_file():
+                return ruta_valida(str(ruta))
+        except (OSError, ValueError):
+            continue
+    return ""
+
+
+def ruta_archivo(app: str, title: str, pid: int) -> str:
+    return ruta_office(app, title) or ruta_por_linea_de_comandos(pid, title)
+
+
+class BuscadorRutas:
+    """Busca la ruta en un hilo aparte con tiempo límite.
+
+    Una llamada COM a un Office colgado puede no volver nunca; así el muestreo no se detiene.
+    Mientras una búsqueda siga atorada, las siguientes devuelven "" sin esperar.
+    """
+
+    def __init__(self, buscar=ruta_archivo, espera: float = 1.5):
+        self.buscar = buscar
+        self.espera = espera
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rutas", initializer=self._iniciar_com)
+        self.pendiente = None
+
+    @staticmethod
+    def _iniciar_com() -> None:
+        if pythoncom is not None:
+            pythoncom.CoInitialize()
+
+    def __call__(self, app: str, title: str, pid: int) -> str:
+        if self.pendiente is not None and not self.pendiente.done():
+            return ""
+        self.pendiente = self.pool.submit(self.buscar, app, title, pid)
+        try:
+            return self.pendiente.result(timeout=self.espera) or ""
+        except Exception:  # noqa: BLE001 - tiempo agotado o error: el evento va sin ruta
+            return ""
 
 
 class Receptor(BaseHTTPRequestHandler):
@@ -304,12 +919,33 @@ class Receptor(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global url_actual
+        try:
+            largo = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            largo = -1
+        # El cuerpo se lee aunque se vaya a rechazar: si se responde y se cierra con datos sin
+        # leer, Windows corta la conexión (error 10053) en lugar de cerrarla limpio.
+        if not 0 <= largo <= MAX_CUERPO:
+            restante = min(max(largo, 0), 1024 * 1024)  # se descarta hasta 1 MB; más ya es abuso
+            while restante > 0 and (trozo := self.rfile.read(min(restante, 65536))):
+                restante -= len(trozo)
+            self.send_response(413)
+            self.end_headers()
+            return
+        cuerpo = self.rfile.read(largo)
         if not self.headers.get("Origin", "").startswith("chrome-extension://"):
             self.send_response(403)
         else:
             try:
-                largo = int(self.headers.get("Content-Length", 0))
-                url_actual = json.loads(self.rfile.read(largo))["url"]
+                datos = json.loads(cuerpo)
+                url = datos["url"]
+                titulo = datos.get("title")
+                if not isinstance(url, str) or not (titulo is None or isinstance(titulo, str)):
+                    raise TypeError("url o title no son texto")
+                if titulo is None:
+                    url_actual = limpiar_url(url)  # extensión 1.1
+                else:
+                    pestanas.reportar(titulo[:1000], limpiar_url(url))
                 self.send_response(204)
             except (ValueError, KeyError, TypeError):
                 self.send_response(400)
@@ -319,6 +955,115 @@ class Receptor(BaseHTTPRequestHandler):
         pass
 
 
+class ServidorLocal(HTTPServer):
+    """Receptor de la extensión con el puerto en exclusiva: si ya lo tiene otro agente, no abre.
+
+    HTTPServer usa SO_REUSEADDR, que en Windows deja abrir el mismo puerto dos veces; así
+    corrían dos agentes a la vez (por ejemplo, el de Inicio y uno abierto a mano).
+    """
+
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def abrir_receptor() -> HTTPServer | None:
+    """El receptor de la extensión, o None si el puerto ya está ocupado."""
+    try:
+        return ServidorLocal(("127.0.0.1", PUERTO_EXTENSION), Receptor)
+    except OSError:
+        return None
+
+
+# ---------------------------------------------------------------- una sola instancia por sesión de Windows
+# Un mutex con nombre y no el puerto: si otro programa usa el 8765 (p. ej. AnkiConnect), el
+# agente creía que ya había uno corriendo y salía sin decir nada.
+NOMBRE_MUTEX = r"Local\TimeTrackerAgent" +("-emulador" if CONFIG_DIR.name == "emulador" else "")
+ERROR_ALREADY_EXISTS = 183
+SYNCHRONIZE = 0x00100000
+
+
+def _kernel32():
+    if sys.platform != "win32":
+        return None
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = wintypes.HANDLE
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    k32.OpenMutexW.restype = wintypes.HANDLE
+    k32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return k32
+
+
+def tomar_instancia():
+    """Handle del mutex si este es el único agente; None si ya hay otro corriendo.
+
+    Fuera de Windows (pruebas) devuelve True: la única guarda es el puerto.
+    """
+    k32 = _kernel32()
+    if k32 is None:
+        return True
+    h = k32.CreateMutexW(None, False, NOMBRE_MUTEX)
+    if not h:
+        return True  # no se pudo crear: se sigue y el puerto hace de guarda
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        k32.CloseHandle(h)
+        return None
+    return h  # se conserva abierto mientras viva el proceso
+
+
+def soltar_instancia(h) -> None:
+    k32 = _kernel32()
+    if k32 is not None and h not in (None, True):
+        k32.CloseHandle(h)
+
+
+def agente_corriendo() -> bool:
+    """¿Hay un agente corriendo en esta sesión de Windows? (para los mensajes de --configurar)."""
+    k32 = _kernel32()
+    if k32 is None:
+        libre = abrir_receptor()
+        if libre is None:
+            return True
+        libre.server_close()
+        return False
+    h = k32.OpenMutexW(SYNCHRONIZE, False, NOMBRE_MUTEX)
+    if h:
+        k32.CloseHandle(h)
+        return True
+    return False
+
+
+def abrir_receptor_o_avisar() -> HTTPServer | None:
+    """Arranca el receptor de la extensión. Si otro programa tiene el puerto, se captura igual
+    (sin las URLs de los navegadores) y se avisa: antes el agente salía sin decir nada."""
+    servidor = abrir_receptor()
+    if servidor is None:
+        avisar(
+            f"El puerto {PUERTO_EXTENSION} lo está usando otro programa: el Time Tracker captura igual, "
+            "pero sin las direcciones de los sitios (solo la aplicación y el título)."
+        )
+        return None
+    threading.Thread(target=servidor.serve_forever, name="receptor", daemon=True).start()
+    return servidor
+
+
+def liberar_al_salir(bandeja, receptor: HTTPServer | None, instancia) -> None:
+    """Quita el ícono, suelta el puerto y el mutex y después deja en pantalla los avisos abiertos:
+    mientras el colaborador lee el motivo, el agente ya se puede volver a abrir."""
+    bandeja.cerrar()
+    if receptor is not None:
+        receptor.shutdown()
+        receptor.server_close()
+    soltar_instancia(instancia)
+    esperar_avisos()
+
+
 # ---------------------------------------------------------------- agente
 class Agent:
     def __init__(self, session: Session, queue: Queue, cfg: dict, user: dict):
@@ -326,11 +1071,36 @@ class Agent:
         self.q = queue
         self.cfg = cfg
         self.user = user
+        # Mismos valores por defecto que la web (DEFAULT_PARAMS) mientras no llega trackerSettings/params.
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5}
+        self.params_cargados = False  # RN-08: sin conocer las exclusiones no sale nada de la PC
+        # RF-CAP-08: si se arrancó sin red, el usuario se confirma activo cuando vuelve la conexión.
+        self.usuario_verificado = bool(user.get("active"))
+        self.inicio_ms = 0
+        self.params_leidos_en = -math.inf  # reloj monótono de la última lectura exitosa
         self.segment: dict | None = None
+        # Tramos de ventana ya cerrados que terminan después de la última entrada de teclado o ratón.
+        # Se retienen hasta saber si fueron trabajo (vuelve la entrada) o inactividad (se llega al
+        # umbral); así un IDLE que empieza en la última entrada nunca se encima con ellos.
+        self.retenidos: list[dict] = []
+        self.ancla = 0  # ningún tramo IDLE empieza antes de este instante (arranque, fin de pausa, IDLE anterior)
+        self.ultima_muestra: int | None = None
+        self.ultima_entrada_vista: int | None = None
+        self.respaldo_guardado = True  # al arrancar puede haber uno de la corrida anterior
         self.paused = False
+        self.tray_pause = False  # pausa privada pedida desde la bandeja; sample() hace el cambio
         self.online = True
         self.current = {"app": "", "title": "", "url": "", "idle": False}
+        self.detener = threading.Event()
+        self.avisado_login = False
+        self.inactivo = False  # RF-CAP-08: usuario inactivo o deshabilitado; se deja de capturar
+        self.revisar_ya = False  # pedir al hilo de sincronización que relea usuario y parámetros
+        self.cambio_pendiente = False  # otra cuenta inició sesión en este equipo (lo aplica sample())
+        self.cierre_pendiente = False  # --logout con el agente corriendo (lo aplica sample())
+        self.sesion_cerrada = False  # tras un --logout no se captura hasta un nuevo inicio de sesión
+        self.notificar = print  # avisos breves; la bandeja los cambia por un globo de notificación
+        self.idle_desde = 0  # inicio del periodo de inactividad abierto (para el aviso al volver)
+        self.rutas = BuscadorRutas()  # RF-CAP-09: ruta del archivo activo al cambiar de ventana
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -345,76 +1115,377 @@ class Agent:
                 return True
         return False
 
-    def load_params(self) -> None:
+    def es_excluido(self, app: str, title: str, url: str | None) -> bool:
+        """RN-08 para un tramo, un evento en cola o lo que publica el heartbeat.
+
+        En un navegador sin URL verificable (incógnito, otro perfil, sin extensión o antes de
+        que llegue su reporte) no se sabe el dominio: se busca en el título.
+        """
+        if self.excluded(app, url or ""):
+            return True
+        if app.lower() in NAVEGADORES and not (url or "").startswith(("http://", "https://")):
+            return titulo_menciona_dominio(title, self.params.get("excludedDomains", []))
+        return False
+
+    def url_navegador(self, app: str, title: str) -> str | None:
+        """"" si no es navegador; None si es navegador y no se sabe la URL de esa ventana."""
+        if app.lower() not in BROWSERS:
+            return ""
+        url = pestanas.url_para(title)
+        if url is None and url_actual:
+            return url_actual  # extensión 1.1, sin título: como antes
+        return url
+
+    def aviso_sesion(self) -> None:
+        if not self.avisado_login:
+            self.avisado_login = True
+            avisar(
+                "La sesión del Time Tracker expiró o se revocó. Sigo capturando y guardo los eventos en la "
+                "cola cifrada; para enviarlos, inicia sesión otra vez con «Time Tracker - iniciar sesión» "
+                "(o: python agente_firestore.py --login)."
+            )
+
+    def alternar_pausa(self) -> bool:
+        """Pausa privada desde la bandeja (RF-CAP-06). Solo se pide: sample() hace el cambio.
+
+        sample() cierra el tramo al pausar y, al reanudar, mueve el ancla para que la pausa no
+        cuente como inactividad. Si aquí se cambiara self.paused, sample() no vería la transición.
+        """
+        self.tray_pause = not self.tray_pause
+        return self.tray_pause
+
+    def aviso_inactividad(self, inicio: int, fin: int) -> None:
+        """RF-CAP-10: al volver de una inactividad del umbral o más, recuerda que falta el motivo.
+
+        El periodo ya va como IDLE; si el aviso se ignora queda pendiente en la bandeja de la web.
+        """
+        if fin - inicio >= umbral_inactividad(self.params) * 1000:
+            self.notificar(texto_aviso_inactividad(inicio, fin))
+
+    def desactivar(self, motivo: str) -> None:
+        if not self.inactivo:
+            self.inactivo = True
+            avisar(f"El agente deja de capturar: {motivo} (RF-CAP-08).")
+        self.detener.set()
+
+    def puede_enviar(self) -> bool:
+        """False mientras haga falta iniciar sesión. Toma la sesión nueva si otro proceso la guardó.
+
+        Un cambio de cuenta o un --logout solo se anota aquí (hilo de sincronización): el hilo
+        principal cierra lo capturado con la cuenta anterior antes de cambiar (sample()).
+        """
+        cambio = self.s.retomar()
+        if cambio == "otra_cuenta":
+            self.cambio_pendiente = True
+        elif cambio == "cerrada" and not self.sesion_cerrada:
+            self.cierre_pendiente = True
+        elif cambio == "retomada":
+            print("Sesión renovada: se reanuda el envío de los eventos en cola.")
+            self.avisado_login = False
+            self.sesion_cerrada = False
+            self.revisar_ya = True  # con la sesión nueva se verifica otra vez que el usuario siga activo
+        return not (
+            self.s.necesita_login or self.inactivo or self.cambio_pendiente or self.cierre_pendiente or self.sesion_cerrada
+        )
+
+    def atender_sesion(self, now: int) -> None:
+        """Hilo principal: aplica un --logout o un cambio de cuenta que detectó la sincronización."""
+        if self.cierre_pendiente:
+            self.cierre_pendiente = False
+            self.close_segment(now)  # lo de antes del --logout es de esa cuenta: queda en su cola
+            self.liberar()
+            self.s.olvidar()
+            self.sesion_cerrada = True
+            avisar(
+                "Se cerró la sesión del Time Tracker en este equipo: el agente deja de capturar hasta que "
+                "alguien vuelva a iniciar sesión («Time Tracker - iniciar sesión» en el menú Inicio)."
+            )
+        if self.cambio_pendiente:
+            self.cambio_pendiente = False
+            guardada = leer_config_guardada()
+            if not guardada.get("refreshToken"):
+                return
+            self.close_segment(now)  # lo capturado hasta aquí es de la cuenta anterior
+            self.liberar()
+            self.s.adoptar(guardada)
+            self.user = {}
+            self.usuario_verificado = False  # se confirma que la cuenta nueva esté activa antes de enviar
+            self.params_cargados = False
+            self.revisar_ya = True
+            self.avisado_login = False
+            self.sesion_cerrada = False
+            self.ancla = max(self.ancla, now)
+            self.inicio_ms = now
+            if n := self.q.recuperar(self.s.uid):
+                print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
+            print(f"Se inició sesión con otra cuenta ({guardada.get('email') or self.s.uid}): el agente sigue con ella.")
+
+    def load_params(self) -> bool:
+        """Relee si el usuario sigue activo (RF-CAP-08) y los parámetros de captura (RF-ADM-05).
+
+        True si se pudieron leer.
+        """
+        if not self.puede_enviar():
+            return False
         try:
+            user = self.s.get_doc(f"users/{self.s.uid}")
+            if not user or not user.get("active"):
+                self.desactivar("tu usuario está inactivo o ya no existe")
+                return False
+            self.user = user
+            self.usuario_verificado = True
             p = self.s.get_doc("trackerSettings/params")
             if p:
-                self.params.update(p)
+                self.params = {**self.params, **p}  # se reemplaza entero: el muestreo lo lee desde otro hilo
+            self.params_cargados = True
+            self.params_leidos_en = time.monotonic()
+            return True
+        except SesionVencida:
+            self.aviso_sesion()
+        except UsuarioInactivo as e:
+            self.desactivar(f"la cuenta está deshabilitada ({e})")
         except Exception as e:  # noqa: BLE001
             print("No se pudieron leer los parámetros:", e)
+        return False
+
+    def params_al_dia(self) -> bool:
+        """RN-08: antes de enviar, exclusiones vigentes.
+
+        Se releen si nunca se leyeron, si tienen más de PARAMS_SECONDS, si se retomó la sesión o
+        si el envío anterior falló (al volver la red, la cola acumulada no sale con exclusiones
+        de horas atrás). Si no se pueden leer, no se envía nada.
+        """
+        vencidos = (
+            not self.params_cargados
+            or self.revisar_ya
+            or not self.online
+            or time.monotonic() - self.params_leidos_en >= PARAMS_SECONDS
+        )
+        if not vencidos:
+            return True
+        self.revisar_ya = False
+        return self.load_params()
 
     def close_segment(self, end_ms: int) -> None:
         seg = self.segment
         self.segment = None
-        if not seg or seg.get("excluded"):
+        if not seg:
             return
-        dur = (end_ms - seg["start"]) // 1000
-        if dur < 1:
+        if seg["kind"] == "IDLE":
+            self.ancla = max(self.ancla, end_ms)
+        if seg.get("excluded") or end_ms - seg["start"] < 1000:
             return
-        event_id = f"{self.cfg['deviceId']}_{seg['start']}"
-        self.q.put(
-            event_id,
-            {
-                "userId": self.s.uid,
-                "deviceId": self.cfg["deviceId"],
-                "deviceName": socket.gethostname(),
-                "app": seg["app"][:300],
-                "title": seg["title"][:1000],
-                "url": seg["url"][:1000],
-                "path": "",
-                "start": seg["start"],
-                "end": end_ms,
-                "durationSec": int(dur),
-                "kind": seg["kind"],
-                "date": datetime.fromtimestamp(seg["start"] / 1000).strftime("%Y-%m-%d"),
-                "source": "AGENT",
-                "createdAt": int(time.time() * 1000),
-            },
-        )
+        cerrado = {**seg, "end": end_ms}
+        if seg["kind"] == "IDLE":
+            self._emitir(cerrado)
+        else:
+            self.retenidos.append(cerrado)
 
-    def sample(self) -> None:
-        now = int(time.time() * 1000)
-        paused = getattr(self, "tray_pause", False) or PAUSE_FILE.exists()
+    def liberar(self, hasta_ms: int | None = None) -> None:
+        """Encola los tramos retenidos que terminan a más tardar en hasta_ms (todos si es None)."""
+        quedan = []
+        for seg in self.retenidos:
+            if hasta_ms is None or seg["end"] <= hasta_ms:
+                self._emitir(seg)
+            else:
+                quedan.append(seg)
+        self.retenidos = quedan
+
+    def recortar_retenidos(self, inicio_idle: int) -> None:
+        """La inactividad empezó en inicio_idle: lo retenido después de ese instante no fue trabajo."""
+        for seg in self.retenidos:
+            fin = min(seg["end"], inicio_idle)
+            if fin - seg["start"] >= 1000:
+                self._emitir({**seg, "end": fin})
+        self.retenidos = []
+
+    def _emitir(self, seg: dict) -> None:
+        """Encola el tramo como eventos de ≤ 5 min; cada uno con id {deviceId}_{inicio del trozo}."""
+        for ini, fin in trozos(seg["start"], seg["end"]):
+            dur = (fin - ini) // 1000
+            if dur < 1:  # resto de menos de 1 s junto a la medianoche
+                continue
+            self.q.put(
+                f"{self.cfg['deviceId']}_{ini}",
+                {
+                    "userId": seg.get("uid") or self.s.uid,  # uid: tramo recuperado de otra corrida
+                    "deviceId": self.cfg["deviceId"],
+                    "deviceName": socket.gethostname(),
+                    "app": seg["app"][:300],
+                    "title": seg["title"][:1000],
+                    "url": (seg["url"] or "")[:1000],
+                    "path": seg.get("path", "")[:1000],
+                    "start": ini,
+                    "end": fin,
+                    "durationSec": int(dur),
+                    "kind": seg["kind"],
+                    "date": datetime.fromtimestamp(ini / 1000).strftime("%Y-%m-%d"),
+                    "source": "AGENT",
+                    "createdAt": int(time.time() * 1000),
+                },
+            )
+
+    def guardar_abierto(self) -> None:
+        """Respalda en la cola cifrada el tramo abierto y lo retenido.
+
+        Al apagar, reiniciar o cerrar la sesión de Windows (o con Stop-Process) el proceso muere
+        sin pasar por el cierre normal y se perdía el tramo abierto, hasta 5 min. Con el
+        respaldo de cada muestra se pierden como mucho 5 s.
+        """
+        if not self.segment and not self.retenidos:
+            if self.respaldo_guardado:
+                self.q.guardar_abierto(None)
+                self.respaldo_guardado = False
+            return
+        self.q.guardar_abierto({
+            "uid": self.s.uid,
+            "segment": self.segment,
+            "retenidos": self.retenidos,
+            "ultima_muestra": self.ultima_muestra,
+            "ultima_entrada": self.ultima_entrada_vista,
+        })
+        self.respaldo_guardado = True
+
+    def recuperar_abierto(self, now: int) -> None:
+        """Al arrancar: lo que quedó abierto se cierra como tras una suspensión (revisar_salto)."""
+        estado = self.q.leer_abierto()
+        self.q.guardar_abierto(None)
+        if not estado:
+            return
+        try:
+            uid = estado.get("uid") or self.s.uid
+            seg = estado.get("segment")
+            self.segment = {**seg, "uid": uid} if seg else None
+            self.retenidos = [{**r, "uid": uid} for r in estado.get("retenidos") or []]
+            self.ultima_entrada_vista = estado.get("ultima_entrada")
+            self.ultima_muestra = estado.get("ultima_muestra")
+            self.revisar_salto(now)  # si pasó más de 1 min, se cierra en la última muestra + 5 s
+            print("Se recuperó lo que quedó abierto la última vez que el agente se cerró sin despedirse.")
+        except Exception as e:  # noqa: BLE001 - un respaldo dañado no impide arrancar
+            print("No se pudo recuperar el tramo abierto anterior:", str(e)[:200])
+            self.segment, self.retenidos = None, []
+
+    def revisar_salto(self, now: int) -> None:
+        """Si entre dos muestras pasó más de 1 min (o el reloj retrocedió), el equipo estuvo dormido.
+
+        El tramo abierto se cierra en la última muestra + SAMPLE_SECONDS y se empieza uno nuevo; el
+        lapso no cuenta como trabajo ni como inactividad (el IDLE no puede empezar antes de ahora).
+        """
+        previa, self.ultima_muestra = self.ultima_muestra, now
+        if previa is None or 0 <= now - previa <= SALTO_MAX_SECONDS * 1000:
+            return
+        corte = min(previa + SAMPLE_SECONDS * 1000, now) if now > previa else previa
+        entrada = self.ultima_entrada_vista
+        if (
+            entrada is not None
+            and corte - entrada > SALTO_MAX_SECONDS * 1000
+            and now - entrada >= umbral_inactividad(self.params) * 1000
+        ):
+            # Windows se durmió (o apagó la pantalla) porque nadie usaba el equipo y la ausencia,
+            # contando la suspensión, llegó al umbral: desde la última entrada no fue trabajo.
+            inicio = max(entrada, self.ancla)
+            if self.segment and self.segment["kind"] == "IDLE":
+                self.close_segment(corte)  # el IDLE ya abierto llega hasta que se durmió
+            else:
+                self.close_segment(min(corte, inicio))
+                self.recortar_retenidos(inicio)
+                if corte - inicio >= IDLE_MIN_SECONDS * 1000:
+                    self._emitir({"kind": "IDLE", "app": "", "title": "", "url": "", "start": inicio, "end": corte})
+        else:
+            self.close_segment(corte)
+            self.liberar()  # hubo entrada poco antes de dormir o la ausencia no llegó al umbral: fue trabajo
+        self.ancla = now
+        print(f"El equipo estuvo suspendido o el reloj cambió ({(now - previa) // 60000} min): ese lapso no se cuenta.")
+
+    def sample(self, now: int | None = None) -> None:
+        now = int(time.time() * 1000) if now is None else now
+        self.revisar_salto(now)
+        self.atender_sesion(now)
+        # Tras un --logout no se captura: se comporta como una pausa hasta que alguien inicie sesión.
+        paused = self.tray_pause or PAUSE_FILE.exists() or self.sesion_cerrada
         if paused != self.paused:
-            print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
+            if not self.sesion_cerrada:
+                print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
+            if not paused:
+                self.ancla = max(self.ancla, now)  # la pausa no cuenta como inactividad
         self.paused = paused
         if paused:
             self.close_segment(now)
+            self.liberar()
             return
 
         idle_s = segundos_inactivo()
-        if idle_s >= IDLE_START_SECONDS:
-            start = now - int(idle_s * 1000)
+        ultima_entrada = now - int(idle_s * 1000)
+        self.ultima_entrada_vista = ultima_entrada  # para decidir qué fue lo previo a una suspensión
+        inactivo = idle_s >= umbral_inactividad(self.params)
+        ventana = None if inactivo else ventana_activa()
+        if ventana is None:  # sin teclado ni ratón, o sesión bloqueada / sin ventana al frente
+            # La inactividad empezó con la última entrada (no antes del arranque, de la pausa ni del IDLE anterior).
+            start = max(ultima_entrada, self.ancla)
             if not self.segment or self.segment["kind"] != "IDLE":
                 self.close_segment(start)
+                self.recortar_retenidos(start)
                 self.segment = {"kind": "IDLE", "app": "", "title": "", "url": "", "start": start, "excluded": False}
+                self.idle_desde = start  # los cortes de 5 min no cambian el inicio del periodo
+            elif now - self.segment["start"] >= MAX_SEGMENT_MS:
+                # La ausencia sigue: se envía lo que va en trozos exactos y el IDLE continúa sin hueco.
+                corte = corte_alineado(self.segment["start"], now)
+                self.close_segment(corte)
+                self.segment = {"kind": "IDLE", "app": "", "title": "", "url": "", "start": corte, "excluded": False}
             self.current = {**self.current, "idle": True}
             return
 
-        app, title = ventana_activa()
-        url = url_actual if app.lower() in BROWSERS else ""
+        if self.segment and self.segment["kind"] == "IDLE":
+            self.aviso_inactividad(self.idle_desde, now)
+        self.liberar(ultima_entrada)  # hubo entrada después de estos tramos: fueron trabajo
+        app, title = ventana[0], ventana[1]
+        pid = ventana[2] if len(ventana) > 2 else 0
+        url = self.url_navegador(app, title)
         kind = "SERVER" if app.lower() in SERVER_APPS else "WINDOW"
-        excluded = self.excluded(app, url)
-        self.current = {"app": "" if excluded else app, "title": "" if excluded else title, "url": "" if excluded else url, "idle": False}
+        # Crudo: heartbeat() aplica las exclusiones vigentes al publicarlo.
+        self.current = {"app": app, "title": title, "url": url, "idle": False}
         seg = self.segment
-        same = seg and seg["kind"] == kind and seg["app"] == app and seg["title"] == title and seg["url"] == url
-        too_long = seg and (now - seg["start"]) / 1000 >= MAX_SEGMENT_SECONDS
-        if not same or too_long:
+        # Una URL desconocida (None) no parte el tramo: es la misma ventana sin reporte todavía.
+        same = (
+            seg and seg["kind"] == kind and seg["app"] == app and seg["title"] == title
+            and (seg["url"] == url or url is None or seg["url"] is None)
+        )
+        if not same:
             self.close_segment(now)
-            self.segment = {"kind": kind, "app": app, "title": title, "url": url, "start": now, "excluded": excluded}
+            excluded = self.es_excluido(app, title, url)
+            path = self.rutas(app, title, pid) if kind == "WINDOW" and not excluded else ""
+            self.segment = {"kind": kind, "app": app, "title": title, "url": url, "path": path, "start": now, "excluded": excluded}
+            return
+        if seg["url"] is None and url is not None:
+            seg["url"] = url  # llegó la URL de una ventana que se abrió sin ella: vale para todo el tramo
+        seg["excluded"] = self.es_excluido(app, title, seg["url"])  # con las exclusiones vigentes
+        if now - seg["start"] >= MAX_SEGMENT_MS:
+            # Misma ventana (también Escritorio Remoto) por 5 min: se corta en el minuto exacto y sigue.
+            corte = corte_alineado(seg["start"], now)
+            self.close_segment(corte)
+            self.segment = {**seg, "start": corte}
 
     def flush(self) -> None:
+        if not self.puede_enviar():
+            return  # sin sesión: los eventos esperan en la cola cifrada
+        if not self.params_al_dia():
+            return  # RN-08: sin exclusiones vigentes no se envía nada
         pending = self.q.take()
+        # Lo capturado antes de conocer las exclusiones (p. ej. con la sesión vencida) se filtra aquí.
+        excluidos = [
+            i for i, d in pending
+            if d.get("kind") != "IDLE" and self.es_excluido(d.get("app", ""), d.get("title", ""), d.get("url", ""))
+        ]
+        if excluidos:
+            self.q.drop(excluidos)
+            fuera = set(excluidos)
+            pending = [(i, d) for i, d in pending if i not in fuera]
+        ajenos = [i for i, d in pending if d.get("userId") != self.s.uid]
+        if ajenos:
+            # Un solo evento de otra cuenta hace que Firestore rechace todo el lote (isMine).
+            self.q.apartar(ajenos)
+            print(f"Se apartan {len(ajenos)} eventos de otra cuenta; se envían si esa cuenta vuelve a iniciar sesión aquí.")
+            pending = [(i, d) for i, d in pending if d.get("userId") == self.s.uid]
         if not pending:
             return
         try:
@@ -423,14 +1494,30 @@ class Agent:
             if not self.online:
                 print("Conexión recuperada: se reenviaron los eventos en cola.")
             self.online = True
+        except SesionVencida:
+            self.aviso_sesion()
+        except UsuarioInactivo as e:
+            self.desactivar(f"la cuenta está deshabilitada ({e})")
         except Exception as e:  # noqa: BLE001
+            if isinstance(e, ErrorFirestore) and e.status == 403:
+                self.revisar_ya = True  # quizá el usuario quedó inactivo: se revisa sin esperar 10 min
             if self.online:
-                print("Sin conexión con Firestore; los eventos quedan en la cola cifrada:", str(e)[:200])
+                print("No se pudieron enviar los eventos; quedan en la cola cifrada:", str(e)[:200])
             self.online = False
 
     def heartbeat(self) -> None:
+        if self.s.necesita_login or self.inactivo or not self.params_cargados:
+            return
+        if self.cambio_pendiente or self.cierre_pendiente or self.sesion_cerrada:
+            return  # --logout o cambio de cuenta: no se publica con la sesión anterior
         status = "PAUSED" if self.paused else "CAPTURING"
-        cur = self.current if not self.paused else {"app": "", "title": "", "url": "", "idle": False}
+        cur = self.current
+        if self.paused:
+            cur = {"app": "", "title": "", "url": "", "idle": False}
+        elif self.es_excluido(cur["app"], cur["title"], cur["url"]):
+            # RN-08 con las exclusiones vigentes: también lo calculado antes de leerlas y lo que
+            # se sigue mostrando mientras el usuario está inactivo.
+            cur = {"app": "", "title": "", "url": "", "idle": cur["idle"]}
         try:
             self.s.commit(
                 [
@@ -446,7 +1533,7 @@ class Agent:
                             "status": status,
                             "currentApp": cur["app"][:300],
                             "currentTitle": cur["title"][:500],
-                            "currentUrl": cur["url"][:500],
+                            "currentUrl": (cur["url"] or "")[:500],
                             "idle": bool(cur["idle"]),
                             "consentAt": self.cfg.get("consentAt"),
                             "queued": self.q.size(),
@@ -454,81 +1541,268 @@ class Agent:
                     )
                 ]
             )
+        except SesionVencida:
+            self.aviso_sesion()
+        except UsuarioInactivo as e:
+            self.desactivar(f"la cuenta está deshabilitada ({e})")
         except Exception:  # noqa: BLE001
             pass
 
-    def run(self) -> None:
-        self.load_params()
-        last_flush = last_beat = last_params = 0.0
-        print(f"Agente activo para {self.user.get('name')} en {socket.gethostname()}. Ctrl+C para salir.")
-        try:
-            while True:
-                self.sample()
-                t = time.time()
-                if t - last_flush >= FLUSH_SECONDS:
-                    self.flush()
-                    last_flush = t
-                if t - last_beat >= HEARTBEAT_SECONDS:
-                    self.heartbeat()
-                    last_beat = t
-                if t - last_params >= PARAMS_SECONDS:
-                    self.load_params()
+    def sincronizar(self) -> None:
+        """Hilo aparte: cola, heartbeat y parámetros. Una red lenta (timeouts de 15-20 s) no frena el muestreo.
+
+        Los intervalos se miden con el reloj monótono: si el reloj de Windows se atrasa (ajuste
+        manual o de w32time), con time.time() las restas quedaban negativas y no se enviaba nada.
+        """
+        last_flush = last_beat = -math.inf
+        # run() ya los leyó al arrancar; si no pudo (sin red), se intenta en la primera vuelta.
+        last_params = time.monotonic() if self.params_cargados else -math.inf
+        while not self.detener.is_set():
+            t = time.monotonic()
+            try:
+                if self.revisar_ya or t - last_params >= PARAMS_SECONDS:
+                    self.revisar_ya = False
                     last_params = t
-                time.sleep(SAMPLE_SECONDS)
+                    self.load_params()
+                if t - last_flush >= FLUSH_SECONDS:
+                    last_flush = t
+                    self.flush()
+                if t - last_beat >= HEARTBEAT_SECONDS:
+                    last_beat = t
+                    self.heartbeat()
+            except Exception as e:  # noqa: BLE001 - el hilo no debe morir
+                print("Error al sincronizar:", str(e)[:200])
+            self.detener.wait(1)
+
+    def run(self) -> None:
+        self.ancla = self.inicio_ms = int(time.time() * 1000)
+        if self.s.uid and (n := self.q.recuperar(self.s.uid)):
+            print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
+        if self.online:
+            self.load_params()  # sin red, el hilo de sincronización los lee cuando vuelva
+        self.recuperar_abierto(self.ancla)
+        hilo = threading.Thread(target=self.sincronizar, name="sincronizar", daemon=True)
+        hilo.start()
+        quien = self.user.get("name") or self.cfg.get("email") or self.s.uid
+        print(f"Agente activo para {quien} en {socket.gethostname()}. Ctrl+C para salir.")
+        try:
+            while not self.detener.is_set():
+                self.sample()
+                self.guardar_abierto()
+                self.detener.wait(SAMPLE_SECONDS)  # «Salir» en la bandeja no espera la siguiente muestra
         except KeyboardInterrupt:
             pass
         finally:
-            self.close_segment(int(time.time() * 1000))
-            self.flush()
-            self.paused = True
-            self.heartbeat()
+            fin = int(time.time() * 1000)  # antes de esperar al hilo de sincronización (hasta 45 s)
+            self.detener.set()
+            hilo.join(timeout=45)
+            if self.inactivo:
+                # RF-CAP-08: lo abierto desde que el usuario quedó inactivo no se guarda ni se envía.
+                self.segment = None
+                self.retenidos = []
+                if not self.usuario_verificado and self.s.uid:
+                    # Arrancó sin red y al conectar resultó inactivo: nada de esta corrida cuenta.
+                    n = self.q.descartar_desde(self.s.uid, self.inicio_ms)
+                    print(f"Se descartaron {n} eventos capturados antes de confirmar el usuario.")
+            else:
+                self.close_segment(fin)
+                self.liberar()
+                self.flush()
+                self.paused = True
+                self.heartbeat()
+            self.q.guardar_abierto(None)  # todo quedó en la cola (o se descartó): no hay nada abierto
             print("Agente detenido.")
 
 
-def start_tray(agent: Agent) -> None:
-    """Ícono en la bandeja con pausa privada (RF-CAP-06, IE-06). Opcional: requiere pystray y Pillow."""
-    try:
-        import pystray
-        from PIL import Image, ImageDraw
-    except ImportError:
-        print(f"(Sin bandeja del sistema: instala pystray y Pillow. Para pausar crea el archivo {PAUSE_FILE})")
-        return
+COLORES_BANDEJA = {"capturando": "#059669", "pausa": "#9ca3af", "aviso": "#d97706", "detenido": "#dc2626"}
 
-    def icon_image(color):
-        img = Image.new("RGB", (64, 64), "white")
-        ImageDraw.Draw(img).ellipse((8, 8, 56, 56), fill=color)
-        return img
 
-    def toggle(icon, _item):
-        agent.tray_pause = not getattr(agent, "tray_pause", False)
-        agent.paused = agent.tray_pause
-        icon.icon = icon_image("#9ca3af" if agent.paused else "#059669")
-        icon.title = "Time Tracker: en pausa" if agent.paused else "Time Tracker: capturando"
+def estado_agente(agent: Agent) -> tuple[str, str]:
+    """Texto y color del ícono de la bandeja según lo que está haciendo el agente."""
+    if agent.inactivo:
+        return "detenido (usuario inactivo)", "detenido"
+    if agent.sesion_cerrada:
+        return "sesión cerrada, sin capturar", "pausa"
+    if agent.s.necesita_login:
+        return "sin sesión, guardando en la cola", "aviso"
+    if agent.paused:
+        return "en pausa privada", "pausa"
+    if not agent.online:
+        return f"sin conexión, {agent.q.size()} en cola", "aviso"
+    return ("capturando (inactivo)" if agent.current.get("idle") else "capturando"), "capturando"
 
-    icon = pystray.Icon(
-        "time-tracker",
-        icon_image("#059669"),
-        "Time Tracker: capturando",
-        menu=pystray.Menu(pystray.MenuItem("Pausa privada", toggle, checked=lambda _i: getattr(agent, "tray_pause", False))),
-    )
-    threading.Thread(target=icon.run, daemon=True).start()
+
+def url_bandeja_web(cfg: dict, user: dict) -> str:
+    """Bandeja de conciliación del usuario en la web: webUrl de config.json o Firebase Hosting."""
+    base = str(cfg.get("webUrl") or "").strip().rstrip("/")
+    if not base:
+        if os.environ.get("FIRESTORE_EMULATOR_HOST"):
+            base = "http://localhost:5173"  # npm run dev
+        elif cfg.get("projectId"):
+            base = f"https://{cfg['projectId']}.web.app"
+        else:
+            return ""
+    seccion = {"OPERATOR": "operator", "SUPERVISOR": "supervisor"}.get(user.get("role"), "admin")
+    return f"{base}/{seccion}/inbox"
+
+
+def comando_login() -> list[str]:
+    """Inicio de sesión en una consola nueva, aunque el agente corra con pythonw."""
+    exe = Path(sys.executable)
+    consola = exe.with_name("python.exe")
+    return [str(consola if consola.exists() else exe), str(Path(__file__).resolve()), "--login", "--pausar"]
+
+
+class Bandeja:
+    """Ícono en la bandeja del sistema (RF-CAP-06): estado, pausa privada, bandeja web, sesión y salir.
+
+    Opcional: requiere pystray y Pillow (instalar.ps1 los instala). Sin ellos la pausa se hace
+    con el archivo PAUSA y los avisos van a la consola o a agente.log.
+    """
+
+    def __init__(self, agent: Agent):
+        self.agent = agent
+        self.icon = None
+        self.hilo: threading.Thread | None = None
+        self.imagenes: dict = {}
+
+    def iniciar(self) -> bool:
+        try:
+            import pystray
+            from PIL import Image, ImageDraw
+        except ImportError:
+            print(f"(Sin bandeja del sistema: instala pystray y Pillow. Para pausar crea el archivo {PAUSE_FILE})")
+            return False
+        agent = self.agent
+
+        def imagen(color: str):
+            if color not in self.imagenes:
+                img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+                ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill=COLORES_BANDEJA[color])
+                self.imagenes[color] = img
+            return self.imagenes[color]
+
+        def pausar(_icon, _item):
+            agent.alternar_pausa()
+
+        def abrir_web(_icon, _item):
+            webbrowser.open(url_bandeja_web(agent.cfg, agent.user))
+
+        def iniciar_sesion(_icon, _item):
+            try:
+                subprocess.Popen(comando_login(), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+            except OSError as e:
+                avisar(f"No se pudo abrir el inicio de sesión: {e}")
+
+        def salir(icon, _item):
+            print("Agente detenido desde la bandeja.")
+            agent.detener.set()
+
+        def refrescar(icon):
+            icon.visible = True
+            ultimo = None
+            while not agent.detener.is_set():
+                texto, color = estado_agente(agent)
+                if (texto, color, agent.tray_pause) != ultimo:
+                    ultimo = (texto, color, agent.tray_pause)
+                    icon.icon = imagen(color)
+                    icon.title = f"Time Tracker: {texto}"[:120]
+                    icon.update_menu()
+                agent.detener.wait(2)
+            icon.stop()
+
+        self.icon = pystray.Icon(
+            "time-tracker",
+            imagen("capturando"),
+            "Time Tracker",
+            menu=pystray.Menu(
+                pystray.MenuItem(lambda _i: f"Time Tracker: {estado_agente(agent)[0]}", None, enabled=False),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Pausa privada", pausar, checked=lambda _i: agent.tray_pause),
+                pystray.MenuItem(
+                    "Abrir la bandeja de conciliación", abrir_web, visible=bool(url_bandeja_web(agent.cfg, agent.user))
+                ),
+                pystray.MenuItem("Iniciar sesión…", iniciar_sesion, visible=lambda _i: agent.s.necesita_login),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Salir", salir),
+            ),
+        )
+        self.hilo = threading.Thread(target=self.icon.run, kwargs={"setup": refrescar}, name="bandeja", daemon=True)
+        self.hilo.start()
+        agent.notificar = self.notificar
+        return True
+
+    def notificar(self, texto: str) -> None:
+        try:
+            self.icon.notify(texto[:250], "Time Tracker")
+        except Exception:  # noqa: BLE001 - un aviso que no sale no detiene la captura
+            print(texto)
+
+    def cerrar(self) -> None:
+        """Quita el ícono antes de que termine el proceso (si no, queda uno «fantasma»)."""
+        if self.icon is None:
+            return
+        try:
+            self.icon.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.hilo:
+            self.hilo.join(timeout=5)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Agente de captura del Time Tracker")
+    parser.add_argument("--login", action="store_true", help="iniciar sesión otra vez (por ejemplo, si la sesión expiró)")
+    parser.add_argument(
+        "--configurar", action="store_true", help="aceptar el aviso e iniciar sesión si hace falta; termina sin capturar"
+    )
     parser.add_argument("--logout", action="store_true", help="olvidar la sesión guardada")
+    parser.add_argument("--pausar", action="store_true", help="esperar Enter antes de cerrar (acceso directo con consola)")
     args = parser.parse_args()
+    if not args.pausar:
+        ejecutar(args)
+        return
+    # El acceso «Time Tracker - iniciar sesión» abre una consola que se cierra al terminar: que se alcance a leer.
+    codigo = 0
+    try:
+        ejecutar(args)
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            print(e.code)
+            codigo = 1
+        else:
+            codigo = e.code or 0
+    except Exception:  # noqa: BLE001
+        import traceback
 
+        traceback.print_exc()
+        codigo = 1
+    try:
+        input("\nPresiona Enter para cerrar esta ventana...")
+    except (EOFError, KeyboardInterrupt):
+        pass
+    sys.exit(codigo)
+
+
+def ejecutar(args: argparse.Namespace) -> None:
+    preparar_salida()
     cfg = load_config()
     if args.logout:
         for k in ("refreshToken", "uid", "email"):
             cfg.pop(k, None)
         save_config(cfg)
-        print("Sesión olvidada.")
+        print("Sesión olvidada. Si el agente está corriendo, deja de capturar en menos de un minuto.")
         return
+
+    interactivo = sys.stdin is not None and sys.stdin.isatty()
 
     # RNF-11 / HU-34: consentimiento antes de capturar.
     if not cfg.get("consentAt"):
+        if not interactivo:
+            salir_con_aviso(
+                "Falta aceptar el aviso de privacidad del Time Tracker. Abre «Time Tracker - iniciar sesión» "
+                "en el menú Inicio (o ejecuta: python agente_firestore.py --configurar)."
+            )
         print(AVISO)
         if input("¿Aceptas el aviso y la captura? (s/n): ").strip().lower() not in ("s", "si", "sí"):
             sys.exit("Sin consentimiento no se captura nada.")
@@ -536,17 +1810,67 @@ def main() -> None:
         save_config(cfg)
 
     session = Session(cfg)
-    session.token()
-    user = session.get_doc(f"users/{session.uid}") or {}
-    if not user or not user.get("active"):
-        sys.exit("El usuario no existe o está inactivo: no se captura nada (RF-CAP-08).")
+    intentos = 3 if interactivo else 1  # sin consola no se espera: se captura a la cola
+    conectado = True
+    if args.login or not cfg.get("refreshToken"):
+        if not interactivo:
+            salir_con_aviso(
+                "No hay una sesión guardada del Time Tracker. Abre «Time Tracker - iniciar sesión» en el "
+                "menú Inicio (o ejecuta: python agente_firestore.py --login)."
+            )
+        session.login()
+    else:
+        try:
+            _, conectado = intentar_al_arrancar(session.token, intentos)
+        except SesionVencida:
+            if interactivo:
+                print("La sesión guardada ya no es válida.")
+                session.login()
+            # Sin consola (pythonw) no se puede pedir nada: se captura a la cola y se avisa.
+        except UsuarioInactivo as e:
+            salir_con_aviso(f"Tu cuenta del Time Tracker está deshabilitada ({e}): no se captura nada (RF-CAP-08).")
 
-    servidor = HTTPServer(("127.0.0.1", 8765), Receptor)
-    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    user: dict = {}
+    if conectado and not session.necesita_login:
+        try:
+            user, conectado = intentar_al_arrancar(lambda: session.get_doc(f"users/{session.uid}"), intentos)
+        except SesionVencida:
+            pass  # se revocó justo ahora: el agente captura a la cola y avisa
+        if conectado and not (user or {}).get("active"):
+            salir_con_aviso("Tu usuario del Time Tracker no existe o está inactivo: no se captura nada (RF-CAP-08).")
+        user = user or {}
+    if not conectado:
+        print(
+            "Sin conexión: la sesión guardada se verificará cuando vuelva la red. Mientras, los eventos "
+            "se guardan en la cola cifrada y no se envía nada."
+        )
+
+    if args.configurar:
+        if agente_corriendo():
+            siguiente = "El agente que ya está corriendo la toma en menos de un minuto."
+        else:
+            siguiente = "El agente arranca solo al entrar a Windows (o ábrelo con «Time Tracker - agente» del menú Inicio)."
+        print(f"Listo: sesión de {cfg.get('email') or session.uid} guardada. {siguiente}")
+        return
+
+    instancia = tomar_instancia()
+    if instancia is None:
+        if args.login:
+            print("Sesión guardada. El agente que ya está corriendo la tomará en menos de un minuto.")
+            return
+        salir_con_aviso("Ya hay un agente del Time Tracker corriendo en este equipo.")
+    receptor = abrir_receptor_o_avisar()
 
     agent = Agent(session, Queue(), cfg, user)
-    start_tray(agent)
-    agent.run()
+    agent.online = conectado
+    if session.necesita_login:
+        agent.aviso_sesion()
+    bandeja = Bandeja(agent)
+    bandeja.iniciar()
+    try:
+        agent.run()
+    finally:
+        liberar_al_salir(bandeja, receptor, instancia)
 
 
 if __name__ == "__main__":
