@@ -14,6 +14,7 @@ import { clientsService } from '../clients/clientsService'
 import { projectsService } from '../projects/projectsService'
 import { tasksService } from '../tasks/tasksService'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
+import { useConfirm } from '../../hooks/useConfirm'
 import { Activity, Client, Project, SuggestionStatus, Task, TimeSuggestion, TrackedApp } from '../../models'
 import { ArrowRight, Check, ChevronRight, Pencil, Sparkles, Trash2, X } from 'lucide-react'
 import { EmptyState, Field, KpiCard, KpiGrid, SegmentedControl } from '../../components/ui'
@@ -109,6 +110,7 @@ export default function SuggestionsPage() {
 
 function SuggestionCard({ s, lists, base, onNotice }: { s: TimeSuggestion; lists: Lists; base: string; onNotice: (n: Notice | null) => void }) {
   const [mode, setMode] = useState<'view' | 'edit' | 'reject'>('view')
+  const { confirm, dialog } = useConfirm()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -145,7 +147,7 @@ function SuggestionCard({ s, lists, base, onNotice }: { s: TimeSuggestion; lists
 
   // ---------- aprobar y rechazar (HU-65) ----------
   const approve = async () => {
-    if (!s.clientId && !window.confirm('Esta sugerencia no tiene cliente. ¿Aprobarla como trabajo interno, sin cliente?')) return
+    if (!s.clientId && !(await confirm({ title: '¿Aprobar sin cliente?', message: 'Esta sugerencia no tiene cliente. Se registrará como trabajo interno.', confirmLabel: 'Aprobar' }))) return
     setBusy(true); setError(null)
     try {
       await approveSuggestion(s.id)
@@ -164,13 +166,14 @@ function SuggestionCard({ s, lists, base, onNotice }: { s: TimeSuggestion; lists
 
   // Eliminar deshace la sugerencia: sus actividades vuelven a estar disponibles en el historial.
   const remove = async () => {
-    if (window.confirm('¿Eliminar esta sugerencia? Sus actividades volverán a estar disponibles en el historial.')) {
+    if (await confirm({ title: '¿Eliminar esta sugerencia?', message: 'Sus actividades volverán a estar disponibles en el historial.', confirmLabel: 'Eliminar', danger: true })) {
       await timeSuggestionsService.remove(s.id)
     }
   }
 
   return (
     <article className="overflow-hidden rounded-[10px] border border-solid border-border bg-surface">
+      {dialog}
       <header className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5">
         <div className="grid gap-1">
           <span className="flex flex-wrap items-center gap-2">

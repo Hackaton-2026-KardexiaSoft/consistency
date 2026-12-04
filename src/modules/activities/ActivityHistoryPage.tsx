@@ -9,6 +9,7 @@ import { dayRange, fmtDur, fmtTime, todayStr } from './format'
 import { timeSuggestionsService } from '../suggestions/timeSuggestionsService'
 import { buildSuggestion, groupActivities, totalSeconds, MIN_BLOCK_SECONDS } from '../suggestions/groupActivities'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
+import { useConfirm } from '../../hooks/useConfirm'
 import { Activity, TimeSuggestion, TrackedApp } from '../../models'
 import { ArrowRight, Globe, Sparkles, Trash2 } from 'lucide-react'
 import { EmptyState, Field, FilterBar, KpiCard, KpiGrid, SectionCard } from '../../components/ui'
@@ -23,6 +24,7 @@ export default function ActivityHistoryPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ text: string; link?: boolean } | null>(null)
+  const { confirm, dialog } = useConfirm()
 
   useEffect(() => trackedAppsService.subscribe(setApps), [])
 
@@ -69,12 +71,17 @@ export default function ActivityHistoryPage() {
   }, [rows, apps])
   const maxSeconds = Math.max(1, ...byApp.map((r) => r.seconds))
 
-  const toggle = (id: string) => setSelected((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const toggle = (id: string) => setSelected((prev) => {
+    const n = new Set(prev)
+    if (n.has(id)) n.delete(id)
+    else n.add(id)
+    return n
+  })
   const allSelected = selectable.length > 0 && selected.size === selectable.length
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(selectable.map((r) => r.id)))
 
   const removeSelected = async () => {
-    if (!window.confirm(`¿Eliminar ${selected.size} actividad(es)? Esta acción no se puede deshacer.`)) return
+    if (!(await confirm({ title: `¿Eliminar ${selected.size} actividad(es)?`, message: 'Esta acción no se puede deshacer.', confirmLabel: 'Eliminar', danger: true }))) return
     setBusy(true)
     try { await Promise.all([...selected].map((id) => activitiesService.remove(id))) } finally { setBusy(false) }
   }
@@ -125,6 +132,7 @@ export default function ActivityHistoryPage() {
 
   return (
     <div className="min-w-0">
+      {dialog}
       <PageHeader
         eyebrow="Captura automática"
         title="Historial de actividades"

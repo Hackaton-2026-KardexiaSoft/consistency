@@ -4,6 +4,7 @@ import { where } from 'firebase/firestore'
 import { clientsService } from '../clients/clientsService'
 import { clientRatesService } from './ratesService'
 import { useAuth } from '../../hooks/useAuth'
+import { useConfirm } from '../../hooks/useConfirm'
 import { formatMoney, toDateStr, validateRatePeriod } from '../../services/billing'
 import { Client, ClientRate } from '../../models'
 import { Plus, ReceiptText, Trash2 } from 'lucide-react'
@@ -18,6 +19,7 @@ export default function RatesPage() {
   const [form, setForm] = useState({ validFrom: '', validTo: '', hourlyRate: '' })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const { confirm, dialog } = useConfirm()
 
   useEffect(() => clientsService.subscribe(setClients), [])
   useEffect(() => {
@@ -48,7 +50,7 @@ export default function RatesPage() {
   }
 
   const handleDelete = async (r: ClientRate) => {
-    if (!window.confirm(`¿Eliminar la tarifa de ${formatMoney(r.hourlyRate)}/h (${r.validFrom} → ${r.validTo || 'sin fin'})?`)) return
+    if (!(await confirm({ title: '¿Eliminar esta tarifa?', message: `${formatMoney(r.hourlyRate)} por hora, del ${r.validFrom} al ${r.validTo || 'sin fecha de fin'}.`, confirmLabel: 'Eliminar', danger: true }))) return
     try { await clientRatesService.remove(r.id) } catch { setError('No se pudo eliminar la tarifa.') }
   }
 
@@ -56,6 +58,7 @@ export default function RatesPage() {
 
   return (
     <div className="mx-auto min-w-0 max-w-[1000px]">
+      {dialog}
       <PageHeader eyebrow="Administración" title="Tarifas por cliente" description="Precio por hora que se cobra a cada cliente. El cobro estimado usa la tarifa vigente en la fecha en que se trabajó." />
 
       <FilterBar label="Cliente">

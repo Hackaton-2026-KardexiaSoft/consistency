@@ -2,19 +2,11 @@ import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useState } from 'react'
 import { trackedAppsService } from './trackedAppsService'
 import { useAuth } from '../../hooks/useAuth'
+import { useConfirm } from '../../hooks/useConfirm'
 import { TrackedApp } from '../../models'
+import { isValidDomain, normalizeDomain } from '../../services/domains'
 import { Globe, Info, Plus, Power, Trash2 } from 'lucide-react'
 import { EmptyState, Field } from '../../components/ui'
-
-// "https://www.Mail.Google.com/inbox?x=1" -> "mail.google.com"
-export function normalizeDomain(input: string): string {
-  return input.trim().toLowerCase()
-    .replace(/^[a-z]+:\/\//, '')
-    .split(/[/?#]/)[0]
-    .replace(/:\d+$/, '')
-    .replace(/^www\./, '')
-}
-const DOMAIN_RE = /^([a-z0-9-]+\.)+[a-z]{2,}$/
 
 // Atajos para no escribir los dominios más comunes.
 const SUGGESTIONS = [
@@ -34,20 +26,21 @@ export default function TrackedAppsPage() {
   const [loading, setLoading] = useState(true)
   const [form, setForm] = useState({ name: '', domain: '' })
   const [error, setError] = useState<string | null>(null)
+  const { confirm, dialog } = useConfirm()
 
   useEffect(() => trackedAppsService.subscribe((items) => { setApps(items); setLoading(false) }), [])
 
   const add = async (name: string, rawDomain: string) => {
     setError(null)
     const domain = normalizeDomain(rawDomain)
-    if (!DOMAIN_RE.test(domain)) return setError('Escribe un dominio válido, por ejemplo mail.google.com')
+    if (!isValidDomain(domain)) return setError('Escribe un dominio válido, por ejemplo mail.google.com')
     if (apps.some((a) => normalizeDomain(a.domain) === domain)) return setError('Esa aplicación ya está en la lista.')
     await trackedAppsService.create({ name: name.trim() || domain, domain, active: true, createdAt: Date.now(), createdBy: profile?.id ?? '' })
     setForm({ name: '', domain: '' })
   }
 
   const remove = async (a: TrackedApp) => {
-    if (window.confirm(`¿Quitar "${a.name}" de la lista? Dejará de registrarse en todos los equipos.`)) await trackedAppsService.remove(a.id)
+    if (await confirm({ title: `¿Quitar «${a.name}» de la lista?`, message: 'Dejará de registrarse en todos los equipos.', confirmLabel: 'Quitar', danger: true })) await trackedAppsService.remove(a.id)
   }
 
   const sorted = [...apps].sort((a, b) => a.name.localeCompare(b.name))
@@ -55,6 +48,7 @@ export default function TrackedAppsPage() {
 
   return (
     <div className="mx-auto min-w-0 max-w-[1000px]">
+      {dialog}
       <PageHeader eyebrow="Administración" title="Aplicaciones a registrar" description="Lea Memory solo registra la actividad de tu equipo cuando entra a las aplicaciones de esta lista." />
 
       <div className="alert alert-info flex items-start gap-2.5">
