@@ -265,11 +265,26 @@ def cuadro(texto: str) -> None:
         pass
 
 
+_avisos_abiertos: list[threading.Thread] = []
+
+
 def avisar(texto: str) -> None:
     """Aviso para el colaborador: en consola se imprime; con pythonw además se muestra un cuadro."""
     print(texto)
     if SIN_CONSOLA:
-        threading.Thread(target=cuadro, args=(texto,), daemon=True).start()
+        hilo = threading.Thread(target=cuadro, args=(texto,), name="aviso", daemon=True)
+        hilo.start()
+        _avisos_abiertos.append(hilo)
+
+
+def esperar_avisos() -> None:
+    """Espera a que el colaborador cierre los cuadros que siguen en pantalla.
+
+    Con pythonw, un aviso mostrado justo antes de salir («tu usuario está inactivo», «la sesión
+    se cerró») desaparecía al instante porque el proceso terminaba y se llevaba al hilo del cuadro.
+    """
+    while _avisos_abiertos:
+        _avisos_abiertos.pop().join()
 
 
 def salir_con_aviso(texto: str) -> None:
@@ -1036,6 +1051,17 @@ def abrir_receptor_o_avisar() -> HTTPServer | None:
         return None
     threading.Thread(target=servidor.serve_forever, name="receptor", daemon=True).start()
     return servidor
+
+
+def liberar_al_salir(bandeja, receptor: HTTPServer | None, instancia) -> None:
+    """Quita el ícono, suelta el puerto y el mutex y después deja en pantalla los avisos abiertos:
+    mientras el colaborador lee el motivo, el agente ya se puede volver a abrir."""
+    bandeja.cerrar()
+    if receptor is not None:
+        receptor.shutdown()
+        receptor.server_close()
+    soltar_instancia(instancia)
+    esperar_avisos()
 
 
 # ---------------------------------------------------------------- agente
@@ -1827,12 +1853,13 @@ def ejecutar(args: argparse.Namespace) -> None:
         print(f"Listo: sesión de {cfg.get('email') or session.uid} guardada. {siguiente}")
         return
 
-    if tomar_instancia() is None:
+    instancia = tomar_instancia()
+    if instancia is None:
         if args.login:
             print("Sesión guardada. El agente que ya está corriendo la tomará en menos de un minuto.")
             return
         salir_con_aviso("Ya hay un agente del Time Tracker corriendo en este equipo.")
-    abrir_receptor_o_avisar()
+    receptor = abrir_receptor_o_avisar()
 
     agent = Agent(session, Queue(), cfg, user)
     agent.online = conectado
@@ -1843,7 +1870,7 @@ def ejecutar(args: argparse.Namespace) -> None:
     try:
         agent.run()
     finally:
-        bandeja.cerrar()
+        liberar_al_salir(bandeja, receptor, instancia)
 
 
 if __name__ == "__main__":

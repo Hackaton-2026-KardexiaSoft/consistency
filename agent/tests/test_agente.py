@@ -1298,6 +1298,45 @@ def test_puerto_ocupado_por_otro_programa_captura_sin_urls(monkeypatch, capsys):
     assert "lo está usando otro programa" in capsys.readouterr().out
 
 
+def test_con_pythonw_el_ultimo_aviso_queda_en_pantalla_hasta_cerrarlo(monkeypatch):
+    """El cuadro del motivo («usuario inactivo») ya no se cierra solo al terminar el proceso, y
+    mientras sigue abierto el puerto y el mutex ya están libres para otro agente."""
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    monkeypatch.setattr(af, "NOMBRE_MUTEX", rf"Local\TimeTrackerAgent-prueba-aviso-{os.getpid()}")
+    monkeypatch.setattr(af, "SIN_CONSOLA", True)
+    cerrado = threading.Event()
+    mostrados = []
+    monkeypatch.setattr(af, "cuadro", lambda texto: (mostrados.append(texto), cerrado.wait(5)))
+    instancia = af.tomar_instancia()
+    receptor = af.abrir_receptor_o_avisar()
+    assert instancia is not None and receptor is not None
+
+    class BandejaFalsa:
+        cerrada = False
+
+        def cerrar(self):
+            self.cerrada = True
+
+    bandeja = BandejaFalsa()
+    af.avisar("El agente deja de capturar: usuario inactivo (RF-CAP-08).")
+    salida = threading.Thread(target=af.liberar_al_salir, args=(bandeja, receptor, instancia))
+    salida.start()
+    try:
+        otro, limite = None, time.monotonic() + 5
+        while otro is None and time.monotonic() < limite:  # shutdown() tarda hasta medio segundo
+            otro = af.abrir_receptor() if af.agente_corriendo() is False else None
+            time.sleep(0.05)
+        assert otro is not None  # el puerto y el mutex ya están libres...
+        otro.server_close()
+        assert salida.is_alive()  # ...pero el proceso sigue esperando al colaborador
+        assert bandeja.cerrada and mostrados == ["El agente deja de capturar: usuario inactivo (RF-CAP-08)."]
+    finally:
+        cerrado.set()
+        salida.join(5)
+    assert not salida.is_alive() and af._avisos_abiertos == []
+
+
 def test_receptor_solo_acepta_extensiones(monkeypatch):
     puerto = puerto_libre()
     monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
