@@ -65,7 +65,7 @@ La app abre en http://localhost:5173. La configuración de Firebase va en `.env`
 1. Mes simulado: margen por cliente de menor a mayor, cliente con margen negativo, cliente sin iguala e iguala sugerida.
 2. Mes actual: solo aparecen las horas que el coordinador aprobó.
 3. Pestañas por servicio, planeado contra real y extras por cobrar; exportar a Excel o CSV y el reporte de evidencia por cliente.
-4. *Monitor en vivo*: los equipos con agente, su última sincronización y los eventos que esperan en la cola de la PC (solo metadatos de ventana, sin capturas).
+4. *Monitor en vivo*: los equipos con agente, su última sincronización, la aplicación activa y los eventos que esperan en la cola de la PC (sin títulos, URLs ni capturas).
 5. Privacidad (RNF-10): en *Configuración del tracker* la tarjeta de retención muestra que los eventos crudos se borran a los 90 días y que los bloques aprobados se conservan.
 6. *Sincronizar con el proveedor* → **Horas aprobadas**: elige el mes simulado, revisa la vista previa y envía; el acuse del proveedor queda en la bitácora. Si reenvías, todo sale como duplicado.
 
@@ -103,7 +103,9 @@ En la PC de cada colaborador:
 powershell -ExecutionPolicy Bypass -File .\agent\instalar.ps1
 ```
 
-Para las URLs y títulos de pestaña, carga la extensión en `brave://extensions` → *Modo de desarrollador* → *Cargar descomprimida* → carpeta `agent\extension`. Si ya estaba cargada, pulsa ↻ en su tarjeta para pasar a la versión 1.2.
+Para las URLs y títulos de pestaña, carga la extensión en `brave://extensions` → *Modo de desarrollador* → *Cargar descomprimida* → carpeta `agent\extension`. Si ya estaba cargada, pulsa ↻ en su tarjeta para pasar a la versión 1.3 **antes** de darle el permiso para ventanas privadas (*Detalles* → permitir en incógnito): así el agente reconoce esas ventanas y no las registra.
+
+Si una escritura se rechaza, el agente aparta ese evento (se borra a los 7 días) y sigue con los demás; la bandeja del agente lo avisa en ámbar. El latido pide la hora del servidor, así que un reloj de PC desviado no marca el equipo como sin conexión.
 
 ## 7. Seguridad y privacidad
 
@@ -120,10 +122,9 @@ No hay backend: las reglas de Firestore (`firestore.rules`, bloque *TIME TRACKER
 - El coordinador puede leer *Costo por nivel* y ve el costo de los bloques que aprueba, porque el costo se congela en su navegador. Ocultarlo requiere congelarlo en un servidor (Cloud Function).
 - El contador puede leer el costo congelado de sus propios bloques aprobados (la pantalla no lo muestra).
 - Las reglas aprendidas y las órdenes de trabajo las leen todos los usuarios activos.
-- Las exclusiones de aplicaciones y dominios las aplica el agente, no las reglas.
+- Las exclusiones de aplicaciones y dominios las aplica el agente, no las reglas (si el agente no puede cargarlas, solo registra el nombre de la aplicación).
 - El consentimiento del agente se guarda en la PC y se copia al equipo en cada latido; no hay un registro inmutable en el servidor.
 - El agente usa la sesión completa de la persona (no hay token por equipo sin un backend); la guarda cifrada con DPAPI en `%APPDATA%\TimeTrackerAgent`. Conviene instalarlo solo con cuentas de contador.
-- El monitor en vivo muestra la ventana activa de cada equipo; el ERS no pide esa vista, así que conviene avisarlo en el aviso de privacidad.
 
 ## 8. Fuera del alcance de esta versión
 
