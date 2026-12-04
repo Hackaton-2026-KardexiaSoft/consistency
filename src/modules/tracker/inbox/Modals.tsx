@@ -280,7 +280,7 @@ export function RuleModal({
         </label>
         <label>
           Texto
-          <input value={pattern} onChange={(e) => setPattern(e.target.value)} />
+          <input value={pattern} maxLength={200} onChange={(e) => setPattern(e.target.value)} />
         </label>
         {block.tools[0] && <p className="muted">Herramienta principal: {block.tools[0].app} · {block.tools[0].title}</p>}
       </div>

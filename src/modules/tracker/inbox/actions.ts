@@ -133,6 +133,8 @@ export async function createManual(
 export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string, clientId: string, process: ProcessKey | ''): Promise<void> {
   const p = pattern.trim().toLowerCase()
   if (p.length < 3) throw new Error('El patrón debe tener al menos 3 caracteres.')
+  if (p.length > 200) throw new Error('El patrón puede tener hasta 200 caracteres.')
+  if (!clientId) throw new Error('Asigna un cliente al bloque antes de guardar la regla.')
   const rule: Omit<ClassificationRule, 'id'> = {
     kind,
     pattern: p,
