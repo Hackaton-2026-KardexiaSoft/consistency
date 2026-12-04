@@ -905,7 +905,8 @@ class Agent:
         excluidos = [i for i, d in pending if d.get("kind") != "IDLE" and self.excluded(d.get("app", ""), d.get("url", ""))]
         if excluidos:
             self.q.drop(excluidos)
-            pending = [(i, d) for i, d in pending if i not in set(excluidos)]
+            fuera = set(excluidos)
+            pending = [(i, d) for i, d in pending if i not in fuera]
         ajenos = [i for i, d in pending if d.get("userId") != self.s.uid]
         if ajenos:
             # Un solo evento de otra cuenta hace que Firestore rechace todo el lote (isMine).
