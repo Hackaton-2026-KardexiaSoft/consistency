@@ -506,6 +506,21 @@ def test_pausa_privada_no_registra_y_no_cuenta_como_inactividad(agente, monkeypa
     assert all(d["end"] <= T0 + MIN + 5 * SEG or d["start"] >= reanuda for d in e.eventos())
 
 
+def test_pausa_desde_la_bandeja_tampoco_cuenta_como_inactividad(agente, monkeypatch):
+    """La bandeja solo pide la pausa; sample() hace la transición (cierra y mueve el ancla)."""
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    assert agente.alternar_pausa() is True  # clic en «Pausa privada»
+    e.muestrear(20 * MIN, entrada=False)
+    assert agente.paused and agente.segment is None
+    assert agente.alternar_pausa() is False
+    e.muestrear(5 * SEG, entrada=False)
+    reanuda = e.now
+    assert agente.segment["kind"] == "IDLE" and agente.segment["start"] >= reanuda
+    e.cerrar()
+    assert all(d["end"] <= T0 + MIN + 5 * SEG or d["start"] >= reanuda for d in e.eventos())
+
+
 # ------------------------------------------------------------------ formato (contrato con la web)
 def test_formato_del_evento_e_id_deviceid_start(agente, monkeypatch):
     monkeypatch.setattr(af.socket, "gethostname", lambda: "PC-CONTA")

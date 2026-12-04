@@ -735,6 +735,7 @@ class Agent:
         self.ancla = 0  # ningún tramo IDLE empieza antes de este instante (arranque, fin de pausa, IDLE anterior)
         self.ultima_muestra: int | None = None
         self.paused = False
+        self.tray_pause = False  # pausa privada pedida desde la bandeja; sample() hace el cambio
         self.online = True
         self.current = {"app": "", "title": "", "url": "", "idle": False}
         self.detener = threading.Event()
@@ -763,6 +764,15 @@ class Agent:
                 "cola cifrada; para enviarlos, inicia sesión otra vez con «Time Tracker - iniciar sesión» "
                 "(o: python agente_firestore.py --login)."
             )
+
+    def alternar_pausa(self) -> bool:
+        """Pausa privada desde la bandeja (RF-CAP-06). Solo se pide: sample() hace el cambio.
+
+        sample() cierra el tramo al pausar y, al reanudar, mueve el ancla para que la pausa no
+        cuente como inactividad. Si aquí se cambiara self.paused, sample() no vería la transición.
+        """
+        self.tray_pause = not self.tray_pause
+        return self.tray_pause
 
     def desactivar(self, motivo: str) -> None:
         if not self.inactivo:
@@ -879,7 +889,7 @@ class Agent:
     def sample(self, now: int | None = None) -> None:
         now = int(time.time() * 1000) if now is None else now
         self.revisar_salto(now)
-        paused = getattr(self, "tray_pause", False) or PAUSE_FILE.exists()
+        paused = self.tray_pause or PAUSE_FILE.exists()
         if paused != self.paused:
             print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
             if not paused:
@@ -1032,7 +1042,7 @@ class Agent:
         try:
             while not self.detener.is_set():
                 self.sample()
-                time.sleep(SAMPLE_SECONDS)
+                self.detener.wait(SAMPLE_SECONDS)  # «Salir» en la bandeja no espera la siguiente muestra
         except KeyboardInterrupt:
             pass
         finally:
@@ -1066,16 +1076,15 @@ def start_tray(agent: Agent) -> None:
         return img
 
     def toggle(icon, _item):
-        agent.tray_pause = not getattr(agent, "tray_pause", False)
-        agent.paused = agent.tray_pause
-        icon.icon = icon_image("#9ca3af" if agent.paused else "#059669")
-        icon.title = "Time Tracker: en pausa" if agent.paused else "Time Tracker: capturando"
+        agent.alternar_pausa()
+        icon.icon = icon_image("#9ca3af" if agent.tray_pause else "#059669")
+        icon.title = "Time Tracker: en pausa" if agent.tray_pause else "Time Tracker: capturando"
 
     icon = pystray.Icon(
         "time-tracker",
         icon_image("#059669"),
         "Time Tracker: capturando",
-        menu=pystray.Menu(pystray.MenuItem("Pausa privada", toggle, checked=lambda _i: getattr(agent, "tray_pause", False))),
+        menu=pystray.Menu(pystray.MenuItem("Pausa privada", toggle, checked=lambda _i: agent.tray_pause)),
     )
     threading.Thread(target=icon.run, daemon=True).start()
 
