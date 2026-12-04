@@ -114,7 +114,7 @@ def read_env_file() -> dict:
             for line in candidate.read_text(encoding="utf-8").splitlines():
                 if "=" in line and not line.strip().startswith("#"):
                     k, v = line.split("=", 1)
-                    env[k.strip()] = v.strip()
+                    env[k.strip()] = v.strip().strip('"').strip("'")
             break
     return env
 
@@ -156,9 +156,10 @@ def load_config() -> dict:
     if en_texto_plano:
         actualizar_config({"refreshToken": cfg["refreshToken"]})  # config viejo: se cifra el token
     env = read_env_file()
-    cfg.setdefault("apiKey", env.get("VITE_FIREBASE_API_KEY", ""))
-    cfg.setdefault("projectId", env.get("VITE_FIREBASE_PROJECT_ID", ""))
-    cfg.setdefault("deviceId", f"{socket.gethostname()}-{getpass.getuser()}".lower().replace(" ", "-"))
+    # Un valor vacío en config.json no tapa al .env.
+    cfg["apiKey"] = cfg.get("apiKey") or env.get("VITE_FIREBASE_API_KEY", "")
+    cfg["projectId"] = cfg.get("projectId") or env.get("VITE_FIREBASE_PROJECT_ID", "")
+    cfg["deviceId"] = cfg.get("deviceId") or f"{socket.gethostname()}-{getpass.getuser()}".lower().replace(" ", "-")
     if os.environ.get("FIRESTORE_EMULATOR_HOST"):
         cfg["projectId"] = os.environ.get("GCLOUD_PROJECT", "demo-contability-test")
         cfg["apiKey"] = cfg["apiKey"] or "emulador"
