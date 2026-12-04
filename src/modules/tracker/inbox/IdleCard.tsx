@@ -9,6 +9,7 @@ interface Props {
   period: IdlePeriod
   clients: Client[]
   locked: boolean
+  hasConfirmed: boolean // el día tiene bloques confirmados: cambiar la inactividad puede reabrirlos
   onSave: (data: { reason: IdleReason; reasonNote: string; evidence: Evidence | null; resolution: Exclude<IdleResolution, 'PENDING'>; clientId: string; process: ProcessKey | '' }) => Promise<void>
 }
 
@@ -20,7 +21,7 @@ function defaultResolution(reason: IdleReason | ''): Exclude<IdleResolution, 'PE
   return 'KEEP'
 }
 
-export default function IdleCard({ period, clients, locked, onSave }: Props) {
+export default function IdleCard({ period, clients, locked, hasConfirmed, onSave }: Props) {
   const done = period.resolution !== 'PENDING' && !!period.reason
   const [editing, setEditing] = useState(!done)
   const [reason, setReason] = useState<IdleReason | ''>(period.reason)
@@ -136,6 +137,7 @@ export default function IdleCard({ period, clients, locked, onSave }: Props) {
         </div>
       )}
       {outside && !evidence && <div className="muted" style={{ fontSize: '.78rem', marginTop: '.3rem' }}>Sin evidencia, la salida queda marcada para revisión del coordinador (RN-20).</div>}
+      {hasConfirmed && !locked && <div className="muted" style={{ fontSize: '.78rem', marginTop: '.3rem' }}>Cambiar la inactividad regresa a Pendiente los bloques que toque.</div>}
       {error && (
         <div className="overdue" role="alert" style={{ marginTop: '.4rem' }}>
           {error}

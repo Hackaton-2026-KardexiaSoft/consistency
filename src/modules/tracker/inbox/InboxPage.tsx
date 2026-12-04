@@ -112,6 +112,7 @@ export default function InboxPage() {
   const total = live.reduce((s, b) => s + b.minutes, 0)
   const confirmed = live.filter((b) => b.status === 'CONFIRMED' || b.status === 'APPROVED').reduce((s, b) => s + b.minutes, 0)
   const toReview = live.filter((b) => ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status))
+  const hasConfirmed = live.some((b) => b.status === 'CONFIRMED')
   const blockers = dayBlockers(toReview, idle)
   const otherPendingDays = [
     ...new Set([
@@ -238,7 +239,7 @@ export default function InboxPage() {
             <span className="muted">Toda inactividad de {trackerParams.idleThresholdMin} min o más necesita motivo (RN-19).</span>
           </div>
           {idle.map((p) => (
-            <IdleCard key={p.id} period={p} clients={clients} locked={locked} onSave={(d) => act.resolveIdle(profile, p, d, blocks)} />
+            <IdleCard key={p.id} period={p} clients={clients} locked={locked} hasConfirmed={hasConfirmed} onSave={(d) => act.resolveIdle(profile, p, d, blocks)} />
           ))}
         </>
       )}

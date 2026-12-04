@@ -352,7 +352,8 @@ export interface IdleResolutionPlan {
 // Qué pasa con los bloques al resolver (o volver a resolver) una inactividad.
 // Volver a guardar con el mismo efecto (por ejemplo, para adjuntar la evidencia después) no toca bloques.
 // Si el efecto cambia, primero se descuenta la inactividad del bloque que hoy la contiene (aunque se haya
-// fusionado) y luego se aplica el nuevo; cada bloque se escribe una sola vez. Los aprobados no se tocan.
+// fusionado) y luego se aplica el nuevo; cada bloque se escribe una sola vez. Un bloque confirmado que
+// cambia regresa a revisión en esa misma escritura; los aprobados no se tocan.
 export function planIdleResolution(period: IdlePeriod, choice: IdleChoice, dayBlocks: TrackerBlock[], now = Date.now()): IdleResolutionPlan {
   const plan: IdleResolutionPlan = { update: [], remove: null, create: null, blockId: period.blockId }
   const sameEffect =
@@ -362,7 +363,11 @@ export function planIdleResolution(period: IdlePeriod, choice: IdleChoice, dayBl
 
   const live = new Map(dayBlocks.map((b) => [b.id, b]))
   const writes = new Map<string, Partial<TrackerBlock>>()
-  const write = (b: TrackerBlock, data: Partial<TrackerBlock>) => writes.set(b.id, { ...writes.get(b.id), ...data })
+  const write = (b: TrackerBlock, data: Partial<TrackerBlock>) => {
+    const next = { ...writes.get(b.id), ...data }
+    if (b.status === 'CONFIRMED') next.status = b.clientId ? 'PENDING' : 'UNCLASSIFIED'
+    writes.set(b.id, next)
+  }
 
   const holder = period.blockId ? live.get(period.blockId) : undefined
   if (holder && holder.status !== 'APPROVED' && (period.resolution === 'KEEP' || period.resolution === 'ACTIVITY')) {

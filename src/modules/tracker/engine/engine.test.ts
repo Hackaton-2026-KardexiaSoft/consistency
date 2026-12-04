@@ -313,6 +313,21 @@ describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
     expect(planIdleResolution(activity, choice('DISCARD', { reason: 'PERSONAL' }), [A, { ...M, minutes: 60 }]).remove?.id).toBe('M')
   })
 
+  it('un bloque confirmado que cambia regresa a revisión; los aprobados no se tocan (#10)', () => {
+    // Registrada como actividad y confirmada; luego se cambia a mantener sobre otro bloque confirmado.
+    const activity = idle({ reason: 'SALIDA_CLIENTE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    const plan = planIdleResolution(activity, choice('KEEP'), [{ ...A, status: 'CONFIRMED' }, { ...M, status: 'CONFIRMED' }, B])
+    expect(plan.remove?.id).toBe('M')
+    expect(plan.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad', status: 'PENDING' } }])
+    // Quitar lo mantenido de un bloque confirmado también lo reabre.
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    const discard = choice('DISCARD', { reason: 'PERSONAL' })
+    expect(planIdleResolution(kept, discard, [{ ...A, minutes: 85, status: 'CONFIRMED' }]).update).toEqual([{ id: 'A', data: { minutes: 10, status: 'PENDING' } }])
+    // Un bloque aprobado no se descuenta ni recibe la inactividad.
+    expect(planIdleResolution(kept, discard, [{ ...A, minutes: 85, status: 'APPROVED' }]).update).toEqual([])
+    expect(() => planIdleResolution(idle(), choice('KEEP'), [{ ...A, status: 'APPROVED' }, B])).toThrow(/No hay una actividad anterior/)
+  })
+
   it('dividir deja en el bloque la inactividad que contiene y reparte lo medido por tiempo de pantalla (#9)', () => {
     const kept = idle({ resolution: 'KEEP', blockId: 'A' })
     const activity = idle({ id: 'u1_tramite', reason: 'TRAMITE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
