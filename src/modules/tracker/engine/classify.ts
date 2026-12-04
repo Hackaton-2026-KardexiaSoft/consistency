@@ -4,9 +4,10 @@ import type { Client } from '../../../models'
 import type { ClassificationRule, DetectionLevel, ProcessKey, TrackerEvent, WorkOrder } from '../types'
 
 export interface ClassifyContext {
+  userId: string // dueño de los eventos: la orden planeada que se propone es la suya (RF-CLA-04)
   clients: Client[]
   rules: ClassificationRule[]
-  orders: WorkOrder[] // órdenes del usuario (para Trabajo en servidor)
+  orders: WorkOrder[] // órdenes del usuario y sin asignar (para Trabajo en servidor)
   inheritWindowMin: number
   excludedApps?: string[]
   excludedDomains?: string[]
@@ -167,11 +168,15 @@ export function classifyClient(
   return { clientId: '', detection: 'NONE' }
 }
 
-// Orden planeada que se propone para Trabajo en servidor (RF-CLA-04, HU-26).
-export function plannedOrderFor(dateKey: string, orders: WorkOrder[]): WorkOrder | undefined {
-  return orders
-    .filter((o) => o.status !== 'DONE' && o.dueDate >= dateKey)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0]
+// Orden planeada que se propone para Trabajo en servidor (RF-CLA-04, HU-26): la del propio usuario,
+// abierta, del mes de la fecha y sin vencer. Las sin asignar solo cuentan si no tiene ninguna;
+// las de otra persona, nunca. Empate: la que vence antes y luego el id.
+export function plannedOrderFor(dateKey: string, orders: WorkOrder[], userId: string): WorkOrder | undefined {
+  const month = dateKey.slice(0, 7)
+  const open = orders.filter((o) => o.status !== 'DONE' && o.dueDate >= dateKey && o.period.slice(0, 7) === month)
+  const mine = open.filter((o) => o.assignedUserId === userId)
+  const pool = mine.length ? mine : open.filter((o) => !o.assignedUserId)
+  return [...pool].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id))[0]
 }
 
 // Orden del periodo que corresponde a cliente + proceso.
@@ -195,7 +200,7 @@ export function classifyEvents(events: TrackerEvent[], ctx: ClassifyContext): Cl
   const out: ClassifiedEvent[] = sorted.map((ev) => {
     const process = classifyProcess(ev, ctx.rules)
     if (ev.kind === 'SERVER') {
-      const order = plannedOrderFor(ev.date, ctx.orders)
+      const order = plannedOrderFor(ev.date, ctx.orders, ctx.userId)
       return order
         ? { ...ev, clientId: order.clientId, process, orderId: order.id, detection: 'ORDER' as DetectionLevel }
         : { ...ev, clientId: '', process, orderId: '', detection: 'NONE' as DetectionLevel }

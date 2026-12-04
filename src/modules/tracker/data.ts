@@ -390,6 +390,7 @@ export async function processDay(
   const fresh = events.filter((e) => !used.has(e.id))
 
   const classified = classifyEvents(fresh, {
+    userId,
     clients: ctx.clients,
     rules: ctx.rules.filter((r) => r.active),
     orders: ctx.orders.filter((o) => !o.assignedUserId || o.assignedUserId === userId),

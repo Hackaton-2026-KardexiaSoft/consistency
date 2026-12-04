@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
 import type { ClassificationRule, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
-import { classifyClient, classifyEvents, classifyProcess, isExcluded } from './classify'
+import { classifyClient, classifyEvents, classifyProcess, isExcluded, plannedOrderFor } from './classify'
 import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, planIdlePeriods, splitMinutes } from './consolidate'
 import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
@@ -82,15 +82,44 @@ describe('clasificación', () => {
       ev({ start: T0 + 1200000, durationSec: 180, app: 'WhatsApp.exe', title: 'WhatsApp' }),
       ev({ start: T0 + 1380000, durationSec: 900, title: 'Esperanza polizas.xlsx' }),
     ]
-    const out = classifyEvents(events, { clients, rules: [], orders: [], inheritWindowMin: 5 })
+    const out = classifyEvents(events, { userId: 'u1', clients, rules: [], orders: [], inheritWindowMin: 5 })
     expect(out[1].clientId).toBe('A')
     expect(out[1].detection).toBe('INHERIT')
   })
 
   it('propone la orden planeada para Trabajo en servidor (HU-26)', () => {
     const order = { id: 'o1', clientId: 'B', process: 'NOMINAS', dueDate: '2026-12-15', status: 'ASSIGNED', period: '2026-12-Q1' } as WorkOrder
-    const out = classifyEvents([ev({ kind: 'SERVER', app: 'mstsc.exe', title: 'Escritorio remoto' })], { clients, rules: [], orders: [order], inheritWindowMin: 5 })
+    const out = classifyEvents([ev({ kind: 'SERVER', app: 'mstsc.exe', title: 'Escritorio remoto' })], { userId: 'u1', clients, rules: [], orders: [order], inheritWindowMin: 5 })
     expect(out[0]).toMatchObject({ clientId: 'B', orderId: 'o1', detection: 'ORDER' })
+  })
+
+  it('el trabajo en servidor toma la orden planeada del propio contador (RF-CLA-04)', () => {
+    const order = (id: string, extra: Partial<WorkOrder>) =>
+      ({ id, clientId: id.split('_')[0], process: 'CONTABILIDAD', period: '2026-12', dueDate: '2026-12-03', status: 'ASSIGNED', assignedUserId: '', ...extra }) as WorkOrder
+    const sinAsignar = order('cli1_CONTA_ELECT_2026-12', { status: 'GENERATED' })
+    const propia = order('cli4_CONTA_ELECT_2026-12', { assignedUserId: 'u1' })
+    const deOtro = order('cli0_CONTA_ELECT_2026-12', { assignedUserId: 'u2' })
+    // La propia gana aunque la sin asignar de otro cliente vence igual y va antes por id.
+    expect(plannedOrderFor('2026-12-03', [sinAsignar, propia, deOtro], 'u1')?.id).toBe(propia.id)
+    // Sin órdenes propias se usa la sin asignar; la de otra persona nunca.
+    expect(plannedOrderFor('2026-12-03', [sinAsignar, deOtro], 'u1')?.id).toBe(sinAsignar.id)
+    expect(plannedOrderFor('2026-12-03', [deOtro], 'u1')).toBeUndefined()
+    // Empate por vencimiento y luego por id; las concluidas no cuentan.
+    const otraPropia = order('cli3_NOMINA_2026-12-Q1', { assignedUserId: 'u1', period: '2026-12-Q1', dueDate: '2026-12-15' })
+    const concluida = order('cli0_CONTA_MES_2026-12', { assignedUserId: 'u1', status: 'DONE' })
+    expect(plannedOrderFor('2026-12-03', [otraPropia, concluida, propia, order('cli9_IVA_2026-12', { assignedUserId: 'u1' })], 'u1')?.id).toBe(propia.id)
+    const srv = ev({ kind: 'SERVER', app: 'mstsc.exe', title: 'SRV-CONTA - Conexión a Escritorio remoto' })
+    const out = classifyEvents([srv], { userId: 'u1', clients, rules: [], orders: [sinAsignar, propia], inheritWindowMin: 5 })
+    expect(out[0]).toMatchObject({ clientId: 'cli4', orderId: propia.id, detection: 'ORDER' })
+  })
+
+  it('un día de octubre no toma órdenes de diciembre (RF-CLA-04)', () => {
+    const dic = { id: 'cli4_CONTA_ELECT_2026-12', clientId: 'cli4', period: '2026-12', dueDate: '2026-12-03', status: 'ASSIGNED', assignedUserId: 'u1' } as WorkOrder
+    expect(plannedOrderFor('2026-10-29', [dic], 'u1')).toBeUndefined()
+    const oct = { ...dic, id: 'cli4_CONTA_MES_2026-10', period: '2026-10', dueDate: '2026-10-30' }
+    expect(plannedOrderFor('2026-10-29', [dic, oct], 'u1')?.id).toBe(oct.id)
+    // Vencida en el mismo mes: ya no se propone.
+    expect(plannedOrderFor('2026-10-31', [dic, oct], 'u1')).toBeUndefined()
   })
 
   it('descarta apps y dominios excluidos (RN-08)', () => {
@@ -107,7 +136,7 @@ describe('englobe', () => {
       ev({ start: T0 + 3600000, durationSec: 900, title: 'Esperanza polizas.xlsx' }),
       ev({ start: T0 + 7200000, durationSec: 300, title: 'Documento sin cliente' }),
     ]
-    const cls = classifyEvents(events, { clients, rules: [], orders: [], inheritWindowMin: 5 })
+    const cls = classifyEvents(events, { userId: 'u1', clients, rules: [], orders: [], inheritWindowMin: 5 })
     const blocks = consolidate(cls, 'u1')
     const a = blocks.find((b) => b.clientId === 'A')!
     expect(a.minutes).toBe(25)
