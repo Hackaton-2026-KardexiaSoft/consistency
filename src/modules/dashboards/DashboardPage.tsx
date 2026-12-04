@@ -1,194 +1,469 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowRight, CalendarDays, Printer } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { addDays, format } from 'date-fns'
 import { where } from 'firebase/firestore'
-import { useAuth } from '../../hooks/useAuth'
+import { homeRouteForRole, useAuth } from '../../hooks/useAuth'
 import { tasksService } from '../tasks/tasksService'
-import { isOverdue } from '../tasks/TasksPage'
-import { projectsService } from '../projects/projectsService'
+import { isOverdue, PRIORITY_LABEL } from '../tasks/taskLabels'
 import { clientsService } from '../clients/clientsService'
-import { obligationsService, obligationSemaphore } from '../obligations/obligationsService'
-import { timeEntriesService } from '../timeTracker/timeTrackerService'
+import { projectsService } from '../projects/projectsService'
+import {
+  isObligationDueBy, obligationAgendaCutoff, obligationsService, OBLIGATION_AGENDA_DAYS,
+} from '../obligations/obligationsService'
+import { obligationTone, TONE_ORDER, type ObligationTone } from '../obligations/obligationTone'
+import { useSemaphoreSettings } from '../calendar/semaphoreSettings'
+import { startOfWeek, timeEntriesService, WEEKLY_GOAL_SECONDS } from '../timeTracker/timeTrackerService'
 import { clientRatesService } from '../billing/ratesService'
 import { useUsers } from '../users/useUsers'
 import { entryLevel, estimatedCharge, unpricedSeconds, formatCompactMoney, formatHours } from '../../services/billing'
-import { currentMonthValue, entryDate, inRange, monthOptions, monthRange } from '../../services/period'
-import { Client, ClientRate, Obligation, Project, Task, TimeEntry } from '../../models'
+import { currentMonthValue, entryDate, inRange, monthOptions, monthRange, MONTH_NAMES } from '../../services/period'
+import { StatusBadge } from '../../components/StatusBadge'
+import { KpiCard } from '../../components/ui'
+import { TONE_STYLE, TONE_SWATCH } from '../../components/statusTone'
+import type { Client, ClientRate, Obligation, Project, Task, TaskPriority, TimeEntry } from '../../models'
 
-function StatCard({ label, value, sub, highlight }: { label: string; value: React.ReactNode; sub?: string; highlight?: boolean }) {
-  return (
-    <div className={'stat-card' + (highlight ? ' highlight' : '')}>
-      <span className="stat-label">{label}</span>
-      <span className="stat-value">{value}</span>
-      {sub && <span className="stat-sub">{sub}</span>}
-    </div>
-  )
+const TIMELINE_DAYS = 15
+const DAILY_GOAL_HOURS = WEEKLY_GOAL_SECONDS / 3600 / 5
+const WEEKDAYS = ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE']
+const PRIORITY_TONE: Record<TaskPriority, string> = {
+  HIGH: 'font-semibold text-danger-ink',
+  MEDIUM: 'font-semibold text-warning-ink',
+  LOW: 'text-muted',
 }
 
 function Bars({ rows }: { rows: { key: string; name: string; seconds: number }[] }) {
-  const max = Math.max(1, ...rows.map((r) => r.seconds))
-  if (rows.length === 0) return <p className="module-note">Sin horas registradas en el periodo.</p>
+  const max = Math.max(1, ...rows.map(r => r.seconds))
+  if (rows.length === 0) return <p className="m-0 text-sm text-muted">Sin horas registradas en el periodo.</p>
   return (
-    <>
-      {rows.map((r) => (
-        <div className="bar-row" key={r.key}>
-          <span className="bar-label">{r.name}</span>
-          <div className="bar-track"><div className="bar-fill" style={{ width: `${(r.seconds / max) * 100}%` }} /></div>
-          <span className="bar-value">{formatHours(r.seconds)}</span>
-        </div>
+    <ul className="m-0 grid list-none gap-3 p-0">
+      {rows.map(r => (
+        <li key={r.key} className="grid grid-cols-[minmax(4.5rem,1fr)_minmax(1rem,1.8fr)_auto] items-center gap-2 text-sm">
+          <span className="truncate" title={r.name}>{r.name}</span>
+          <div aria-hidden="true" className="h-2 overflow-hidden rounded-sm bg-subtle">
+            <div className="h-full rounded-sm bg-action" style={{ width: `${(r.seconds / max) * 100}%` }} />
+          </div>
+          <span className="text-right font-mono text-[0.8rem] text-muted tabular-nums">{formatHours(r.seconds)}</span>
+        </li>
       ))}
-    </>
+    </ul>
   )
 }
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+function dateParts(value: string) {
+  const [, m, d] = value.split('-')
+  return { day: d ?? '—', month: (MONTH_NAMES[Number(m) - 1] ?? '').slice(0, 3).toUpperCase() }
+}
+
+const quietLink = 'inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg text-sm font-semibold text-action no-underline hover:underline'
 
 export default function DashboardPage() {
   const { profile } = useAuth()
   const users = useUsers()
-  const [tasks, setTasks] = useState<Task[]>([])
-  const [projects, setProjects] = useState<Project[]>([])
+  const { settings } = useSemaphoreSettings()
+  const [tasks, setTasks] = useState<Task[] | null>(null)
   const [clients, setClients] = useState<Client[]>([])
-  const [obligations, setObligations] = useState<Obligation[]>([])
-  const [entries, setEntries] = useState<TimeEntry[]>([])
-  const [rates, setRates] = useState<ClientRate[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
+  const [obligations, setObligations] = useState<Obligation[] | null>(null)
+  const [entries, setEntries] = useState<TimeEntry[] | null>(null)
+  const [rates, setRates] = useState<ClientRate[] | null>(null)
+  const [loadError, setLoadError] = useState(false)
 
   const [period, setPeriod] = useState(currentMonthValue())
   const [employee, setEmployee] = useState('')
   const [clientId, setClientId] = useState('')
 
   const isOperator = profile?.role === 'OPERATOR'
+  const userId = profile?.id
 
   useEffect(() => {
-    const u1 = tasksService.subscribe(setTasks)
-    const u2 = projectsService.subscribe(setProjects)
-    const u3 = clientsService.subscribe(setClients)
-    const u4 = obligationsService.subscribe(setObligations)
-    return () => { u1(); u2(); u3(); u4() }
+    const fail = () => setLoadError(true)
+    const stops = [
+      tasksService.subscribe(setTasks, [], fail),
+      clientsService.subscribe(setClients, [], fail),
+      projectsService.subscribe(setProjects, [], fail),
+      obligationsService.subscribe(setObligations, [], fail),
+    ]
+    return () => stops.forEach(stop => stop())
   }, [])
 
-  // El Operador solo ve sus propios registros de tiempo (reglas de Firestore).
   useEffect(() => {
-    if (!profile) return
-    return timeEntriesService.subscribe(setEntries, isOperator ? [where('userId', '==', profile.id)] : [])
-  }, [profile, isOperator])
+    if (!userId) return
+    const filters = isOperator ? [where('userId', '==', userId)] : []
+    return timeEntriesService.subscribe(setEntries, filters, () => setLoadError(true))
+  }, [userId, isOperator])
 
-  // Las tarifas (HU-48) las leen Supervisor/Admin; el Operador no ve cobros.
   useEffect(() => {
-    if (!profile || isOperator) return
-    return clientRatesService.subscribe(setRates)
-  }, [profile, isOperator])
+    if (!userId || isOperator) return
+    return clientRatesService.subscribe(setRates, [], () => setLoadError(true))
+  }, [userId, isOperator])
 
-  const clientOfProject = useMemo(() => new Map(projects.map((p) => [p.id, p.clientId])), [projects])
-
-  const pick = (offset: number) => {
-    const range = monthRange(period, offset)
-    return entries
-      .filter((e) => e.status === 'STOPPED' && inRange(entryDate(e), range))
-      .filter((e) => !clientId || e.clientId === clientId)
-      .filter((e) => !employee || e.userId === employee)
-  }
-  const current = useMemo(() => pick(0), [entries, period, clientId, employee]) // eslint-disable-line react-hooks/exhaustive-deps
-  const previous = useMemo(() => pick(-1), [entries, period, clientId, employee]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { current, totalSeconds, previousSeconds } = useMemo(() => {
+    const filtered = (entries ?? []).filter(e =>
+      e.status === 'STOPPED' && (!clientId || e.clientId === clientId) && (!employee || e.userId === employee)
+    )
+    const currentRange = monthRange(period)
+    const previousRange = monthRange(period, -1)
+    const current = filtered.filter(e => inRange(entryDate(e), currentRange))
+    const previous = filtered.filter(e => inRange(entryDate(e), previousRange))
+    return {
+      current,
+      totalSeconds: current.reduce((sum, e) => sum + e.duration, 0),
+      previousSeconds: previous.reduce((sum, e) => sum + e.duration, 0),
+    }
+  }, [entries, period, clientId, employee])
 
   if (!profile) return null
 
-  const totalSeconds = current.reduce((s, e) => s + e.duration, 0)
-  const prevSeconds = previous.reduce((s, e) => s + e.duration, 0)
-  const delta = prevSeconds > 0 ? Math.round(((totalSeconds - prevSeconds) / prevSeconds) * 100) : null
-
-  const scopedTasks = tasks
-    .filter((t) => !isOperator || t.assignedUserId === profile.id)
-    .filter((t) => !employee || t.assignedUserId === employee)
-    .filter((t) => !clientId || clientOfProject.get(t.projectId) === clientId)
-  const active = scopedTasks.filter((t) => t.status !== 'COMPLETED')
-  const overdue = scopedTasks.filter(isOverdue)
-  const soon = active.filter((t) => {
-    if (!t.dueDate || isOverdue(t)) return false
-    const days = (new Date(t.dueDate + 'T23:59:59').getTime() - Date.now()) / 86400000
-    return days <= 3
-  })
-
-  const group = (keyOf: (e: TimeEntry) => string, nameOf: (k: string) => string) => {
-    const m = new Map<string, number>()
-    current.forEach((e) => m.set(keyOf(e), (m.get(keyOf(e)) ?? 0) + e.duration))
-    return [...m.entries()].map(([key, seconds]) => ({ key, name: nameOf(key), seconds })).sort((a, b) => b.seconds - a.seconds).slice(0, 5)
+  const base = homeRouteForRole(profile.role)
+  const today = new Date()
+  const todayKey = format(today, 'yyyy-MM-dd')
+  const monthKey = todayKey.slice(0, 7)
+  const weekStart = startOfWeek(today)
+  const cutoff = obligationAgendaCutoff(today)
+  const dateHeading = today.toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  const clientName = (id: string) => clients.find(c => c.id === id)?.name ?? 'Cliente por identificar'
+  const userName = (id: string) => users.find(u => u.id === id)?.name ?? 'Sin responsable'
+  const taskClient = (t: Task) => {
+    const project = projects.find(p => p.id === t.projectId)
+    return project ? clientName(project.clientId) : '—'
   }
-  const byEmployee = group((e) => e.userId, (k) => users.find((u) => u.id === k)?.name ?? '—')
-  const byClient = group((e) => e.clientId, (k) => (k ? clients.find((c) => c.id === k)?.name ?? '—' : 'Sin cliente'))
 
-  const unpriced = unpricedSeconds(current, rates)
-  const adminSeconds = current.filter((e) => entryLevel(e, users) === 'ADMIN').reduce((s, e) => s + e.duration, 0)
+  // ----- Tareas -----
+  const active = (tasks ?? []).filter(t => t.status !== 'COMPLETED' && (!isOperator || t.assignedUserId === userId))
+  const overdue = active.filter(isOverdue)
+  const inProgress = active.filter(t => t.status === 'IN_PROGRESS').length
+  const highOverdue = overdue.filter(t => t.priority === 'HIGH').length
+  const priorityRank: Record<TaskPriority, number> = { HIGH: 0, MEDIUM: 1, LOW: 2 }
+  const taskQueue = [...active].sort((a, b) =>
+    Number(isOverdue(b)) - Number(isOverdue(a)) ||
+    (a.dueDate || '9999').localeCompare(b.dueDate || '9999') ||
+    priorityRank[a.priority] - priorityRank[b.priority]
+  )
+
+  // ----- Obligaciones -----
+  const mine = (obligations ?? []).filter(o => !isOperator || o.assignedUserId === userId)
+  const pending = mine.filter(o => o.status !== 'DONE')
+  const agenda = pending.filter(o => isObligationDueBy(o, cutoff)).sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+  const lateCount = pending.filter(o => obligationTone(o, settings, todayKey) === 'late').length
+  const timeline = Array.from({ length: TIMELINE_DAYS }, (_, i) => {
+    const date = addDays(today, i)
+    const key = format(date, 'yyyy-MM-dd')
+    return { key, day: date.getDate(), count: pending.filter(o => o.dueDate === key).length, today: i === 0 }
+  })
+  const timelineMax = Math.max(1, ...timeline.map(d => d.count))
+  const peak = timeline.reduce((best, d) => (d.count > best.count ? d : best), timeline[0])
+  const nextDeadline = pending.filter(o => o.dueDate >= todayKey).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0]
+  const daysToNext = nextDeadline
+    ? Math.round((new Date(nextDeadline.dueDate + 'T00:00:00').getTime() - new Date(todayKey + 'T00:00:00').getTime()) / 86400000)
+    : null
+
+  const monthObligations = mine.filter(o => o.dueDate?.startsWith(monthKey))
+  const toneCount = TONE_ORDER.reduce((acc, tone) => {
+    acc[tone] = monthObligations.filter(o => obligationTone(o, settings, todayKey) === tone).length
+    return acc
+  }, {} as Record<ObligationTone, number>)
+  const monthTotal = monthObligations.length
+  const pct = (n: number) => (monthTotal ? Math.round((n / monthTotal) * 100) : 0)
+
+  // ----- Horas de la semana -----
+  const myWeek = (entries ?? []).filter(e => e.userId === userId && e.status === 'STOPPED' && entryDate(e) >= weekStart)
+  const registeredThisWeek = myWeek.reduce((sum, e) => sum + e.duration, 0)
+  const remaining = Math.max(0, WEEKLY_GOAL_SECONDS - registeredThisWeek)
+  const weekHours = WEEKDAYS.map((label, i) => {
+    const start = weekStart + i * 86400000
+    const seconds = myWeek.filter(e => inRange(entryDate(e), [start, start + 86400000])).reduce((s, e) => s + e.duration, 0)
+    return { label, hours: seconds / 3600, today: format(new Date(start), 'yyyy-MM-dd') === todayKey }
+  })
+  const weekScale = Math.max(DAILY_GOAL_HOURS * 1.25, ...weekHours.map(d => d.hours))
+  const weekPct = Math.min(100, Math.round((registeredThisWeek / WEEKLY_GOAL_SECONDS) * 100))
+
+  // ----- Resumen del periodo (supervisión) -----
+  const delta = previousSeconds > 0 ? Math.round(((totalSeconds - previousSeconds) / previousSeconds) * 100) : null
+  const group = (keyOf: (e: TimeEntry) => string, nameOf: (key: string) => string) => {
+    const totals = new Map<string, number>()
+    current.forEach(e => totals.set(keyOf(e), (totals.get(keyOf(e)) ?? 0) + e.duration))
+    return [...totals.entries()].map(([key, seconds]) => ({ key, name: nameOf(key), seconds }))
+      .sort((a, b) => b.seconds - a.seconds).slice(0, 5)
+  }
+  const byEmployee = group(e => e.userId, key => users.find(user => user.id === key)?.name ?? '—')
+  const byClient = group(e => e.clientId, key => key ? clients.find(client => client.id === key)?.name ?? '—' : 'Sin cliente')
+  const adminSeconds = current.filter(e => entryLevel(e, users) === 'ADMIN').reduce((sum, e) => sum + e.duration, 0)
   const adminPct = totalSeconds > 0 ? Math.round((adminSeconds / totalSeconds) * 100) : 0
-
-  const upcoming = obligations
-    .filter((o) => o.status !== 'DONE' && (!clientId || o.clientId === clientId))
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
-    .slice(0, 6)
+  const staffPct = totalSeconds > 0 ? 100 - adminPct : 0
+  const unpriced = rates ? unpricedSeconds(current, rates) : 0
+  const pendingText = loadError ? 'Datos no disponibles.' : 'Cargando…'
 
   return (
-    <div className="module-page">
-      <h1>{isOperator ? 'Mi panel' : 'Panel de control'}</h1>
-      <p className="page-subtitle">Hola, {profile.name}</p>
-
-      <div className="toolbar">
-        <select value={period} onChange={(e) => setPeriod(e.target.value)}>
-          {monthOptions().map((m) => <option key={m.value} value={m.value}>Periodo: {m.label}</option>)}
-        </select>
-        {!isOperator && (
-          <select value={employee} onChange={(e) => setEmployee(e.target.value)}>
-            <option value="">Empleado: Todos</option>
-            {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-          </select>
-        )}
-        <select value={clientId} onChange={(e) => setClientId(e.target.value)}>
-          <option value="">Cliente: Todos</option>
-          {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <button className="btn push-right no-print" onClick={() => window.print()}>Generar PDF</button>
-      </div>
-
-      <div className="stats-grid">
-        <StatCard label="Horas totales" value={formatHours(totalSeconds)} sub={delta === null ? 'Sin datos del mes anterior' : `${delta >= 0 ? '+' : ''}${delta}% vs. mes anterior`} />
-        <StatCard label="Tareas activas" value={active.length} sub={`${soon.length} próximas a vencer`} />
-        <StatCard label="Tareas vencidas" value={overdue.length} sub="requieren atención" />
-        {!isOperator && <StatCard highlight label="Cobro estimado" value={formatCompactMoney(estimatedCharge(current, rates))} sub={unpriced > 0 ? `${formatHours(unpriced)} sin tarifa definida` : 'según tarifa vigente por cliente'} />}
-      </div>
-
-      {!isOperator && (
-        <div className="dashboard-columns">
-          <div className="card"><h2>Tiempo por empleado <small>horas del periodo</small></h2><Bars rows={byEmployee} /></div>
-          <div className="card"><h2>Tiempo por cliente <small>horas del periodo</small></h2><Bars rows={byClient} /></div>
+    <div className="mx-auto min-w-0 max-w-[1240px] space-y-6">
+      <header className="page-heading mb-0">
+        <div className="grid min-w-0 gap-1.5">
+          <p className="eyebrow"><time dateTime={todayKey}>{dateHeading}</time></p>
+          <h1 className="m-0">{isOperator ? 'Mi panel' : 'Panel del despacho'}</h1>
+          <p className="m-0">
+            {daysToNext === null
+              ? `Hola, ${profile.name}. No hay vencimientos fiscales pendientes.`
+              : daysToNext === 0
+                ? <>Hola, {profile.name}. Hay vencimientos fiscales <strong className="font-mono text-ink">hoy</strong>.</>
+                : <>Hola, {profile.name}. Faltan <strong className="font-mono text-ink">{daysToNext} {daysToNext === 1 ? 'día' : 'días'}</strong> para el próximo vencimiento fiscal.</>}
+          </p>
         </div>
-      )}
-      {isOperator && (
-        <div className="card" style={{ marginBottom: '1.1rem' }}><h2>Tiempo por cliente <small>horas del periodo</small></h2><Bars rows={byClient} /></div>
-      )}
+        <div className="flex flex-wrap gap-2 print:hidden">
+          <button type="button" onClick={() => window.print()} className="btn btn-ghost">
+            <Printer size={16} strokeWidth={1.75} aria-hidden="true" /> Generar PDF
+          </button>
+          <Link to={`${base}/calendar`} className="btn no-underline">
+            <CalendarDays size={16} strokeWidth={1.75} aria-hidden="true" /> Ver calendario
+          </Link>
+        </div>
+      </header>
 
-      {!isOperator && (
-        <div className="card" style={{ marginBottom: '1.1rem' }}>
-          <h2>Distribución del tiempo <small>administradores vs. contadores</small></h2>
-          <div className="stack-bar"><div className="seg-a" style={{ width: `${adminPct}%` }} /><div className="seg-b" style={{ width: `${totalSeconds > 0 ? 100 - adminPct : 100}%` }} /></div>
-          <div className="legend">
-            <span><i style={{ background: 'var(--accent)' }} />Administradores · {adminPct}%</span>
-            <span><i style={{ background: '#dfe4ee' }} />Contadores · {totalSeconds > 0 ? 100 - adminPct : 0}%</span>
+      {loadError && <p role="alert" className="alert alert-error">Algunos datos del panel no se pudieron cargar.</p>}
+
+      <section aria-label="Indicadores" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-4">
+        <KpiCard
+          to={`${base}/tasks?estado=vencidas`}
+          label="Tareas vencidas"
+          value={tasks ? pad2(overdue.length) : '—'}
+          detail={highOverdue ? `${highOverdue} de prioridad alta` : 'Tareas activas fuera de plazo'}
+          tag={overdue.length ? 'Atender hoy' : undefined}
+          urgent={overdue.length > 0}
+        />
+        <KpiCard
+          to={`${base}/obligations?agenda=1`}
+          label="Vencimientos fiscales"
+          value={obligations ? pad2(agenda.length) : '—'}
+          detail={lateCount ? `${lateCount} atrasadas · próximos ${OBLIGATION_AGENDA_DAYS} días` : `En los próximos ${OBLIGATION_AGENDA_DAYS} días`}
+          urgent={lateCount > 0}
+        />
+        <KpiCard
+          to={`${base}/time-tracker`}
+          label="Tiempo por registrar"
+          value={entries ? <>{(remaining / 3600).toFixed(1)}<span className="text-lg text-muted"> h</span></> : '—'}
+          detail={`${formatHours(registeredThisWeek)} de ${WEEKLY_GOAL_SECONDS / 3600} h semanales`}
+        >
+          <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-sm bg-subtle">
+            <span className="block h-full bg-action" style={{ width: `${weekPct}%` }} />
+          </span>
+        </KpiCard>
+        <KpiCard
+          to={`${base}/tasks?estado=activas`}
+          label="Tareas activas"
+          value={tasks ? pad2(active.length) : '—'}
+          detail={`${inProgress} en progreso · ${active.length - inProgress} pendientes`}
+        />
+      </section>
+
+      <div className="flex flex-wrap items-start gap-4">
+        <section aria-labelledby="linea-vencimientos" className="card grid min-w-0 flex-[2_1_520px] gap-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="linea-vencimientos" className="m-0">Línea de vencimientos</h2>
+            <span className="text-sm text-muted">
+              {lateCount > 0 && <span className="mr-2 font-semibold text-danger-ink">{lateCount} atrasadas ·</span>}
+              Próximos {TIMELINE_DAYS} días
+            </span>
           </div>
-        </div>
-      )}
-
-      <div className="card">
-        <h2>Obligaciones próximas</h2>
-        {upcoming.length === 0 ? <p className="module-note">Sin obligaciones próximas.</p> : (
-          <table className="report-table">
-            <tbody>
-              {upcoming.map((o) => (
-                <tr key={o.id}>
-                  <td style={{ width: 24 }}><span className={'semaphore ' + obligationSemaphore(o.dueDate, o.status)} /></td>
-                  <td>{o.name}</td>
-                  <td className="muted">{clients.find((c) => c.id === o.clientId)?.name ?? '—'}</td>
-                  <td className="muted">{o.dueDate}</td>
-                </tr>
+          <div
+            role="img"
+            aria-label={`Vencimientos por día en los próximos ${TIMELINE_DAYS} días${peak.count ? `; el día con más carga es el ${peak.day} con ${peak.count}` : ''}`}
+            className="grid"
+          >
+            <div className="grid h-[120px] grid-cols-[repeat(15,minmax(0,1fr))] items-end gap-1 border-0 border-b border-solid border-border pb-1.5">
+              {timeline.map(d => (
+                <div key={d.key} className="flex h-full flex-col items-center justify-end gap-1">
+                  {d.count > 0 && <span className="font-mono text-[0.7rem]">{d.count}</span>}
+                  <div
+                    className={`w-full rounded-t-[3px] ${d.count === 0 ? 'bg-subtle' : d.key === peak.key && d.count > 1 ? 'bg-brass' : d.today ? 'bg-action' : 'bg-info-mid'}`}
+                    style={{ height: d.count ? `${12 + (d.count / timelineMax) * 70}px` : '4px' }}
+                  />
+                </div>
               ))}
-            </tbody>
-          </table>
-        )}
+            </div>
+            <div className="mt-1.5 grid grid-cols-[repeat(15,minmax(0,1fr))] gap-1">
+              {timeline.map(d => (
+                <span key={d.key} className={`text-center font-mono text-[0.7rem] ${d.today ? 'rounded bg-action font-semibold text-white' : d.key === peak.key && d.count > 1 ? 'font-semibold text-brass-ink' : 'text-muted'}`}>{d.day}</span>
+              ))}
+            </div>
+          </div>
+          {agenda.length ? (
+            <ul className="m-0 list-none p-0">
+              {agenda.slice(0, 5).map(o => {
+                const { day, month } = dateParts(o.dueDate)
+                return (
+                  <li key={o.id} className="border-0 border-t border-solid border-subtle">
+                    <Link to={`${base}/obligations?obligacion=${encodeURIComponent(o.id)}`} className="flex min-h-14 flex-wrap items-center gap-x-4 gap-y-1 py-3 text-foreground no-underline hover:bg-canvas">
+                      <span className="grid w-[52px] shrink-0 rounded-md border border-solid border-border py-1 text-center font-mono">
+                        <span className="text-lg leading-tight font-semibold text-ink">{day}</span>
+                        <span className="text-[0.62rem] text-muted">{month}</span>
+                      </span>
+                      <span className="grid min-w-0 flex-[1_1_220px] gap-0.5">
+                        <span className="wrap-anywhere text-sm font-semibold">{o.name}</span>
+                        <span className="text-[0.82rem] text-muted">{clientName(o.clientId)}</span>
+                      </span>
+                      {!isOperator && <span className="w-32 truncate text-[0.82rem] text-muted">{userName(o.assignedUserId)}</span>}
+                      <StatusBadge tone={obligationTone(o, settings, todayKey)} />
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : <p className="m-0 text-sm text-muted">{obligations ? 'Sin obligaciones vencidas ni próximas.' : pendingText}</p>}
+          <Link to={`${base}/obligations?agenda=1`} className={quietLink}>Ver todas las obligaciones <ArrowRight size={15} aria-hidden="true" /></Link>
+        </section>
+
+        <div className="grid min-w-0 flex-[1_1_300px] gap-4">
+          <section aria-labelledby="semaforo-mes" className="card grid gap-4">
+            <div className="grid gap-1">
+              <h2 id="semaforo-mes" className="m-0">Semáforo de cumplimiento</h2>
+              <span className="text-sm text-muted">Obligaciones de {MONTH_NAMES[today.getMonth()].toLowerCase()} · {monthTotal} en total</span>
+            </div>
+            {monthTotal ? (
+              <>
+                <div
+                  role="img"
+                  aria-label={TONE_ORDER.map(t => `${pct(toneCount[t])}% ${TONE_STYLE[t].label.toLowerCase()}`).join(', ')}
+                  className="flex h-3.5 gap-0.5 overflow-hidden rounded"
+                >
+                  {TONE_ORDER.filter(t => toneCount[t]).map(t => <div key={t} className={TONE_SWATCH[t]} style={{ flex: toneCount[t] }} />)}
+                </div>
+                <ul className="m-0 grid list-none gap-2.5 p-0">
+                  {TONE_ORDER.map(t => (
+                    <li key={t} className="flex items-center gap-2.5 text-sm">
+                      <span aria-hidden="true" className={`size-3 rounded-[3px] ${TONE_SWATCH[t]}`} />
+                      <span className="flex-1">{TONE_STYLE[t].label}</span>
+                      <span className="font-mono font-semibold">{toneCount[t]}</span>
+                      <span className="w-10 text-right font-mono text-[0.8rem] text-muted">{pct(toneCount[t])}%</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : <p className="m-0 text-sm text-muted">{obligations ? 'Sin obligaciones con vencimiento este mes.' : pendingText}</p>}
+          </section>
+
+          <section aria-labelledby="horas-semana" className="card grid gap-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <h2 id="horas-semana" className="m-0">Horas de la semana</h2>
+              <span className="font-mono text-sm font-semibold">{(registeredThisWeek / 3600).toFixed(1)} / {WEEKLY_GOAL_SECONDS / 3600} h</span>
+            </div>
+            <div
+              role="img"
+              aria-label={weekHours.map(d => `${d.label} ${d.hours.toFixed(1)} h`).join(', ')}
+              className="relative grid h-[130px] grid-cols-5 items-end gap-3.5 border-0 border-b border-solid border-border"
+            >
+              <span aria-hidden="true" className="absolute inset-x-0 border-0 border-t border-dashed border-brass" style={{ bottom: `${(DAILY_GOAL_HOURS / weekScale) * 120}px` }} />
+              <span aria-hidden="true" className="absolute right-0 font-mono text-[0.62rem] text-brass-ink" style={{ bottom: `${(DAILY_GOAL_HOURS / weekScale) * 120 + 3}px` }}>META {DAILY_GOAL_HOURS} h</span>
+              {weekHours.map(d => (
+                <div key={d.label} className={`rounded-t ${d.today ? 'bg-action' : 'bg-info-line'}`} style={{ height: `${Math.max(2, (d.hours / weekScale) * 120)}px` }} />
+              ))}
+            </div>
+            <div className="grid grid-cols-5 gap-3.5">
+              {weekHours.map(d => <span key={d.label} className="text-center font-mono text-[0.68rem] text-muted">{d.label} · {d.hours.toFixed(1)}</span>)}
+            </div>
+          </section>
+        </div>
       </div>
+
+      <section aria-labelledby="tareas-prioritarias" className="card grid gap-3 pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="tareas-prioritarias" className="m-0">{isOperator ? 'Mis tareas prioritarias' : 'Tareas prioritarias'}</h2>
+          <Link to={`${base}/tasks?estado=activas`} className={quietLink}>Ver todas las tareas <ArrowRight size={15} aria-hidden="true" /></Link>
+        </div>
+        {taskQueue.length ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] border-collapse text-sm">
+              <thead>
+                <tr className="text-left text-[0.68rem] tracking-[0.07em] text-muted uppercase">
+                  <th className="border-0 border-b border-solid border-border px-3 py-2.5 font-semibold">Tarea</th>
+                  <th className="border-0 border-b border-solid border-border px-3 py-2.5 font-semibold">Cliente</th>
+                  {!isOperator && <th className="border-0 border-b border-solid border-border px-3 py-2.5 font-semibold">Responsable</th>}
+                  <th className="border-0 border-b border-solid border-border px-3 py-2.5 font-semibold">Prioridad</th>
+                  <th className="border-0 border-b border-solid border-border px-3 py-2.5 font-semibold">Vence</th>
+                  <th className="border-0 border-b border-solid border-border px-3 py-2.5 font-semibold">Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {taskQueue.slice(0, 6).map(t => {
+                  const late = isOverdue(t)
+                  const tone: ObligationTone = late ? 'late' : t.status === 'IN_PROGRESS' ? 'progress' : 'soon'
+                  const label = late ? 'Vencida' : t.status === 'IN_PROGRESS' ? 'En progreso' : 'Pendiente'
+                  return (
+                    <tr key={t.id} className="hover:bg-canvas">
+                      <td className="border-0 border-b border-solid border-subtle px-3 py-3 font-semibold">
+                        <Link to={`${base}/tasks/${t.id}`} className="text-foreground no-underline hover:underline">{t.title}</Link>
+                      </td>
+                      <td className="border-0 border-b border-solid border-subtle px-3 py-3 text-muted">{taskClient(t)}</td>
+                      {!isOperator && <td className="border-0 border-b border-solid border-subtle px-3 py-3 text-muted">{userName(t.assignedUserId)}</td>}
+                      <td className={`border-0 border-b border-solid border-subtle px-3 py-3 text-[0.82rem] ${PRIORITY_TONE[t.priority]}`}>{PRIORITY_LABEL[t.priority]}</td>
+                      <td className={`border-0 border-b border-solid border-subtle px-3 py-3 font-mono text-[0.82rem] ${late ? 'font-semibold text-danger-ink' : ''}`}>
+                        {t.dueDate ? (() => { const { day, month } = dateParts(t.dueDate); return `${day} ${month}` })() : 'Sin fecha'}
+                      </td>
+                      <td className="border-0 border-b border-solid border-subtle px-3 py-3"><StatusBadge tone={tone} label={label} /></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="m-0 text-sm text-muted">{tasks ? 'Sin tareas pendientes.' : pendingText}</p>}
+      </section>
+
+      <section aria-labelledby="resumen-panel" className="min-w-0 space-y-4 pt-2">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="grid gap-1">
+              <p className="eyebrow">Análisis</p>
+              <h2 id="resumen-panel" className="m-0 text-[1.45rem]">Resumen del periodo</h2>
+            </div>
+            <div className="flex flex-wrap items-end gap-3 print:hidden">
+              <label className="grid min-w-0 gap-1 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                Periodo
+                <select className="field min-h-10 min-w-0 normal-case" value={period} onChange={e => setPeriod(e.target.value)}>
+                  {monthOptions().map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                </select>
+              </label>
+              {!isOperator && <label className="grid min-w-0 gap-1 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                Empleado
+                <select className="field min-h-10 max-w-60 min-w-0 normal-case" value={employee} onChange={e => setEmployee(e.target.value)}>
+                  <option value="">Todos los empleados</option>
+                  {users.map(user => <option key={user.id} value={user.id}>{user.name}</option>)}
+                </select>
+              </label>}
+              <label className="grid min-w-0 gap-1 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                Cliente
+                <select className="field min-h-10 max-w-60 min-w-0 normal-case" value={clientId} onChange={e => setClientId(e.target.value)}>
+                  <option value="">Todos los clientes</option>
+                  {clients.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className={`grid min-w-0 gap-4 ${isOperator ? '' : 'md:grid-cols-2'}`}>
+            <KpiCard size="md" label="Horas totales" value={entries ? formatHours(totalSeconds) : '—'} detail={!entries ? pendingText : delta === null ? 'Sin datos del mes anterior' : `${delta >= 0 ? '+' : ''}${delta}% frente al mes anterior`} />
+            {!isOperator && <KpiCard size="md" label="Cobro estimado" value={entries && rates ? formatCompactMoney(estimatedCharge(current, rates)) : '—'} detail={!entries || !rates ? pendingText : unpriced > 0 ? `${formatHours(unpriced)} sin tarifa definida` : 'Según la tarifa vigente por cliente'} />}
+          </div>
+
+          <div className={`grid min-w-0 gap-4 ${isOperator ? '' : 'lg:grid-cols-2'}`}>
+            {!isOperator && <div className="card"><h3 className="mt-0 mb-3 font-display text-base font-semibold text-ink">Tiempo por empleado</h3>{entries ? <Bars rows={byEmployee} /> : <p className="m-0 text-sm text-muted">{pendingText}</p>}</div>}
+            <div className="card"><h3 className="mt-0 mb-3 font-display text-base font-semibold text-ink">Tiempo por cliente</h3>{entries ? <Bars rows={byClient} /> : <p className="m-0 text-sm text-muted">{pendingText}</p>}</div>
+          </div>
+
+          {!isOperator && <div className="card">
+            <h3 className="mt-0 mb-3 font-display text-base font-semibold text-ink">Distribución del tiempo</h3>
+            {totalSeconds > 0 ? (
+              <>
+                <div aria-hidden="true" className="flex h-3 gap-0.5 overflow-hidden rounded">
+                  <div className="bg-ink" style={{ width: `${adminPct}%` }} />
+                  <div className="bg-brass" style={{ width: `${staffPct}%` }} />
+                </div>
+                <div className="mt-3 flex flex-wrap gap-4 text-sm text-muted">
+                  <span className="inline-flex items-center gap-1.5"><i aria-hidden="true" className="size-2.5 rounded-sm bg-ink" />Administradores · <span className="font-mono">{adminPct}%</span></span>
+                  <span className="inline-flex items-center gap-1.5"><i aria-hidden="true" className="size-2.5 rounded-sm bg-brass" />Colaboradores · <span className="font-mono">{staffPct}%</span></span>
+                </div>
+              </>
+            ) : <p className="m-0 text-sm text-muted">{entries ? 'Sin horas para este periodo.' : pendingText}</p>}
+          </div>}
+        </section>
     </div>
   )
 }

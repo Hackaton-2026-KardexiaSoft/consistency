@@ -15,6 +15,7 @@ import ActivityHistoryPage from './modules/activities/ActivityHistoryPage'
 import CaptureSettingsPage from './modules/activities/CaptureSettingsPage'
 import SuggestionsPage from './modules/suggestions/SuggestionsPage'
 import ClientsPage from './modules/clients/ClientsPage'
+import ClientDossier from './modules/clients/ClientDossier'
 import ProjectsPage from './modules/projects/ProjectsPage'
 import ProjectDetailPage from './modules/projects/ProjectDetailPage'
 import TeamDashboardPage from './modules/dashboards/TeamDashboardPage'
@@ -42,7 +43,7 @@ function RootRedirect() {
   const { profile, loading } = useAuth()
 
   if (loading) {
-    return <div className="page-loading">Cargando…</div>
+    return <div className="flex h-screen items-center justify-center text-muted">Cargando…</div>
   }
 
   return <Navigate to={homeRouteForRole(profile?.role)} replace />
@@ -72,6 +73,7 @@ export default function App() {
             <Route path="kanban" element={<KanbanPage onlyMine />} />
             <Route path="tasks/:taskId" element={<TaskDetailPage />} />
             <Route path="time-tracker" element={<TimeTrackerPage />} />
+            <Route path="expedientes/:clientId?" element={<ClientDossier />} />
             <Route path="activities" element={<ActivityHistoryPage />} />
             <Route path="suggestions" element={<SuggestionsPage />} />
             <Route path="capture" element={<CaptureSettingsPage />} />
@@ -100,6 +102,7 @@ export default function App() {
             <Route path="planning" element={<PlanningPage />} />
             <Route path="monitor" element={<MonitorPage />} />
             <Route path="clients" element={<ClientsPage />} />
+            <Route path="expedientes/:clientId?" element={<ClientDossier />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/:projectId" element={<ProjectDetailPage />} />
             <Route path="team" element={<TeamDashboardPage />} />
@@ -144,6 +147,7 @@ export default function App() {
             <Route path="costs" element={<CostsPage />} />
             <Route path="tracked-apps" element={<TrackedAppsPage />} />
             <Route path="clients" element={<ClientsPage />} />
+            <Route path="expedientes/:clientId?" element={<ClientDossier />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/:projectId" element={<ProjectDetailPage />} />
             <Route path="team" element={<TeamDashboardPage />} />

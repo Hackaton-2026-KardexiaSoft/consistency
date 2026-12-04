@@ -18,16 +18,14 @@ export class ConfigErrorBoundary extends React.Component<{ children: React.React
   render() {
     if (this.state.error) {
       return (
-        <div style={{
-          minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: '#111827', color: 'white', fontFamily: 'system-ui, sans-serif', padding: '2rem',
-        }}>
-          <div style={{ maxWidth: 560, background: '#1f2937', padding: '2rem', borderRadius: 12 }}>
-            <h1 style={{ marginTop: 0, fontSize: '1.2rem', color: '#f87171' }}>No se pudo iniciar la aplicación</h1>
-            <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{this.state.error.message}</p>
-            <p style={{ color: '#9ca3af', fontSize: '.85rem' }}>Revisa también la consola del navegador (F12) para más detalle.</p>
+        <main className="grid min-h-dvh place-items-center bg-ink p-6 font-sans text-white">
+          <div role="alert" className="grid w-full max-w-[560px] gap-3 rounded-xl border border-solid border-white/10 bg-white/5 p-8">
+            <p className="m-0 font-mono text-xs font-semibold tracking-[0.12em] text-brass uppercase">Siscount</p>
+            <h1 className="m-0 font-display text-[1.5rem] text-white">No se pudo iniciar la aplicación</h1>
+            <p className="m-0 font-mono text-sm leading-relaxed whitespace-pre-wrap text-[#F3A6A0]">{this.state.error.message}</p>
+            <p className="m-0 text-sm text-nav-text">Revisa también la consola del navegador (F12) para más detalle.</p>
           </div>
-        </div>
+        </main>
       )
     }
     return this.props.children

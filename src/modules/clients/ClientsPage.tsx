@@ -1,5 +1,8 @@
 import { Link } from 'react-router-dom'
 import React, { useEffect, useMemo, useState } from 'react'
+import { ArrowUpRight, Building2, Download, Pencil, Plus, Search, User, UsersRound } from 'lucide-react'
+import { Avatar, EmptyState, Field, FilterBar, FormPanel, KpiCard, KpiGrid } from '../../components/ui'
+import { PageHeader } from '../../components/PageHeader'
 import { saveClientFile, downloadFiscalFile } from './fiscalFile'
 import { clientsService } from './clientsService'
 import { projectsService } from '../projects/projectsService'
@@ -93,85 +96,135 @@ export default function ClientsPage() {
     .filter((c) => typeFilter === 'ALL' || c.type === typeFilter)
     .filter((c) => c.name.toLowerCase().includes(search.toLowerCase()))
 
-  return (
-    <div className="module-page">
-      <h1>Clientes <span className="counter">({clients.length} / ~120 esperados)</span></h1>
-      <p className="page-subtitle">Cartera del despacho · horas y tareas por cliente</p>
+  const active = clients.filter(c => c.status === 'ACTIVE')
+  const totalHours = [...stats.values()].reduce((sum, st) => sum + st.seconds, 0)
+  const withoutFile = clients.filter(c => c.status === 'ACTIVE' && !c.hasFiscalFile).length
 
-      <div className="toolbar">
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | ClientStatus)}>
-          <option value="ALL">Estatus: Todos</option>
-          <option value="ACTIVE">Estatus: Activos</option>
-          <option value="PAUSED">Estatus: Pausa</option>
-          <option value="INACTIVE">Estatus: Inactivos</option>
-        </select>
-        <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'ALL' | ClientType)}>
-          <option value="ALL">Tipo: Todos</option>
-          <option value="PHYSICAL_PERSON">Persona física</option>
-          <option value="LEGAL_ENTITY">Persona moral</option>
-        </select>
-        <input placeholder="Buscar cliente…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        {canEdit && <button className="btn push-right" onClick={() => (showForm ? resetForm() : setShowForm(true))}>{showForm ? 'Cancelar' : '+ Nuevo cliente'}</button>}
-      </div>
+  return (
+    <div className="min-w-0">
+      <PageHeader
+        eyebrow="Despacho"
+        title="Clientes"
+        description="Cartera del despacho: expedientes, responsables y actividad del mes."
+        actions={canEdit && !showForm && (
+          <button type="button" className="btn" onClick={() => setShowForm(true)}><Plus size={16} aria-hidden="true" /> Nuevo cliente</button>
+        )}
+      />
+
+      <KpiGrid min={180}>
+        <KpiCard size="md" label="Clientes activos" value={active.length} detail={`${clients.length} en la cartera`} />
+        <KpiCard size="md" label="Personas morales" value={active.filter(c => c.type === 'LEGAL_ENTITY').length} detail={`${active.filter(c => c.type === 'PHYSICAL_PERSON').length} personas físicas`} />
+        <KpiCard size="md" label="Horas del mes" value={formatHours(totalHours)} detail="Registradas a clientes" />
+        {canEdit && <KpiCard size="md" label="Sin documento fiscal" value={withoutFile} urgent={withoutFile > 0} detail="Clientes activos" />}
+      </KpiGrid>
 
       {showForm && canEdit && (
-        <form className="inline-form form-grid" onSubmit={handleSubmit}>
-          <input placeholder="Nombre o razón social" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
-          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as ClientType })}>
-            {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          <input placeholder="Correo" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-          <input placeholder="Teléfono" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-          <label>Documento de régimen fiscal (PDF o Excel, máximo 900 KiB)
-            <input key={editingId || 'nuevo'} type="file" accept=".pdf,.xls,.xlsx" required={!editingId}
-              onChange={e => setFile(e.target.files?.[0] || null)} />
-          </label>
-          <label>Responsable
-            <select required value={form.responsibleUserId} onChange={e => setForm({ ...form, responsibleUserId: e.target.value })}>
+        <FormPanel
+          title={editingId ? 'Editar cliente' : 'Nuevo cliente'}
+          description="El documento de régimen fiscal es obligatorio para dar de alta un cliente."
+          onClose={saving ? undefined : resetForm}
+          onSubmit={handleSubmit}
+          footer={<>
+            <button type="button" className="btn btn-ghost" disabled={saving} onClick={resetForm}>Cancelar</button>
+            <button className="btn" disabled={saving} type="submit">{saving ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear cliente'}</button>
+          </>}
+        >
+          <Field label="Nombre o razón social" required className="col-span-full"><input className="field w-full" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
+          <Field label="Tipo de cliente">
+            <select className="field w-full" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as ClientType })}>
+              {Object.entries(TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </Field>
+          <Field label="Responsable" required>
+            <select className="field w-full" required value={form.responsibleUserId} onChange={e => setForm({ ...form, responsibleUserId: e.target.value })}>
               <option value="">Selecciona un responsable</option>
               {users.filter(u => u.active || u.id === form.responsibleUserId).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
-          </label>
-          <button disabled={saving} type="submit">{editingId ? 'Guardar cambios' : 'Crear cliente'}</button>
-        </form>
+          </Field>
+          <Field label="Correo"><input className="field w-full" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+          <Field label="Teléfono"><input className="field w-full font-mono" type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
+          <Field label="Documento de régimen fiscal" required={!editingId} className="col-span-full" hint="PDF o Excel, máximo 900 KiB.">
+            <input key={editingId || 'nuevo'} className="field w-full file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-subtle file:px-3 file:py-1.5 file:font-semibold file:text-ink" type="file" accept=".pdf,.xls,.xlsx" required={!editingId} onChange={e => setFile(e.target.files?.[0] || null)} />
+          </Field>
+        </FormPanel>
       )}
 
-      {error && <p role="alert">{error}</p>}
-      {loading ? <p>Cargando…</p> : (
-        <table className="data-table">
-          <thead>
-            <tr><th>Cliente</th><th>Contacto</th><th>Responsable</th><th>Última modificación</th><th className="num">Tareas activas</th><th className="num">Horas (mes)</th><th>Estatus</th><th></th></tr>
-          </thead>
-          <tbody>
-            {visible.length === 0 && <tr><td colSpan={8} className="muted">No hay clientes con estos filtros.</td></tr>}
-            {visible.map((c) => {
-              const st = stats.get(c.id)
-              return (
-                <tr key={c.id}>
-                  <td><strong>{c.name}</strong><br /><small className="muted">{TYPE_LABEL[c.type]}</small>{canEdit && c.taxRegime && <><br /><small>{c.taxRegime}</small></>}
-                    {canEdit && c.hasFiscalFile && <><br /><button type="button" onClick={() =>
-                      downloadFiscalFile(c.id).catch(() => setError('No se pudo descargar el documento fiscal.'))}>Descargar documento fiscal</button></>}
-                  </td>
-                  <td>{c.email || '—'}<br /><small className="muted">{c.phone}</small></td>
-                  <td>{users.find(u => u.id === c.responsibleUserId)?.name || c.responsibleUserId || 'Sin asignar'}</td>
-                  <td>{c.updatedAt ? new Date(c.updatedAt).toLocaleString('es-MX') : 'Sin fecha registrada'}</td>
-                  <td className="num">{st?.tasks ?? 0}</td>
-                  <td className="num">{formatHours(st?.seconds ?? 0)}</td>
-                  <td>
-                    {canEdit ? (
-                      <select className={'pill ' + STATUS_PILL[c.status]} value={c.status} onChange={(e) => clientsService.update(c.id, { status: e.target.value as ClientStatus, updatedAt: Date.now() }).catch(() => setError('No se pudo cambiar el estatus.'))}>
-                        {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                      </select>
-                    ) : (
-                      <span className={'pill ' + STATUS_PILL[c.status]}>{STATUS_LABEL[c.status]}</span>
-                    )}
-                  </td>
-                  <td className="row-actions"><Link to={`../expedientes/${c.id}`}>Expediente</Link> {canEdit && <button onClick={() => handleEdit(c)}>Editar</button>}</td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+      <FilterBar label="Filtros de clientes" actions={<span className="text-sm text-muted" role="status"><span className="font-mono font-semibold text-ink">{visible.length}</span> de {clients.length} clientes</span>}>
+        <Field label="Buscar" className="min-w-[14rem] grow sm:max-w-80">
+          <span className="relative block">
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+            <input type="search" className="field w-full pl-9" placeholder="Nombre o razón social…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </span>
+        </Field>
+        <Field label="Estatus">
+          <select className="field" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | ClientStatus)}>
+            <option value="ALL">Todos</option>
+            <option value="ACTIVE">Activos</option>
+            <option value="PAUSED">En pausa</option>
+            <option value="INACTIVE">Inactivos</option>
+          </select>
+        </Field>
+        <Field label="Tipo">
+          <select className="field" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as 'ALL' | ClientType)}>
+            <option value="ALL">Todos</option>
+            <option value="PHYSICAL_PERSON">Persona física</option>
+            <option value="LEGAL_ENTITY">Persona moral</option>
+          </select>
+        </Field>
+      </FilterBar>
+
+      {error && <p role="alert" className="alert alert-error">{error}</p>}
+      {loading ? <p role="status" className="text-muted">Cargando clientes…</p> : visible.length === 0 ? (
+        <EmptyState icon={UsersRound} title="No hay clientes con estos filtros">Prueba con otro estatus o tipo de cliente.</EmptyState>
+      ) : (
+        <div className="@container min-w-0">
+          <table className="data-table client-table" role="table" aria-label="Cartera de clientes">
+            <thead role="rowgroup">
+              <tr role="row"><th scope="col" role="columnheader">Cliente</th><th scope="col" role="columnheader">Contacto</th><th scope="col" role="columnheader">Responsable</th><th scope="col" role="columnheader">Última modificación</th><th scope="col" role="columnheader" className="num">Tareas activas</th><th scope="col" role="columnheader" className="num">Horas (mes)</th><th scope="col" role="columnheader">Estatus</th><th scope="col" role="columnheader"><span className="sr-only">Acciones</span></th></tr>
+            </thead>
+            <tbody role="rowgroup">
+              {visible.map((c) => {
+                const st = stats.get(c.id)
+                const TypeIcon = c.type === 'LEGAL_ENTITY' ? Building2 : User
+                const responsible = users.find(u => u.id === c.responsibleUserId)?.name
+                return (
+                  <tr key={c.id} role="row">
+                    <td role="cell">
+                      <span className="flex items-start gap-3">
+                        <span aria-hidden="true" className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-subtle text-ink"><TypeIcon size={16} strokeWidth={1.75} /></span>
+                        <span className="grid min-w-0 gap-0.5">
+                          <Link to={`../expedientes/${c.id}`} className="font-semibold text-ink no-underline hover:underline">{c.name}</Link>
+                          <small className="text-muted">{TYPE_LABEL[c.type]}{canEdit && c.taxRegime && <> · <span className="font-mono">{c.taxRegime}</span></>}</small>
+                        </span>
+                      </span>
+                    </td>
+                    <td role="cell"><span className="client-cell-label">Contacto</span>{c.email || '—'}<br /><small className="font-mono text-muted">{c.phone}</small></td>
+                    <td role="cell"><span className="client-cell-label">Responsable</span><span className="inline-flex items-center gap-2"><Avatar name={responsible || '?'} size={24} muted={!responsible} />{responsible || 'Sin asignar'}</span></td>
+                    <td role="cell"><span className="client-cell-label">Última modificación</span><span className="font-mono text-[0.82rem]">{c.updatedAt ? new Date(c.updatedAt).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</span></td>
+                    <td role="cell" className="num"><span className="client-cell-label">Tareas activas</span>{st?.tasks ?? 0}</td>
+                    <td role="cell" className="num"><span className="client-cell-label">Horas del mes</span>{formatHours(st?.seconds ?? 0)}</td>
+                    <td role="cell">
+                      {canEdit ? (
+                        <select className={'pill ' + STATUS_PILL[c.status]} aria-label={`Estatus de ${c.name}`} value={c.status} onChange={(e) => clientsService.update(c.id, { status: e.target.value as ClientStatus, updatedAt: Date.now() }).catch(() => setError('No se pudo cambiar el estatus.'))}>
+                          {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                        </select>
+                      ) : (
+                        <span className={'pill ' + STATUS_PILL[c.status]}>{STATUS_LABEL[c.status]}</span>
+                      )}
+                    </td>
+                    <td role="cell">
+                      <div className="row-actions justify-end">
+                        <Link className="inline-flex items-center gap-1 no-underline hover:underline" to={`../expedientes/${c.id}`}>Expediente<ArrowUpRight size={14} aria-hidden="true" /></Link>
+                        {canEdit && c.hasFiscalFile && <button type="button" aria-label={`Descargar documento fiscal de ${c.name}`} title="Descargar documento fiscal" className="inline-flex items-center" onClick={() => downloadFiscalFile(c.id).catch(() => setError('No se pudo descargar el documento fiscal.'))}><Download size={14} aria-hidden="true" /></button>}
+                        {canEdit && <button type="button" className="inline-flex items-center gap-1" onClick={() => handleEdit(c)}><Pencil size={13} aria-hidden="true" /> Editar</button>}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

@@ -1,8 +1,13 @@
+import { PageHeader } from '../../components/PageHeader'
 
 import React, { useEffect, useMemo, useState } from 'react'
+import { CircleCheck, History, LayoutGrid, List, Plus, X } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import {
   obligationsService,
-  obligationSemaphore,
+  isObligationDueBy,
+  obligationAgendaCutoff,
+  OBLIGATION_AGENDA_DAYS,
   completeObligation,
   reassignObligation
 } from './obligationsService'
@@ -12,6 +17,12 @@ import { useUsers } from '../users/useUsers'
 import { useAuth } from '../../hooks/useAuth'
 import { can } from '../../services/permissions'
 import { Obligation, ObligationStatus, Client } from '../../models'
+import { MONTH_NAMES } from '../../services/period'
+import { StatusBadge, ToneCell } from '../../components/StatusBadge'
+import { Field, FilterBar, FormPanel, SegmentedControl } from '../../components/ui'
+import { TONE_STYLE } from '../../components/statusTone'
+import { localDateKey, obligationTone, TONE_ORDER } from './obligationTone'
+import { ObligationMatrix } from './ObligationMatrix'
 
 const emptyForm = {
   clientId: '',
@@ -30,6 +41,11 @@ const STATUS_LABEL: Record<ObligationStatus, string> = {
 
 export default function ObligationsPage() {
   const { profile } = useAuth()
+  const [params, setParams] = useSearchParams()
+  const agenda = params.get('agenda') === '1'
+  const selectedObligation = params.get('obligacion')
+  const agendaCutoff = obligationAgendaCutoff()
+  const agendaAssignee = agenda && profile?.role === 'OPERATOR' ? profile.id : null
   const { settings } = useSemaphoreSettings()
   const canManage = can(profile?.role, 'obligations.manage')
 
@@ -52,6 +68,17 @@ export default function ObligationsPage() {
   })
 
   const [historyId, setHistoryId] = useState<string | null>(null)
+  const [showForm, setShowForm] = useState(false)
+  const view: 'matriz' | 'lista' = params.get('vista') === 'lista' || agenda || selectedObligation ? 'lista' : 'matriz'
+  const setView = (next: 'matriz' | 'lista') => {
+    const p = new URLSearchParams(params)
+    if (next === 'lista') p.set('vista', 'lista')
+    else { p.delete('vista'); p.delete('agenda'); p.delete('obligacion') }
+    setParams(p, { replace: true })
+  }
+  const todayKey = localDateKey()
+  const matrixPeriod = filters.period || todayKey.slice(0, 7)
+  const matrixLabel = `${MONTH_NAMES[Number(matrixPeriod.slice(5, 7)) - 1]} ${matrixPeriod.slice(0, 4)}`
 
   useEffect(() => {
     const unsubO = obligationsService.subscribe((i) => {
@@ -79,6 +106,9 @@ export default function ObligationsPage() {
         .filter(
           (o) =>
             (!filters.clientId || o.clientId === filters.clientId) &&
+            (!selectedObligation || o.id === selectedObligation) &&
+            (!agenda || isObligationDueBy(o, agendaCutoff)) &&
+            (!agendaAssignee || o.assignedUserId === agendaAssignee) &&
             (!filters.status || o.status === filters.status) &&
             (!filters.assignedUserId ||
               o.assignedUserId === filters.assignedUserId) &&
@@ -88,7 +118,18 @@ export default function ObligationsPage() {
         .sort((a, b) =>
           (a.dueDate || '').localeCompare(b.dueDate || '')
         ),
-    [items, filters]
+    [items, filters, selectedObligation, agenda, agendaCutoff, agendaAssignee]
+  )
+
+  const matrixItems = useMemo(
+    () => items.filter(o =>
+      o.dueDate?.slice(0, 7) === matrixPeriod &&
+      (!filters.clientId || o.clientId === filters.clientId) &&
+      (!filters.status || o.status === filters.status) &&
+      (!filters.assignedUserId || o.assignedUserId === filters.assignedUserId) &&
+      (profile?.role !== 'OPERATOR' || o.assignedUserId === profile.id)
+    ),
+    [items, filters, matrixPeriod, profile]
   )
 
   async function perform(
@@ -185,16 +226,31 @@ export default function ObligationsPage() {
   }
 
   return (
-    <div className="module-page">
-      <h1>Obligaciones fiscales</h1>
-
-      <p className="module-note">
-        Control de obligaciones fiscales por cliente,
-        responsable y fecha límite.
-      </p>
+    <div className="min-w-0">
+      <PageHeader
+        eyebrow="Despacho"
+        title="Obligaciones fiscales"
+        description={view === 'matriz'
+          ? `Vencimientos de ${matrixLabel.toLowerCase()} · ${new Set(matrixItems.map(o => o.clientId)).size} clientes · ${matrixItems.length} obligaciones`
+          : 'Control de obligaciones fiscales por cliente, responsable y fecha límite.'}
+        actions={<>
+          <SegmentedControl
+            label="Formato de visualización"
+            value={view}
+            onChange={setView}
+            options={[{ value: 'matriz', label: 'Matriz', icon: LayoutGrid }, { value: 'lista', label: 'Lista', icon: List }]}
+          />
+          {canManage && (
+            <button type="button" className={`btn ${showForm ? 'btn-ghost' : ''}`} aria-expanded={showForm} onClick={() => setShowForm(v => !v)}>
+              {showForm ? <X size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
+              {showForm ? 'Cerrar' : 'Nueva obligación'}
+            </button>
+          )}
+        </>}
+      />
 
       {error && (
-        <p role="alert" style={{ color: '#b91c1c' }}>
+        <p role="alert" className="alert alert-error">
           {error}
         </p>
       )}
@@ -203,387 +259,250 @@ export default function ObligationsPage() {
       {success && (
         <div
           role="status"
-          style={{
-            padding: '12px 16px',
-            marginBottom: '16px',
-            backgroundColor: '#ecfdf5',
-            color: '#166534',
-            border: '1px solid #86efac',
-            borderRadius: '8px',
-            fontWeight: 500
-          }}
+          className="alert alert-success font-medium"
         >
-          ✓ {success}
+          {success}
         </div>
       )}
 
-      {canManage && (
-        <form
-          className="inline-form form-grid"
+      {canManage && showForm && (
+        <FormPanel
+          title="Nueva obligación fiscal"
+          description="Se asigna a un responsable y aparece en la matriz del mes de su fecha límite."
+          onClose={busyId === 'new' ? undefined : () => setShowForm(false)}
           onSubmit={handleSubmit}
+          footer={<>
+            <button type="button" className="btn btn-ghost" disabled={busyId === 'new'} onClick={() => setShowForm(false)}>Cancelar</button>
+            <button type="submit" className="btn" disabled={busyId !== null}>{busyId === 'new' ? 'Guardando…' : 'Crear obligación'}</button>
+          </>}
         >
-          <select
-            value={form.clientId}
-            onChange={(e) => {
-              setSuccess('')
-              setForm({
-                ...form,
-                clientId: e.target.value
-              })
-            }}
-            required
-          >
-            <option value="">Cliente…</option>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-
-          <input
-            placeholder="Nombre de la obligación fiscal"
-            value={form.name}
-            onChange={(e) => {
-              setSuccess('')
-              setForm({
-                ...form,
-                name: e.target.value
-              })
-            }}
-            required
-          />
-
-          <input
-            type="date"
-            value={form.dueDate}
-            onChange={(e) => {
-              setSuccess('')
-              setForm({
-                ...form,
-                dueDate: e.target.value
-              })
-            }}
-            required
-          />
-
-          <select
-            value={form.assignedUserId}
-            onChange={(e) => {
-              setSuccess('')
-              setForm({
-                ...form,
-                assignedUserId: e.target.value
-              })
-            }}
-            required
-          >
-            <option value="">Responsable…</option>
-            {users
-              .filter((u) => u.active)
-              .map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-          </select>
-
-          <button
-            type="submit"
-            disabled={busyId !== null}
-          >
-            {busyId === 'new'
-              ? 'Guardando…'
-              : 'Crear obligación fiscal'}
-          </button>
-        </form>
+          <Field label="Cliente" required>
+            <select className="field w-full" value={form.clientId} onChange={(e) => { setSuccess(''); setForm({ ...form, clientId: e.target.value }) }} required>
+              <option value="">Selecciona un cliente</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Obligación" required>
+            <input className="field w-full" placeholder="Ej. IVA mensual" value={form.name} onChange={(e) => { setSuccess(''); setForm({ ...form, name: e.target.value }) }} required />
+          </Field>
+          <Field label="Fecha límite" required>
+            <input className="field w-full font-mono" type="date" value={form.dueDate} onChange={(e) => { setSuccess(''); setForm({ ...form, dueDate: e.target.value }) }} required />
+          </Field>
+          <Field label="Responsable" required>
+            <select className="field w-full" value={form.assignedUserId} onChange={(e) => { setSuccess(''); setForm({ ...form, assignedUserId: e.target.value }) }} required>
+              <option value="">Selecciona un responsable</option>
+              {users.filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          </Field>
+        </FormPanel>
       )}
 
-      <div
-        className="inline-form form-grid"
-        aria-label="Filtros de obligaciones fiscales"
+      <FilterBar
+        label="Filtros de obligaciones fiscales"
+        actions={<button type="button" className="btn btn-ghost" onClick={() => {
+          setFilters({ clientId: '', status: '', assignedUserId: '', period: '' })
+          if (agenda || selectedObligation) {
+            const next = new URLSearchParams(params)
+            next.delete('agenda')
+            next.delete('obligacion')
+            setParams(next, { replace: true })
+          }
+        }}>Limpiar filtros</button>}
       >
-        <select
-          aria-label="Filtrar por cliente"
-          value={filters.clientId}
-          onChange={(e) =>
-            setFilters({
-              ...filters,
-              clientId: e.target.value
-            })
-          }
-        >
-          <option value="">Todos los clientes</option>
-          {clients.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+        <Field label="Cliente">
+          <select className="field max-w-60" value={filters.clientId} onChange={(e) => setFilters({ ...filters, clientId: e.target.value })}>
+            <option value="">Todos</option>
+            {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Estado">
+          <select className="field" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+            <option value="">Todos</option>
+            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <Field label="Responsable">
+          <select className="field max-w-60" value={filters.assignedUserId} onChange={(e) => setFilters({ ...filters, assignedUserId: e.target.value })}>
+            <option value="">Todos</option>
+            {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Periodo">
+          <input className="field font-mono" type="month" value={filters.period} onChange={(e) => setFilters({ ...filters, period: e.target.value })} />
+        </Field>
+      </FilterBar>
 
-        <select
-          aria-label="Filtrar por estado"
-          value={filters.status}
-          onChange={(e) =>
-            setFilters({
-              ...filters,
-              status: e.target.value
-            })
-          }
-        >
-          <option value="">Todos los estados</option>
-          {Object.entries(STATUS_LABEL).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
+      <ul aria-label="Leyenda del semáforo" className="m-0 mb-4 flex list-none flex-wrap items-center gap-x-4 gap-y-2 p-0 text-[0.82rem] text-muted">
+        {TONE_ORDER.map(t => (
+          <li key={t} className="inline-flex items-center gap-1.5"><ToneCell tone={t} size="sm" decorative />{TONE_STYLE[t].label}</li>
+        ))}
+        {view === 'matriz' && <li className="inline-flex items-center gap-1.5"><ToneCell size="sm" decorative />No aplica</li>}
+      </ul>
 
-        <select
-          aria-label="Filtrar por responsable"
-          value={filters.assignedUserId}
-          onChange={(e) =>
-            setFilters({
-              ...filters,
-              assignedUserId: e.target.value
-            })
-          }
-        >
-          <option value="">Todos los responsables</option>
-          {users.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.name}
-            </option>
-          ))}
-        </select>
-
-        <input
-          aria-label="Filtrar por periodo"
-          type="month"
-          value={filters.period}
-          onChange={(e) =>
-            setFilters({
-              ...filters,
-              period: e.target.value
-            })
-          }
-        />
-
-        <button
-          type="button"
-          onClick={() =>
-            setFilters({
-              clientId: '',
-              status: '',
-              assignedUserId: '',
-              period: ''
-            })
-          }
-        >
-          Limpiar filtros
-        </button>
-      </div>
-
-      <p>{filtered.length} obligación(es) encontrada(s)</p>
+      {view === 'matriz' ? (
+        loading ? <p role="status" className="text-muted">Cargando…</p> : (
+          <ObligationMatrix
+            obligations={matrixItems}
+            clients={clients}
+            settings={settings}
+            today={todayKey}
+            linkFor={o => `?vista=lista&obligacion=${encodeURIComponent(o.id)}`}
+          />
+        )
+      ) : (<>
+      {(agenda || selectedObligation) && (
+        <p className="mt-0 text-sm text-muted">{agenda ? `Agenda de vencimientos: atrasos y próximos ${OBLIGATION_AGENDA_DAYS} días.` : 'Obligación seleccionada desde el panel.'}</p>
+      )}
+      <p className="text-sm text-muted"><span className="font-mono font-semibold text-ink">{filtered.length}</span> obligación(es) encontrada(s)</p>
 
       {loading ? (
-        <p>Cargando…</p>
+        <p role="status" className="text-muted">Cargando…</p>
       ) : (
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th></th>
-              <th>Obligación fiscal</th>
-              <th>Cliente</th>
-              <th>Responsable</th>
-              <th>Fecha límite</th>
-              <th>Estado</th>
-              <th>Cumplimiento / historial</th>
-            </tr>
-          </thead>
+        <div className="min-w-0 overflow-x-auto print:overflow-visible">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th></th>
+                <th>Obligación fiscal</th>
+                <th>Cliente</th>
+                <th>Responsable</th>
+                <th>Fecha límite</th>
+                <th>Estado</th>
+                <th>Cumplimiento / historial</th>
+              </tr>
+            </thead>
 
-          <tbody>
-            {filtered.map((o) => {
-              const allowed =
-                canManage ||
-                o.assignedUserId === profile?.id
+            <tbody>
+              {filtered.map((o) => {
+                const allowed =
+                  canManage ||
+                  o.assignedUserId === profile?.id
 
-              return (
-                <tr key={o.id}>
-                  <td>
-                    <span
-                      className={
-                        'semaphore ' +
-                        obligationSemaphore(
-                          o.dueDate,
-                          o.status,
-                          settings
-                        )
-                      }
-                    />
-                  </td>
+                return (
+                  <tr key={o.id}>
+                    <td>
+                      <ToneCell tone={obligationTone(o, settings, todayKey)} size="sm" />
+                    </td>
 
-                  <td>{o.name}</td>
-                  <td>{clientName(o.clientId)}</td>
+                    <td className="font-semibold">{o.name}</td>
+                    <td>{clientName(o.clientId)}</td>
 
-                  <td>
-                    {canManage ? (
-                      <select
-                        aria-label={
-                          'Responsable de ' + o.name
-                        }
-                        disabled={
-                          busyId !== null ||
-                          o.status === 'DONE'
-                        }
-                        value={o.assignedUserId}
-                        onChange={(e) =>
-                          changeAssignee(o, e.target.value)
-                        }
-                      >
-                        <option value="">
-                          Sin responsable
-                        </option>
-                        {users.map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.name}
+                    <td>
+                      {canManage ? (
+                        <select
+                          aria-label={
+                            'Responsable de ' + o.name
+                          }
+                          disabled={
+                            busyId !== null ||
+                            o.status === 'DONE'
+                          }
+                          value={o.assignedUserId}
+                          onChange={(e) =>
+                            changeAssignee(o, e.target.value)
+                          }
+                        >
+                          <option value="">
+                            Sin responsable
                           </option>
-                        ))}
-                      </select>
-                    ) : (
-                      userName(o.assignedUserId)
-                    )}
-                  </td>
-
-                  <td>{o.dueDate}</td>
-
-                  <td>
-                    {allowed && o.status !== 'DONE' ? (
-                      <select
-                        aria-label={'Estado de ' + o.name}
-                        disabled={busyId !== null}
-                        value={o.status}
-                        onChange={(e) =>
-                          changeStatus(
-                            o,
-                            e.target.value as ObligationStatus
-                          )
-                        }
-                      >
-                        {Object.entries(STATUS_LABEL).map(
-                          ([k, v]) => (
-                            <option key={k} value={k}>
-                              {v}
+                          {users.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name}
                             </option>
-                          )
-                        )}
-                      </select>
-                    ) : (
-                      <span className="pill neutral">
-                        {STATUS_LABEL[o.status]}
-                      </span>
-                    )}
-                  </td>
+                          ))}
+                        </select>
+                      ) : (
+                        userName(o.assignedUserId)
+                      )}
+                    </td>
 
-                  <td>
-                    {o.completedAt ? (
-                      <div>
-                        Completada:{' '}
-                        {new Date(
-                          o.completedAt
-                        ).toLocaleString('es-MX')}
-                        <div>
-                          Por:{' '}
-                          {o.completedByName ||
-                            userName(o.completedBy || '')}
-                        </div>
-                      </div>
-                    ) : (
-                      '—'
-                    )}
+                    <td className="font-mono text-[0.85rem] tabular-nums">{o.dueDate}</td>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setHistoryId(
-                          historyId === o.id ? null : o.id
-                        )
-                      }
-                    >
-                      {historyId === o.id
-                        ? 'Ocultar'
-                        : 'Ver'}{' '}
-                      historial
-                    </button>
+                    <td>
+                      {allowed && o.status !== 'DONE' ? (
+                        <select
+                          aria-label={'Estado de ' + o.name}
+                          disabled={busyId !== null}
+                          value={o.status}
+                          onChange={(e) =>
+                            changeStatus(
+                              o,
+                              e.target.value as ObligationStatus
+                            )
+                          }
+                        >
+                          {Object.entries(STATUS_LABEL).map(
+                            ([k, v]) => (
+                              <option key={k} value={k}>
+                                {v}
+                              </option>
+                            )
+                          )}
+                        </select>
+                      ) : (
+                        <StatusBadge tone={obligationTone(o, settings, todayKey)} label={STATUS_LABEL[o.status]} />
+                      )}
+                    </td>
 
-                    {historyId === o.id && (
-                      <div>
-                        <strong>Reasignaciones</strong>
-
-                        {(o.assignmentHistory || []).length ===
-                        0 ? (
-                          <p>
-                            Sin reasignaciones registradas.
-                          </p>
-                        ) : (
-                          <ul>
-                            {o.assignmentHistory!.map(
-                              (h, i) => (
-                                <li key={i}>
-                                  {userName(h.fromUserId)}
-                                  {' → '}
-                                  {userName(h.toUserId)}
-                                  {' · '}
-                                  {new Date(
-                                    h.changedAt
-                                  ).toLocaleString('es-MX')}
-                                  {' · Por '}
-                                  {h.changedByName}
-                                </li>
-                              )
-                            )}
-                          </ul>
-                        )}
-
-                        <strong>Cumplimientos</strong>
-
-                        {(o.completionHistory || []).length ===
-                        0 ? (
-                          <p>
-                            Sin registros de cumplimiento.
-                          </p>
-                        ) : (
-                          <ul>
-                            {o.completionHistory!.map(
-                              (h, i) => (
-                                <li key={i}>
-                                  {h.userName}
-                                  {' · '}
-                                  {new Date(
-                                    h.completedAt
-                                  ).toLocaleString('es-MX')}
-                                </li>
-                              )
-                            )}
-                          </ul>
+                    <td>
+                      <div className="grid min-w-[13rem] gap-1.5 text-[0.82rem]">
+                        {o.completedAt ? (
+                          <span className="inline-flex flex-wrap items-center gap-x-1.5 text-success-ink">
+                            <CircleCheck size={14} aria-hidden="true" />
+                            <span className="font-mono">{new Date(o.completedAt).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+                            <span className="text-muted">· {o.completedByName || userName(o.completedBy || '')}</span>
+                          </span>
+                        ) : <span className="text-muted">Sin cumplimiento</span>}
+                        <button
+                          type="button"
+                          className="chip-btn inline-flex w-fit items-center gap-1"
+                          aria-expanded={historyId === o.id}
+                          onClick={() => setHistoryId(historyId === o.id ? null : o.id)}
+                        >
+                          <History size={13} aria-hidden="true" />{historyId === o.id ? 'Ocultar historial' : 'Ver historial'}
+                        </button>
+                        {historyId === o.id && (
+                          <div className="grid gap-2 rounded-lg bg-canvas p-3">
+                            <div className="grid gap-1">
+                              <span className="text-[0.66rem] font-semibold tracking-[0.07em] text-muted uppercase">Reasignaciones</span>
+                              {(o.assignmentHistory || []).length === 0 ? <span className="text-muted">Sin reasignaciones registradas.</span> : (
+                                <ul className="m-0 grid list-none gap-1 p-0">
+                                  {o.assignmentHistory!.map((h, i) => (
+                                    <li key={i}>{userName(h.fromUserId)} → {userName(h.toUserId)} <span className="text-muted">· <span className="font-mono">{new Date(h.changedAt).toLocaleDateString('es-MX')}</span> · por {h.changedByName}</span></li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                            <div className="grid gap-1">
+                              <span className="text-[0.66rem] font-semibold tracking-[0.07em] text-muted uppercase">Cumplimientos</span>
+                              {(o.completionHistory || []).length === 0 ? <span className="text-muted">Sin registros de cumplimiento.</span> : (
+                                <ul className="m-0 grid list-none gap-1 p-0">
+                                  {o.completionHistory!.map((h, i) => (
+                                    <li key={i}>{h.userName} <span className="text-muted">· <span className="font-mono">{new Date(h.completedAt).toLocaleDateString('es-MX')}</span></span></li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </div>
-                    )}
+                    </td>
+                  </tr>
+                )
+              })}
+
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={7}>
+                    No hay obligaciones fiscales con estos filtros.
                   </td>
                 </tr>
-              )
-            })}
-
-            {filtered.length === 0 && (
-              <tr>
-                <td colSpan={7}>
-                  No hay obligaciones fiscales con estos filtros.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       )}
+      </>)}
     </div>
   )
 }

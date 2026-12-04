@@ -1,8 +1,11 @@
+import { PageHeader } from '../../components/PageHeader'
 import { useState } from "react";
 import { getAuth, updatePassword, signInWithEmailAndPassword } from "firebase/auth";
 import { getFirestore, doc, updateDoc } from "firebase/firestore";
 import { useAuth } from "../../hooks/useAuth";
-import { initials } from "../../services/period";
+import { Check, Circle, KeyRound, Mail, Phone, ShieldCheck } from "lucide-react";
+import { ROLE_LABEL } from "../../services/permissions";
+import { Avatar, Field, SectionCard } from "../../components/ui";
 
 interface PanelUserProps {
   isForced?: boolean;
@@ -65,142 +68,73 @@ export default function PanelUser({ isForced, onSuccessChange }: PanelUserProps)
     }
   };
 
-if (!isForced) {
+  const rules = [
+    { ok: newPassword.length >= 8, text: 'Al menos 8 caracteres' },
+    { ok: !!newPassword && newPassword === confirmPassword, text: 'Las dos contraseñas coinciden' },
+    { ok: !!newPassword && newPassword !== currentPassword, text: 'Es distinta de la contraseña actual' },
+  ];
+
+  const passwordForm = (submitLabel: string, currentLabel: string) => (
+    <form onSubmit={handleUpdatePassword} className="grid gap-4">
+      <Field label={currentLabel} required>
+        <input className="field w-full" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Nueva contraseña" required>
+          <input className="field w-full" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
+        </Field>
+        <Field label="Confirmar nueva contraseña" required>
+          <input className="field w-full" type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
+        </Field>
+      </div>
+      <ul aria-label="Requisitos de la contraseña" className="m-0 grid list-none gap-1.5 rounded-lg bg-canvas p-3.5 text-sm">
+        {rules.map((r) => (
+          <li key={r.text} className={`flex items-center gap-2 ${r.ok ? 'text-success-ink' : 'text-muted'}`}>
+            {r.ok ? <Check size={15} strokeWidth={2.6} aria-hidden="true" /> : <Circle size={15} aria-hidden="true" />}
+            {r.text}<span className="sr-only">{r.ok ? ': cumple' : ': pendiente'}</span>
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert" className="alert alert-error m-0">{error}</p>}
+      {mensaje && <p role="status" className="alert alert-success m-0">{mensaje}</p>}
+      <div><button className="btn" type="submit" disabled={busy}><KeyRound size={16} aria-hidden="true" />{busy ? 'Actualizando…' : submitLabel}</button></div>
+    </form>
+  );
+
+  if (!isForced) {
+    const fact = (label: string, value: React.ReactNode) => (
+      <div className="grid gap-1"><dt className="text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">{label}</dt><dd className="m-0 text-sm">{value}</dd></div>
+    );
     return (
-      <div className="module-page" style={{ maxWidth: '700px', margin: '0 auto' }}>
-        <h1>Mi Perfil</h1>
-        <p className="page-subtitle">Información general de tu cuenta y configuración de seguridad</p>
+      <div className="mx-auto min-w-0 max-w-[760px]">
+        <PageHeader eyebrow="Cuenta" title="Mi perfil" description="Información de tu cuenta y configuración de seguridad." />
 
-        {/* Tarjeta con los datos del usuario */}
-        <div className="card" style={{ padding: '2rem', display: 'flex', flexDirection: 'column', gap: '1.5rem', marginTop: '1rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-            <div className="avatar" style={{ width: '70px', height: '70px', fontSize: '1.8rem', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0f172a', color: '#fff', borderRadius: '50%', fontWeight: 'bold' }}>
-              {profile ? initials(profile.name) : 'U'}
+        <section aria-label="Datos de la cuenta" className="mb-5 grid gap-5 rounded-[10px] border border-solid border-border bg-surface p-6">
+          <div className="flex flex-wrap items-center gap-4">
+            <Avatar name={profile?.name || 'Usuario'} size={64} />
+            <div className="grid gap-1">
+              <h2 className="m-0 text-[1.5rem]">{profile?.name || 'Usuario'}</h2>
+              <p className="m-0 text-muted">{profile?.position || 'Sin puesto asignado'}</p>
             </div>
-            <div>
-              <h2 style={{ margin: 0, fontSize: '1.4rem' }}>{profile?.name || 'Usuario'}</h2>
-              <p className="muted" style={{ margin: '4px 0 0 0' }}>{profile?.position || 'Sin puesto asignado'}</p>
-            </div>
+            <span className={'pill ml-auto ' + (profile?.active ? 'ok' : 'off')}>{profile?.active ? 'Activo' : 'Inactivo'}</span>
           </div>
+          <dl className="m-0 grid gap-4 border-0 border-t border-solid border-border pt-5 sm:grid-cols-3">
+            {fact('Correo electrónico', <span className="inline-flex items-center gap-1.5 break-all"><Mail size={14} aria-hidden="true" className="shrink-0 text-muted" />{profile?.email || '—'}</span>)}
+            {fact('Teléfono', <span className="inline-flex items-center gap-1.5 font-mono"><Phone size={14} aria-hidden="true" className="text-muted" />{profile?.phone || '—'}</span>)}
+            {fact('Rol en el sistema', profile ? ROLE_LABEL[profile.role] : '—')}
+          </dl>
+        </section>
 
-          <hr style={{ border: '0', borderTop: '1px solid #e2e8f0' }} />
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.2rem' }}>
-            <div>
-              <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>Correo electrónico</span>
-              <strong>{profile?.email || '—'}</strong>
-            </div>
-            <div>
-              <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>Teléfono</span>
-              <strong>{profile?.phone || '—'}</strong>
-            </div>
-            <div>
-              <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>Rol en el sistema</span>
-              <strong>{profile?.role || '—'}</strong>
-            </div>
-            <div>
-              <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>Estado</span>
-              <span className={'pill ' + (profile?.active ? 'ok' : 'off')}>
-                {profile?.active ? 'Activo' : 'Inactivo'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Sección independiente para cambiar contraseña de forma voluntaria */}
-        <div className="card" style={{ padding: '2rem', marginTop: '1.5rem' }}>
-          <h3 style={{ marginTop: 0, fontSize: '1.2rem' }}>Seguridad y Contraseña</h3>
-          <p className="muted" style={{ fontSize: '0.9rem', marginBottom: '1.2rem' }}>
-            Si deseas actualizar tu contraseña actual por motivos de seguridad, ingresa los datos a continuación.
-          </p>
-
-          <form onSubmit={handleUpdatePassword} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-            <label className="form-field">
-              <span>Contraseña actual</span>
-              <input 
-                type="password" 
-                value={currentPassword} 
-                onChange={(e) => setCurrentPassword(e.target.value)} 
-                placeholder="Ingresa tu contraseña actual"
-                required 
-              />
-            </label>
-
-            <label className="form-field">
-              <span>Nueva contraseña (mínimo 8 caracteres)</span>
-              <input 
-                type="password" 
-                value={newPassword} 
-                onChange={(e) => setNewPassword(e.target.value)} 
-                placeholder="Nueva contraseña"
-                required 
-              />
-            </label>
-
-            <label className="form-field">
-              <span>Confirmar nueva contraseña</span>
-              <input 
-                type="password" 
-                value={confirmPassword} 
-                onChange={(e) => setConfirmPassword(e.target.value)} 
-                placeholder="Repite la nueva contraseña"
-                required 
-              />
-            </label>
-
-            {error && <div className="alert alert-error">{error}</div>}
-            {mensaje && <div className="alert alert-success">{mensaje}</div>}
-
-            <div style={{ marginTop: '0.5rem' }}>
-              <button className="btn" type="submit" disabled={busy}>
-                {busy ? 'Actualizando...' : 'Actualizar contraseña'}
-              </button>
-            </div>
-          </form>
-        </div>
+        <SectionCard title="Seguridad y contraseña" description="Para cambiar tu contraseña confirma primero la actual." actions={<ShieldCheck size={18} aria-hidden="true" className="text-muted" />}>
+          {passwordForm('Actualizar contraseña', 'Contraseña actual')}
+        </SectionCard>
       </div>
     );
   }
 
   return (
-    <div className="card user-form">
-      <h3>Cambiar contraseña obligatoria</h3>
-      <form onSubmit={handleUpdatePassword} style={{ display: "flex", flexDirection: "column", gap: "12px", marginTop: "15px" }}>
-        <label className="form-field">
-          <span>Contraseña actual (temporal asignada)</span>
-          <input 
-            type="password" 
-            value={currentPassword} 
-            onChange={(e) => setCurrentPassword(e.target.value)} 
-            required 
-          />
-        </label>
-        
-        <label className="form-field">
-          <span>Nueva contraseña</span>
-          <input 
-            type="password" 
-            value={newPassword} 
-            onChange={(e) => setNewPassword(e.target.value)} 
-            required 
-          />
-        </label>
-
-        <label className="form-field">
-          <span>Confirmar nueva contraseña</span>
-          <input 
-            type="password" 
-            value={confirmPassword} 
-            onChange={(e) => setConfirmPassword(e.target.value)} 
-            required 
-          />
-        </label>
-
-        {error && <div className="alert alert-error">{error}</div>}
-        {mensaje && <div className="alert alert-success">{mensaje}</div>}
-
-        <button className="btn" type="submit">Guardar y desbloquear sistema</button>
-      </form>
-    </div>
+    <SectionCard title="Crea tu contraseña" description="Ingresa la contraseña temporal que te asignaron y elige una nueva para continuar.">
+      {passwordForm('Guardar y continuar', 'Contraseña temporal')}
+    </SectionCard>
   );
 }

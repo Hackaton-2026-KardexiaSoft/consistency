@@ -1,20 +1,25 @@
+import { PageHeader } from '../../components/PageHeader'
+import { Field, SegmentedControl } from '../../components/ui'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { Calendar, dateFnsLocalizer, Views } from 'react-big-calendar'
-import type { EventProps, View } from 'react-big-calendar'
-import { format, parse, startOfWeek, getDay } from 'date-fns'
+import type { EventProps, ToolbarProps, View } from 'react-big-calendar'
+import { addDays, addMonths, endOfMonth, format, isSameDay, isWeekend, parse, startOfMonth, startOfWeek, getDay } from 'date-fns'
 import { es } from 'date-fns/locale'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   collection,
   onSnapshot,
   query,
   where,
 } from 'firebase/firestore'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { db } from '../../firebase/config'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import type { Task, Obligation, Project } from '../../models'
+import 'react-big-calendar/lib/css/react-big-calendar.css'
 
+import { obligationTone, localDateKey, type ObligationTone } from '../obligations/obligationTone'
 import {
   useSemaphoreSettings,
   saveSemaphoreSettings,
@@ -22,7 +27,6 @@ import {
   type SemaphoreSettings,
 } from './semaphoreSettings'
 
-import 'react-big-calendar/lib/css/react-big-calendar.css'
 
 const locales = { es }
 
@@ -36,17 +40,53 @@ const localizer = dateFnsLocalizer({
 })
 
 type EventType = 'task' | 'obligation' | 'project'
+type EventTone = ObligationTone | 'project'
+
+const TONE_CHIP: Record<EventTone, string> = {
+  done: 'bg-success-soft text-success-ink',
+  progress: 'bg-info-soft text-info-ink',
+  soon: 'bg-warning-soft text-warning-ink',
+  late: 'bg-danger-soft text-danger-ink font-semibold',
+  project: 'bg-segment text-ink',
+}
+const TONE_DOT: Record<EventTone, string> = {
+  done: 'bg-success', progress: 'bg-action', soon: 'bg-warning', late: 'bg-danger', project: 'bg-muted',
+}
+const TONE_LABEL: Record<EventTone, string> = {
+  done: 'Cumplido', progress: 'En plazo', soon: 'Por vencer', late: 'Vencido', project: 'Proyecto',
+}
+const TYPE_LABEL: Record<EventType, string> = { task: 'Tarea', obligation: 'Obligación', project: 'Proyecto' }
 
 interface FiscalEvent {
   id: string
   title: string
+  name: string
   start: Date
   end: Date
   allDay: boolean
   type: EventType
   sourceId: string
   status: string
-  color: string
+  tone: EventTone
+}
+
+function CalendarToolbar({ label, onNavigate, onView, view }: ToolbarProps<FiscalEvent, object>) {
+  const views: [View, string][] = [[Views.MONTH, 'Mes'], [Views.WEEK, 'Semana'], [Views.DAY, 'Día']]
+  return (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 px-1">
+      <h2 className="m-0 font-display text-[1.6rem] capitalize" aria-live="polite">{label}</h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn btn-ghost size-10 p-0" aria-label="Anterior" onClick={() => onNavigate('PREV')}><ChevronLeft size={17} aria-hidden="true" /></button>
+        <button type="button" className="btn btn-ghost" onClick={() => onNavigate('TODAY')}>Hoy</button>
+        <button type="button" className="btn btn-ghost size-10 p-0" aria-label="Siguiente" onClick={() => onNavigate('NEXT')}><ChevronRight size={17} aria-hidden="true" /></button>
+        <span className="ml-1"><SegmentedControl label="Vista" value={view} onChange={onView} options={views.map(([value, text]) => ({ value, label: text }))} /></span>
+      </div>
+    </div>
+  )
+}
+
+function CalendarEvent({ event }: EventProps<FiscalEvent>) {
+  return <span title={`${TYPE_LABEL[event.type]}: ${event.name} · ${TONE_LABEL[event.tone]}`}>{event.name}</span>
 }
 
 const messages = {
@@ -132,6 +172,7 @@ export default function FiscalCalendarPage() {
   const [view, setView] = useState<View>(Views.MONTH)
   const [date, setDate] = useState(new Date())
   const [filter, setFilter] = useState('all')
+  const [selected, setSelected] = useState(new Date())
 
   const isOperator = profile?.role === 'OPERATOR'
   const base = profile ? homeRouteForRole(profile.role) : ''
@@ -218,6 +259,8 @@ export default function FiscalCalendarPage() {
     }
   }, [profile?.id, isOperator])
 
+  const todayKey = localDateKey()
+
   const events = useMemo<FiscalEvent[]>(() => {
     const result: FiscalEvent[] = []
 
@@ -228,21 +271,18 @@ export default function FiscalCalendarPage() {
       result.push({
         id: `task-${task.id}`,
         title: `Tarea: ${task.title}`,
+        name: task.title,
         start: due,
         end: nextDay(due),
         allDay: true,
         type: 'task',
         sourceId: task.id,
         status: task.status,
-        color: ({
-          green: '#16a34a',
-          yellow: '#eab308',
-          red: '#dc2626',
-        })[semaphoreForDate(
-          task.dueDate,
-          task.status === 'COMPLETED',
-          settings
-        )],
+        tone: task.status === 'COMPLETED'
+          ? 'done'
+          : task.dueDate < todayKey
+            ? 'late'
+            : semaphoreForDate(task.dueDate, false, settings) === 'green' ? 'progress' : 'soon',
       })
     })
 
@@ -253,21 +293,14 @@ export default function FiscalCalendarPage() {
       result.push({
         id: `obligation-${obligation.id}`,
         title: `Obligación: ${obligation.name}`,
+        name: obligation.name,
         start: due,
         end: nextDay(due),
         allDay: true,
         type: 'obligation',
         sourceId: obligation.id,
         status: obligation.status,
-        color: ({
-          green: '#16a34a',
-          yellow: '#eab308',
-          red: '#dc2626',
-        })[semaphoreForDate(
-          obligation.dueDate,
-          obligation.status === 'DONE',
-          settings
-        )],
+        tone: obligationTone(obligation, settings, todayKey),
       })
     })
 
@@ -289,20 +322,19 @@ export default function FiscalCalendarPage() {
       result.push({
         id: `project-${project.id}`,
         title: `Proyecto: ${project.name}`,
+        name: project.name,
         start: rangeStart,
         end: nextDay(rangeEnd),
         allDay: true,
         type: 'project',
         sourceId: project.id,
         status: project.status,
-        color: project.status === 'COMPLETED'
-          ? '#16a34a'
-          : '#2563eb',
+        tone: project.status === 'COMPLETED' ? 'done' : 'project',
       })
     })
 
     return result
-  }, [tasks, obligations, projects, settings])
+  }, [tasks, obligations, projects, settings, todayKey])
 
   const visibleEvents = useMemo(
     () => filter === 'all'
@@ -310,155 +342,193 @@ export default function FiscalCalendarPage() {
       : events.filter((event) => event.type === filter),
     [events, filter]
   )
+  const monthStart = startOfMonth(date)
+  const nextMonth = addMonths(monthStart, 1)
+  const monthEvents = visibleEvents
+    .filter(event => event.start < nextMonth && event.end > monthStart)
+    .sort((first, second) => {
+      const carryoverOrder = Number(first.start < monthStart) - Number(second.start < monthStart)
+      return carryoverOrder || first.start.getTime() - second.start.getTime()
+    })
 
-  const handleSelectEvent = (event: FiscalEvent) => {
-    if (event.type === 'task') {
-      navigate(`${base}/tasks/${event.sourceId}`)
-    } else if (event.type === 'obligation') {
-      navigate(`${base}/obligations`)
-    } else if (event.type === 'project') {
-      navigate(`${base}/projects`)
-    }
+  const eventPath = (event: FiscalEvent) => {
+    if (event.type === 'task') return `${base}/tasks/${event.sourceId}`
+    if (event.type === 'obligation') return `${base}/obligations`
+    return `${base}/projects`
   }
 
-  const eventStyle = (
-    event: FiscalEvent
-  ): React.HTMLAttributes<HTMLDivElement> => ({
-    style: {
-      backgroundColor: event.color,
-      borderColor: event.color,
-      color: '#fff',
-      borderRadius: '4px',
-      fontSize: '12px',
-      padding: '2px 4px',
-    },
+  const eventStyle = (event: FiscalEvent): React.HTMLAttributes<HTMLDivElement> => ({
+    className: `siscount-event ${TONE_CHIP[event.tone]}`,
   })
 
+  const dayStyle = (day: Date): React.HTMLAttributes<HTMLDivElement> => ({
+    className: isSameDay(day, selected) ? 'siscount-day-selected' : isWeekend(day) ? 'siscount-day-weekend' : '',
+  })
+
+  // Panel lateral: detalle del día seleccionado y carga semanal del mes.
+  const dayEvents = visibleEvents
+    .filter(event => event.type !== 'project' && isSameDay(event.start, selected))
+    .sort((a, b) => Number(b.tone === 'late') - Number(a.tone === 'late') || a.name.localeCompare(b.name))
+  const weekLoad: { label: string; count: number }[] = []
+  for (let cursor = startOfWeek(monthStart, { weekStartsOn: 1 }); cursor <= endOfMonth(monthStart); cursor = addDays(cursor, 7)) {
+    const weekEnd = addDays(cursor, 7)
+    weekLoad.push({
+      label: `${format(cursor, 'dd')}–${format(addDays(cursor, 6), 'dd')}`,
+      count: visibleEvents.filter(e => e.type !== 'project' && e.start >= cursor && e.start < weekEnd).length,
+    })
+  }
+  const maxLoad = Math.max(1, ...weekLoad.map(w => w.count))
+
   return (
-    <div className="module-page">
-      <h1>Calendario fiscal</h1>
+    <div className="min-w-0">
+      <PageHeader
+        eyebrow="Calendario fiscal · SAT, IMSS y estatales"
+        title="Calendario fiscal"
+        description="Fechas límite de obligaciones, tareas y proyectos del despacho."
+        actions={
+          <label className="flex items-center gap-2 text-sm text-muted">
+            Mostrar
+            <select id="calendar-filter" className="field" value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="all">Todos los eventos</option>
+              <option value="obligation">Obligaciones</option>
+              <option value="task">Tareas</option>
+              {!isOperator && <option value="project">Proyectos</option>}
+            </select>
+          </label>
+        }
+      />
 
-      <p className="module-note">
-        Consulta las fechas de tareas, obligaciones fiscales y
-        proyectos registrados en el sistema.
-      </p>
-
-      {settingsError && <p role="alert">{settingsError}</p>}
+      {settingsError && <p role="alert" className="alert alert-error">{settingsError}</p>}
 
       {canConfigure && (
-        <form
-          className="inline-form form-grid"
-          onSubmit={handleSaveSettings}
-          style={{ marginBottom: '1rem' }}
-        >
-          <strong>Configurar semáforo</strong>
-          <label>
-            Rojo: hasta cuántos días antes
-            <input
-              type="number"
-              min={0}
-              max={364}
-              required
-              value={currentDraft.redDays}
-              onChange={(e) => setDraft({
-                ...currentDraft,
-                redDays: Number(e.target.value),
-              })}
-            />
-          </label>
-          <label>
-            Amarillo: hasta cuántos días antes
-            <input
-              type="number"
-              min={1}
-              max={365}
-              required
-              value={currentDraft.yellowDays}
-              onChange={(e) => setDraft({
-                ...currentDraft,
-                yellowDays: Number(e.target.value),
-              })}
-            />
-          </label>
-          <button type="submit" disabled={saving}>
-            {saving ? 'Guardando...' : 'Guardar configuración'}
-          </button>
-          {saveMessage && <p role="status">{saveMessage}</p>}
-        </form>
+        <details className="group mb-4 rounded-[10px] border border-solid border-border bg-surface">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={15} aria-hidden="true" className="text-muted transition-transform group-open:rotate-90" />
+            Configurar semáforo
+            <span className="ml-auto font-normal text-muted">Rojo ≤ <span className="font-mono">{settings.redDays}</span> días · Amarillo ≤ <span className="font-mono">{settings.yellowDays}</span> días</span>
+          </summary>
+          <form className="flex flex-wrap items-end gap-3 border-0 border-t border-solid border-border px-4 py-4" onSubmit={handleSaveSettings}>
+            <Field label="Rojo: días antes o menos">
+              <input className="field w-40 font-mono" type="number" min={0} max={364} required value={currentDraft.redDays} onChange={(e) => setDraft({ ...currentDraft, redDays: Number(e.target.value) })} />
+            </Field>
+            <Field label="Amarillo: días antes o menos">
+              <input className="field w-40 font-mono" type="number" min={1} max={365} required value={currentDraft.yellowDays} onChange={(e) => setDraft({ ...currentDraft, yellowDays: Number(e.target.value) })} />
+            </Field>
+            <button type="submit" className="btn" disabled={saving}>{saving ? 'Guardando…' : 'Guardar configuración'}</button>
+            {saveMessage && <p role="status" className="m-0 text-sm text-muted">{saveMessage}</p>}
+          </form>
+        </details>
       )}
 
-      <div
-        className="inline-form"
-        style={{ marginBottom: '1rem' }}
-      >
-        <label htmlFor="calendar-filter">
-          Mostrar:
-        </label>
+      {loading && <p role="status" className="text-sm text-muted">Cargando eventos…</p>}
+      {error && <p role="alert" className="alert alert-error">{error}</p>}
 
-        <select
-          id="calendar-filter"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        >
-          <option value="all">Todos los eventos</option>
-          <option value="task">Tareas</option>
-          <option value="obligation">Obligaciones</option>
-          {!isOperator && (
-            <option value="project">Proyectos</option>
-          )}
-        </select>
+      <section className="rounded-xl border border-solid border-border bg-surface md:hidden" aria-label="Agenda del mes">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+          <h2 className="m-0 text-base capitalize" aria-live="polite">{format(date, 'LLLL yyyy', { locale: es })}</h2>
+          <div className="flex items-center gap-1">
+            <button type="button" className="btn btn-ghost grid w-10 place-items-center p-0" aria-label="Mes anterior" onClick={() => setDate(addMonths(monthStart, -1))}><ChevronLeft size={17} aria-hidden="true" /></button>
+            <button type="button" className="btn btn-ghost px-2" onClick={() => setDate(new Date())}>Hoy</button>
+            <button type="button" className="btn btn-ghost grid w-10 place-items-center p-0" aria-label="Mes siguiente" onClick={() => setDate(nextMonth)}><ChevronRight size={17} aria-hidden="true" /></button>
+          </div>
+        </div>
+        {!loading && monthEvents.length === 0 && <p className="m-0 px-3 pb-4 text-sm text-muted">No hay eventos en este mes.</p>}
+        <ul className="m-0 list-none p-0">
+          {monthEvents.map(event => (
+            <li key={event.id} className="border-0 border-t border-solid border-border">
+              <Link to={eventPath(event)} className="flex items-center gap-3 px-3 py-3 text-foreground no-underline hover:bg-canvas">
+                <span className="min-w-12 shrink-0 rounded-md border border-solid border-border px-2 py-1 text-center font-mono text-xs font-semibold text-ink tabular-nums">
+                  {event.start < monthStart ? 'En curso' : <time dateTime={format(event.start, 'yyyy-MM-dd')}>{format(event.start, 'd MMM', { locale: es })}</time>}
+                </span>
+                <span className="min-w-0 grow break-words text-sm font-semibold">{event.title}<small className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[0.7rem] ${TONE_CHIP[event.tone]}`}>{TONE_LABEL[event.tone]}</small></span>
+                <ChevronRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <div className="hidden items-start gap-5 md:flex md:flex-wrap">
+        <div className="card min-w-0 flex-[3_1_640px] overflow-x-auto p-4">
+          <div className="siscount-calendar h-[720px] min-w-[620px]">
+            <Calendar<FiscalEvent>
+              localizer={localizer}
+              events={visibleEvents}
+              startAccessor="start"
+              endAccessor="end"
+              date={date}
+              onNavigate={(next) => { setDate(next); setSelected(next) }}
+              view={view}
+              onView={setView}
+              views={[Views.MONTH, Views.WEEK, Views.DAY]}
+              messages={messages}
+              culture="es"
+              popup
+              selectable
+              onSelectSlot={(slot) => setSelected(slot.start)}
+              onDrillDown={(day) => setSelected(day)}
+              drilldownView={null}
+              components={{ toolbar: CalendarToolbar, event: CalendarEvent }}
+              eventPropGetter={eventStyle}
+              dayPropGetter={dayStyle}
+              onSelectEvent={event => navigate(eventPath(event))}
+              tooltipAccessor={(event) => `${TYPE_LABEL[event.type]}: ${event.name} · ${TONE_LABEL[event.tone]}`}
+            />
+          </div>
+        </div>
+
+        <aside aria-label="Detalle del calendario" className="grid min-w-0 flex-[1_1_280px] gap-4">
+          <section className="card grid gap-3.5">
+            <div className="flex items-center gap-3.5">
+              <span className="grid h-16 w-[58px] shrink-0 place-items-center content-center rounded-lg bg-ink font-mono text-white">
+                <span className="text-2xl leading-none font-semibold">{format(selected, 'd')}</span>
+                <span className="text-[0.62rem] tracking-[0.1em] text-brass uppercase">{format(selected, 'EEE', { locale: es })}</span>
+              </span>
+              <div className="grid gap-0.5">
+                <strong className="font-display text-lg capitalize">{format(selected, "EEEE d 'de' MMMM", { locale: es })}</strong>
+                <span className="text-sm text-muted">{dayEvents.length} {dayEvents.length === 1 ? 'vencimiento' : 'vencimientos'}</span>
+              </div>
+            </div>
+            {dayEvents.length ? (
+              <ul className="m-0 list-none p-0">
+                {dayEvents.slice(0, 8).map(event => (
+                  <li key={event.id} className="border-0 border-t border-solid border-subtle">
+                    <Link to={eventPath(event)} className="flex items-center gap-2.5 py-2.5 text-sm text-foreground no-underline hover:underline">
+                      <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full ${TONE_DOT[event.tone]}`} />
+                      <span className="min-w-0 flex-1 truncate">{event.name}</span>
+                      <span className="text-xs text-muted">{TYPE_LABEL[event.type]}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="m-0 text-sm text-muted">Sin vencimientos este día. Elige otro día en el calendario.</p>}
+            {dayEvents.length > 8 && <p className="m-0 text-xs text-muted">y {dayEvents.length - 8} más</p>}
+            <Link to={`${base}/obligations?vista=lista`} className="btn no-underline">Ver obligaciones</Link>
+          </section>
+
+          <section className="card grid gap-3">
+            <p className="m-0 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Carga del mes por semana</p>
+            <ul className="m-0 grid list-none gap-2.5 p-0">
+              {weekLoad.map(w => (
+                <li key={w.label} className="flex items-center gap-2.5 text-[0.82rem]">
+                  <span className="w-16 font-mono text-muted">{w.label}</span>
+                  <span aria-hidden="true" className="h-2.5 flex-1 overflow-hidden rounded-sm bg-subtle">
+                    <span className={`block h-full ${w.count === maxLoad && w.count > 2 ? 'bg-brass' : 'bg-info-mid'}`} style={{ width: `${(w.count / maxLoad) * 100}%` }} />
+                  </span>
+                  <span className="w-6 text-right font-mono font-semibold">{w.count}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <section aria-label="Leyenda" className="card flex flex-wrap gap-x-4 gap-y-2 py-4 text-[0.82rem]">
+            {(['progress', 'soon', 'late', 'done', 'project'] as EventTone[]).filter(t => t !== 'project' || !isOperator).map(t => (
+              <span key={t} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className={`size-3 rounded-[3px] ${TONE_CHIP[t]} border border-solid border-current`} />{TONE_LABEL[t]}</span>
+            ))}
+          </section>
+        </aside>
       </div>
 
-      <p style={{ marginBottom: '1rem' }}>
-        <strong>Semáforo:</strong>{' '}
-        <span style={{ color: '#16a34a' }}>● Verde</span>
-        {' · '}
-        <span style={{ color: '#eab308' }}>● Próximo</span>
-        {' · '}
-        <span style={{ color: '#dc2626' }}>● Vencido</span>
-        {' · '}
-        <span style={{ color: '#2563eb' }}>● Proyecto activo</span>
-      </p>
-
-      {loading && <p>Cargando eventos...</p>}
-      {error && <p role="alert">{error}</p>}
-
-      <div
-        style={{
-          background: 'var(--card, #fff)',
-          padding: '1rem',
-          borderRadius: '8px',
-          minHeight: '650px',
-        }}
-      >
-        <Calendar<FiscalEvent>
-          localizer={localizer}
-          events={visibleEvents}
-          startAccessor="start"
-          endAccessor="end"
-          date={date}
-          onNavigate={setDate}
-          view={view}
-          onView={setView}
-          views={[Views.MONTH, Views.WEEK, Views.DAY]}
-          messages={messages}
-          culture="es"
-          popup
-          selectable={false}
-          style={{ height: 620 }}
-          eventPropGetter={eventStyle}
-          onSelectEvent={handleSelectEvent}
-          tooltipAccessor={(event) =>
-            `${event.title} — ${event.status}`
-          }
-        />
-      </div>
-
-      <p className="module-note">
-        {visibleEvents.length} eventos disponibles.
-        Los cambios guardados en Firestore se reflejan
-        automáticamente en el calendario.
-      </p>
     </div>
   )
 }
