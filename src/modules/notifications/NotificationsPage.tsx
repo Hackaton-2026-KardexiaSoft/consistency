@@ -1,33 +1,12 @@
 import { PageHeader } from '../../components/PageHeader'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { where } from 'firebase/firestore'
-import {
-  Bell, BellOff, CalendarClock, CheckCheck, CircleAlert, CircleCheck, ClipboardList, MessageSquare, type LucideIcon,
-} from 'lucide-react'
+import { BellOff, CheckCheck } from 'lucide-react'
+import { NotificationRow } from './NotificationRow'
 import { notificationsService } from './notificationsService'
 import { homeRouteForRole, useAuth } from '../../hooks/useAuth'
-import { timeAgo } from '../../services/period'
-import { AppNotification, NotificationKind } from '../../models'
+import { AppNotification } from '../../models'
 import { EmptyState, SegmentedControl } from '../../components/ui'
-
-const KIND_ICON: Partial<Record<NotificationKind, LucideIcon>> = {
-  TASK_ASSIGNED: ClipboardList,
-  TASK_COMMENT: MessageSquare,
-  TASK_COMPLETED: CircleCheck,
-  TASK_DEADLINE: CalendarClock,
-  TASK_DUE_SOON: CalendarClock,
-  TASK_OVERDUE: CircleAlert,
-  OBLIGATION_DEADLINE: CalendarClock,
-  OBLIGATION_DUE_SOON: CalendarClock,
-  OBLIGATION_OVERDUE: CircleAlert,
-}
-
-const LEVEL_STYLE = {
-  URGENT: 'bg-danger-soft text-danger-ink',
-  WARNING: 'bg-warning-soft text-warning-ink',
-  INFO: 'bg-info-soft text-info-ink',
-} as const
 
 const DAY = 86400000
 
@@ -65,12 +44,6 @@ export default function NotificationsPage() {
   const markAll = () => Promise.all(unread.map((n) => notificationsService.update(n.id, { read: true })))
 
   const base = profile ? homeRouteForRole(profile.role) : ''
-  const linkFor = (n: AppNotification) => {
-    if (!n.sourceId) return null
-    if (n.kind?.startsWith('TASK')) return `${base}/tasks/${n.sourceId}`
-    if (n.kind?.startsWith('OBLIGATION')) return `${base}/obligations?vista=lista&obligacion=${encodeURIComponent(n.sourceId)}`
-    return null
-  }
 
   return (
     <div className="mx-auto min-w-0 max-w-[860px]">
@@ -97,32 +70,7 @@ export default function NotificationsPage() {
         <section key={group.label} aria-label={group.label} className="mb-5">
           <h2 className="mb-2 font-sans text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">{group.label}</h2>
           <ul className="m-0 list-none overflow-hidden rounded-[10px] border border-solid border-border bg-surface p-0">
-            {group.items.map((n) => {
-              const Icon = KIND_ICON[n.kind as NotificationKind] ?? Bell
-              const to = linkFor(n)
-              const body = (
-                <>
-                  <span aria-hidden="true" className={`grid size-9 shrink-0 place-items-center rounded-lg ${n.read ? 'bg-subtle text-muted' : LEVEL_STYLE[n.level] ?? LEVEL_STYLE.INFO}`}>
-                    <Icon size={17} strokeWidth={1.8} />
-                  </span>
-                  <span className="grid min-w-0 flex-1 gap-0.5">
-                    <span className={`text-[0.92rem] ${n.read ? 'text-muted' : 'font-semibold text-ink'}`}>{n.title}</span>
-                    {n.message && <span className="text-[0.82rem] text-muted">{n.message}</span>}
-                    <span className="font-mono text-[0.72rem] text-muted">{timeAgo(n.createdAt)}</span>
-                  </span>
-                  {n.level === 'URGENT' && !n.read && <span className="rounded-full bg-danger-soft px-2 py-0.5 text-[0.7rem] font-semibold text-danger-ink">Urgente</span>}
-                  {!n.read && <span aria-label="Sin leer" className="mt-1.5 size-2 shrink-0 rounded-full bg-unread" />}
-                </>
-              )
-              const cls = `flex w-full items-start gap-3 border-0 border-b border-solid border-subtle px-4 py-3.5 text-left text-foreground no-underline last:border-b-0 hover:bg-canvas ${n.read ? 'bg-transparent' : 'bg-[#F8F9FD]'}`
-              return (
-                <li key={n.id}>
-                  {to
-                    ? <Link to={to} className={cls} onClick={() => markRead(n)}>{body}</Link>
-                    : <button type="button" className={`${cls} cursor-pointer font-[inherit]`} onClick={() => markRead(n)}>{body}</button>}
-                </li>
-              )
-            })}
+            {group.items.map((n) => <NotificationRow key={n.id} n={n} base={base} onRead={markRead} />)}
           </ul>
         </section>
       ))}

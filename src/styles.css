@@ -139,18 +139,6 @@
   .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .row-actions button { border: 1px solid var(--control-border); background: white; min-height: 32px; padding: .35rem .7rem; border-radius: 6px; cursor: pointer; font-size: .8rem; }
   .row-actions a { color: var(--action); text-underline-offset: 3px; font-weight: 650; }
-  .client-table td { overflow-wrap: anywhere; vertical-align: top; }
-  .client-cell-label { display: none; }
-
-  @container (width < 58rem) {
-    .client-table, .client-table tbody { display: block; }
-    .client-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    .client-table tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .65rem; border-bottom: 1px solid var(--border); }
-    .client-table tbody tr:last-child { border-bottom: 0; }
-    .client-table td, .client-table td.num { padding: .4rem; border-bottom: 0; text-align: left; }
-    .client-table td:first-child, .client-table td:last-child { grid-column: 1 / -1; }
-    .client-cell-label { display: block; font-size: .75rem; color: var(--muted); margin-bottom: .15rem; }
-  }
 
   /* ===== Etiquetas de estado ===== */
   .pill { display: inline-block; padding: .18rem .6rem; border-radius: 999px; font-size: .72rem; font-weight: 600; border: 1px solid transparent; }
@@ -178,9 +166,6 @@
 
   .overdue { color: var(--danger); font-weight: 600; }
 
-  /* ===== Cronómetro y formularios compartidos ===== */
-  .timer-card { background: var(--info-soft); border: 1px solid #C9D4EA; border-radius: 10px; padding: 1.3rem; text-align: center; }
-  .timer-display { font-size: 2.4rem; font-weight: 600; font-family: var(--font-numeric); color: var(--ink); font-variant-numeric: tabular-nums; margin: .25rem 0 .8rem; }
 
   /* ===== Reportes ===== */
 
@@ -225,7 +210,11 @@
   .rbc-overlay { border-color: var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(20,28,46,.12); }
   .rbc-overlay-header { font-family: var(--font-numeric); font-size: .78rem; border-color: var(--border); }
 
+  /* ===== Panel lateral deslizable ===== */
+  dialog.drawer[open] { animation: drawer-in .22s ease-out; }
+  @media (prefers-reduced-motion: reduce) { dialog.drawer[open] { animation: none; } }
 }
+@keyframes drawer-in { from { transform: translateX(32px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media print {
   .no-print { display: none !important; }
   .card { border: none; box-shadow: none; }

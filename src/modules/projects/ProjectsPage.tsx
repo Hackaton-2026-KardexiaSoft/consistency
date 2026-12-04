@@ -8,8 +8,9 @@ import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import { can } from '../../services/permissions'
 import { Project, ProjectStatus, Client, AppUser, Task } from '../../models'
 import { tasksService } from '../tasks/tasksService'
-import { Briefcase, Pencil, Plus, Search } from 'lucide-react'
-import { Avatar, EmptyState, Field, FilterBar, FormPanel } from '../../components/ui'
+import { ArrowUpRight, Briefcase, CalendarRange, Pencil, Plus, Search } from 'lucide-react'
+import { Avatar, ChipGroup, DetailPlaceholder, Drawer, EmptyState, Fact, Field, MasterDetail, MasterItem } from '../../components/ui'
+import { isOverdue } from '../tasks/taskLabels'
 
 const STATUS_PILL: Record<ProjectStatus, string> = {
   PLANNED: 'status-planned', ACTIVE: 'status-active', COMPLETED: 'status-completed', CANCELLED: 'status-cancelled',
@@ -40,6 +41,7 @@ export default function ProjectsPage() {
   const [statusFilter, setStatusFilter] = useState<'' | ProjectStatus>('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
   useEffect(() => {
     const unsubP = projectsService.subscribe((items) => { setProjects(items); setLoading(false) })
@@ -84,25 +86,67 @@ export default function ProjectsPage() {
     .filter(p => (p.name + ' ' + clientName(p.clientId)).toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a, b) => (a.endDate || '9999').localeCompare(b.endDate || '9999'))
 
+  const countBy = (st: '' | ProjectStatus) => projects.filter(p => !st || p.status === st).length
+  const selected = visible.find(p => p.id === selectedId) ?? visible[0]
+
+  const detail = !selected ? <DetailPlaceholder>Elige un proyecto de la lista para ver su resumen.</DetailPlaceholder> : (() => {
+    const pr = progress(selected.id)
+    const own = tasks.filter(t => t.projectId === selected.id)
+    const overdue = own.filter(isOverdue).length
+    const inProgress = own.filter(t => t.status === 'IN_PROGRESS').length
+    const estimated = own.reduce((sum, t) => sum + (t.estimatedHours ?? 0), 0)
+    return (
+      <article aria-label={`Resumen de ${selected.name}`} className="grid gap-5 rounded-[10px] border border-solid border-border bg-surface p-6">
+        <header className="grid gap-1.5">
+          <p className="eyebrow">{clientName(selected.clientId)}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="m-0 text-[1.45rem]">{selected.name}</h2>
+            <span className={'status-pill ' + STATUS_PILL[selected.status]}>{STATUS_LABEL[selected.status]}</span>
+          </div>
+          {selected.description && <p className="m-0 text-sm leading-relaxed text-muted">{selected.description}</p>}
+        </header>
+        <div className="grid gap-2 rounded-lg bg-canvas p-4">
+          <span className="flex items-baseline justify-between text-sm"><span className="text-[0.66rem] font-semibold tracking-[0.08em] text-muted uppercase">Avance</span><span className="font-mono"><strong className="text-xl font-medium text-ink">{pr.pct}%</strong> <span className="text-muted">· {pr.done}/{pr.total} tareas</span></span></span>
+          <span aria-hidden="true" className="block h-2 overflow-hidden rounded-sm bg-surface"><span className={`block h-full ${pr.pct === 100 ? 'bg-success' : 'bg-action'}`} style={{ width: `${pr.pct}%` }} /></span>
+        </div>
+        <dl className="m-0 grid grid-cols-3 gap-4 text-center">
+          <Fact label="En progreso"><strong className="font-mono text-lg">{inProgress}</strong></Fact>
+          <Fact label="Vencidas"><strong className={`font-mono text-lg ${overdue ? 'text-danger' : ''}`}>{overdue}</strong></Fact>
+          <Fact label="Horas est."><strong className="font-mono text-lg">{estimated}</strong></Fact>
+        </dl>
+        <dl className="m-0 grid gap-4 border-0 border-t border-solid border-border pt-4 sm:grid-cols-2">
+          <Fact label="Supervisor"><span className="inline-flex items-center gap-2"><Avatar name={supervisorName(selected.supervisorId)} size={24} muted={!selected.supervisorId} />{selected.supervisorId ? supervisorName(selected.supervisorId) : 'Sin supervisor'}</span></Fact>
+          <Fact label="Fechas" mono><span className="inline-flex items-center gap-1.5"><CalendarRange size={14} aria-hidden="true" className="text-muted" />{selected.startDate || '—'} → {selected.endDate || '—'}</span></Fact>
+        </dl>
+        <footer className="flex flex-wrap gap-2 border-0 border-t border-solid border-border pt-4">
+          <Link to={`${base}/projects/${selected.id}`} className="btn no-underline">Ver tareas del proyecto <ArrowUpRight size={15} aria-hidden="true" /></Link>
+          {canEdit && <button type="button" className="btn btn-ghost" onClick={() => handleEdit(selected)}><Pencil size={14} aria-hidden="true" /> Editar</button>}
+        </footer>
+      </article>
+    )
+  })()
+
   return (
     <div className="min-w-0">
       <PageHeader
         eyebrow="Despacho"
         title="Proyectos"
         description="Trabajos por cliente con su supervisor, fechas y avance de tareas."
-        actions={canEdit && !showForm && <button type="button" className="btn" onClick={() => setShowForm(true)}><Plus size={16} aria-hidden="true" /> Nuevo proyecto</button>}
+        actions={canEdit && <button type="button" className="btn" onClick={() => { resetForm(); setShowForm(true) }}><Plus size={16} aria-hidden="true" /> Nuevo proyecto</button>}
       />
 
       {canEdit && showForm && (
-        <FormPanel
+        <Drawer
           title={editingId ? 'Editar proyecto' : 'Nuevo proyecto'}
-          onClose={saving ? undefined : resetForm}
+          onClose={resetForm}
+          busy={saving}
           onSubmit={handleSubmit}
           footer={<>
             <button type="button" className="btn btn-ghost" disabled={saving} onClick={resetForm}>Cancelar</button>
             <button type="submit" className="btn" disabled={saving}>{saving ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear proyecto'}</button>
           </>}
         >
+          {error && <p role="alert" className="alert alert-error m-0">{error}</p>}
           <Field label="Cliente" required>
             <select className="field w-full" value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} required>
               <option value="">Selecciona un cliente</option>
@@ -110,71 +154,62 @@ export default function ProjectsPage() {
             </select>
           </Field>
           <Field label="Nombre del proyecto" required><input className="field w-full" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required /></Field>
-          <Field label="Descripción" className="col-span-full"><input className="field w-full" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
-          <Field label="Estado">
-            <select className="field w-full" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as ProjectStatus })}>
-              {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </Field>
-          <Field label="Supervisor">
-            <select className="field w-full" value={form.supervisorId} onChange={(e) => setForm({ ...form, supervisorId: e.target.value })}>
-              <option value="">Sin supervisor</option>
-              {supervisors.map((sv) => <option key={sv.id} value={sv.id}>{sv.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Inicio"><input className="field w-full font-mono" type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} /></Field>
-          <Field label="Fin"><input className="field w-full font-mono" type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} /></Field>
-          {error && <p role="alert" className="alert alert-error col-span-full m-0">{error}</p>}
-        </FormPanel>
+          <Field label="Descripción"><textarea className="field min-h-[80px] w-full resize-y" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Estado">
+              <select className="field w-full" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as ProjectStatus })}>
+                {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </Field>
+            <Field label="Supervisor">
+              <select className="field w-full" value={form.supervisorId} onChange={(e) => setForm({ ...form, supervisorId: e.target.value })}>
+                <option value="">Sin supervisor</option>
+                {supervisors.map((sv) => <option key={sv.id} value={sv.id}>{sv.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Inicio"><input className="field w-full font-mono" type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} /></Field>
+            <Field label="Fin"><input className="field w-full font-mono" type="date" value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} /></Field>
+          </div>
+        </Drawer>
       )}
 
-      <FilterBar label="Filtros de proyectos" actions={<span className="text-sm text-muted"><span className="font-mono font-semibold text-ink">{visible.length}</span> proyectos</span>}>
-        <Field label="Buscar" className="min-w-[14rem] grow sm:max-w-80">
-          <span className="relative block">
-            <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
-            <input type="search" className="field w-full pl-9" placeholder="Proyecto o cliente…" value={search} onChange={(e) => setSearch(e.target.value)} />
-          </span>
-        </Field>
-        <Field label="Estado">
-          <select className="field" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as '' | ProjectStatus)}>
-            <option value="">Todos</option>
-            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </Field>
-      </FilterBar>
-
-      {loading ? <p role="status" className="text-muted">Cargando…</p> : visible.length === 0 ? (
-        <EmptyState icon={Briefcase} title="No hay proyectos con estos filtros" />
-      ) : (
-        <div className="min-w-0 overflow-x-auto print:overflow-visible">
-          <table className="data-table">
-            <thead><tr><th>Proyecto</th><th>Cliente</th><th>Supervisor</th><th>Avance</th><th>Fechas</th><th>Estado</th><th><span className="sr-only">Acciones</span></th></tr></thead>
-            <tbody>
-              {visible.map((p) => {
+      {loading ? <p role="status" className="text-muted">Cargando…</p> : (
+        <MasterDetail
+          listLabel="Proyectos"
+          toolbar={<>
+            <label className="relative block">
+              <span className="sr-only">Buscar proyecto</span>
+              <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+              <input type="search" className="field w-full pl-9" placeholder="Proyecto o cliente…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </label>
+            <ChipGroup label="Estado" value={statusFilter} onChange={setStatusFilter} options={[
+              { value: '', label: 'Todos', count: countBy('') },
+              ...(Object.keys(STATUS_LABEL) as ProjectStatus[]).map(st => ({ value: st, label: STATUS_LABEL[st], count: countBy(st) })),
+            ]} />
+          </>}
+          list={visible.length === 0 ? (
+            <div className="p-4"><EmptyState compact icon={Briefcase} title="No hay proyectos con estos filtros" /></div>
+          ) : (
+            <ul className="m-0 max-h-[70vh] list-none overflow-y-auto p-0">
+              {visible.map(p => {
                 const pr = progress(p.id)
                 return (
-                  <tr key={p.id}>
-                    <td>
-                      <Link to={`${base}/projects/${p.id}`} className="font-semibold text-ink no-underline hover:underline">{p.name}</Link>
-                      {p.description && <small className="mt-0.5 block text-muted">{p.description}</small>}
-                    </td>
-                    <td>{clientName(p.clientId)}</td>
-                    <td><span className="inline-flex items-center gap-2"><Avatar name={supervisorName(p.supervisorId)} size={24} muted={!p.supervisorId} />{p.supervisorId ? supervisorName(p.supervisorId) : 'Sin supervisor'}</span></td>
-                    <td className="min-w-[9rem]">
-                      <span className="flex items-center gap-2">
-                        <span aria-hidden="true" className="h-1.5 w-20 overflow-hidden rounded-sm bg-subtle"><span className={`block h-full ${pr.pct === 100 ? 'bg-success' : 'bg-action'}`} style={{ width: `${pr.pct}%` }} /></span>
-                        <span className="font-mono text-[0.78rem]">{pr.done}/{pr.total}</span>
-                      </span>
-                    </td>
-                    <td className="font-mono text-[0.8rem] whitespace-nowrap text-muted">{p.startDate || '—'} → {p.endDate || '—'}</td>
-                    <td><span className={'status-pill ' + STATUS_PILL[p.status]}>{STATUS_LABEL[p.status]}</span></td>
-                    <td className="row-actions justify-end">{canEdit && <button type="button" className="inline-flex items-center gap-1" onClick={() => handleEdit(p)}><Pencil size={13} aria-hidden="true" /> Editar</button>}</td>
-                  </tr>
+                  <MasterItem key={p.id} selected={selected?.id === p.id} onSelect={() => setSelectedId(p.id)}>
+                    <span className="grid min-w-0 flex-1 gap-1">
+                      <span className="flex items-center gap-2"><span className="truncate text-sm font-semibold">{p.name}</span>{p.status !== 'ACTIVE' && <span className={'status-pill ' + STATUS_PILL[p.status]}>{STATUS_LABEL[p.status]}</span>}</span>
+                      <span className="truncate text-xs text-muted">{clientName(p.clientId)} · <span className="font-mono">{p.endDate || 'sin fin'}</span></span>
+                    </span>
+                    <span className="grid w-16 justify-items-end gap-1">
+                      <span className="font-mono text-xs">{pr.pct}%</span>
+                      <span aria-hidden="true" className="block h-1 w-full overflow-hidden rounded-sm bg-subtle"><span className={`block h-full ${pr.pct === 100 ? 'bg-success' : 'bg-action'}`} style={{ width: `${pr.pct}%` }} /></span>
+                    </span>
+                  </MasterItem>
                 )
               })}
-            </tbody>
-          </table>
-        </div>
+            </ul>
+          )}
+          detail={detail}
+        />
       )}
     </div>
   )

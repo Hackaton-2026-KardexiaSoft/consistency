@@ -38,6 +38,7 @@ import MonitorPage from './modules/tracker/monitor/MonitorPage'
 import MarginPage from './modules/tracker/costing/MarginPage'
 import TrackerSettingsPage from './modules/tracker/settings/SettingsPage'
 import ProviderSyncPage from './modules/tracker/integration/ProviderSyncPage'
+import SettingsLayout from './modules/settings/SettingsLayout'
 
 function RootRedirect() {
   const { profile, loading } = useAuth()
@@ -142,10 +143,12 @@ export default function App() {
             <Route path="margin" element={<MarginPage />} />
             <Route path="tracker-settings" element={<TrackerSettingsPage />} />
             <Route path="provider-sync" element={<ProviderSyncPage />} />
-            <Route path="users" element={<UsersPage />} />
-            <Route path="rates" element={<RatesPage />} />
-            <Route path="costs" element={<CostsPage />} />
-            <Route path="tracked-apps" element={<TrackedAppsPage />} />
+            <Route element={<SettingsLayout />}>
+              <Route path="users" element={<UsersPage />} />
+              <Route path="tracked-apps" element={<TrackedAppsPage />} />
+              <Route path="rates" element={<RatesPage />} />
+              <Route path="costs" element={<CostsPage />} />
+            </Route>
             <Route path="clients" element={<ClientsPage />} />
             <Route path="expedientes/:clientId?" element={<ClientDossier />} />
             <Route path="projects" element={<ProjectsPage />} />

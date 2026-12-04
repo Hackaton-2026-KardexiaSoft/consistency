@@ -57,9 +57,9 @@ export default function RatesPage() {
   const current = sorted.find(isCurrent)
 
   return (
-    <div className="mx-auto min-w-0 max-w-[1000px]">
+    <div className="min-w-0">
       {dialog}
-      <PageHeader eyebrow="Administración" title="Tarifas por cliente" description="Precio por hora que se cobra a cada cliente. El cobro estimado usa la tarifa vigente en la fecha en que se trabajó." />
+      <PageHeader level={2} title="Tarifas por cliente" description="Precio por hora que se cobra a cada cliente. El cobro estimado usa la tarifa vigente en la fecha en que se trabajó." />
 
       <FilterBar label="Cliente">
         <Field label="Cliente" className="min-w-[16rem]">

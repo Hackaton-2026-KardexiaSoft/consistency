@@ -33,7 +33,7 @@ export default function CostsPage() {
   )
 
   if (!profile) return null
-  if (!allowed) return <div className="min-w-0"><PageHeader eyebrow="Administración" title="Costo por hora" /><EmptyState icon={Lock} title="No tienes permiso para ver esta sección">Solo Administrador y Superusuario pueden consultar los costos.</EmptyState></div>
+  if (!allowed) return <div className="min-w-0"><PageHeader level={2} title="Costo por hora" /><EmptyState icon={Lock} title="No tienes permiso para ver esta sección">Solo Administrador y Superusuario pueden consultar los costos.</EmptyState></div>
 
   const valueFor = (id: string) => drafts[id] ?? (costOf.has(id) ? String(costOf.get(id)) : '')
 
@@ -54,9 +54,9 @@ export default function CostsPage() {
   const average = defined.length ? defined.reduce((sum, u) => sum + (costOf.get(u.id) ?? 0), 0) / defined.length : 0
 
   return (
-    <div className="mx-auto min-w-0 max-w-[1000px]">
+    <div className="min-w-0">
       <PageHeader
-        eyebrow="Administración"
+        level={2}
         title="Costo por hora"
         description="Lo que le cuesta a la empresa cada hora de un colaborador. Solo lo ven Administrador y Superusuario."
         actions={<span className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-1 text-xs font-semibold text-muted"><Lock size={12} aria-hidden="true" />Dato confidencial</span>}
