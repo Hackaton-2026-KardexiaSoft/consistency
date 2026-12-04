@@ -286,12 +286,14 @@ export interface SplitPlan {
   moved: number
   keepMeasured: number
   movedMeasured: number
+  keepTools: BlockTool[]
+  movedTools: BlockTool[]
 }
 
 // RF-CON-10: dividir un bloque. La inactividad que contiene se queda en el original, que debe conservar
-// más minutos que ella (para repartirla se cambia la inactividad); lo medido se reparte según el tiempo
-// de pantalla (minutos menos la inactividad), no según el total.
-export function planSplit(block: Pick<TrackerBlock, 'id' | 'minutes' | 'minutesMeasured'>, part: number, dayIdle: HeldIdle[] = []): SplitPlan {
+// más minutos que ella (para repartirla se cambia la inactividad); lo medido y las herramientas se
+// reparten según el tiempo de pantalla (minutos menos la inactividad), no según el total.
+export function planSplit(block: Pick<TrackerBlock, 'id' | 'minutes' | 'minutesMeasured' | 'tools'>, part: number, dayIdle: HeldIdle[] = []): SplitPlan {
   const { keep, moved } = splitMinutes(block.minutes, part)
   const idle = idleIn(block.id, dayIdle, ['KEEP', 'ACTIVITY'])
   const held = sumMinutes(idle)
@@ -301,8 +303,18 @@ export function planSplit(block: Pick<TrackerBlock, 'id' | 'minutes' | 'minutesM
       `${max > 0 ? `Puedes separar como máximo ${max} min` : 'No hay tiempo que separar'}: el bloque incluye ${fmtHM(held)} de ${idleRanges(idle)}. Para repartir ese tiempo, cambia la inactividad.`
     )
   }
-  const keepMeasured = Math.round((block.minutesMeasured * (keep - held)) / (block.minutes - held))
-  return { keep, moved, keepMeasured, movedMeasured: block.minutesMeasured - keepMeasured }
+  const screen = block.minutes - held
+  const keepMeasured = Math.round((block.minutesMeasured * (keep - held)) / screen)
+  // Cada herramienta se reparte en la misma proporción (al décimo de minuto); las que quedan en 0 se quitan.
+  const keepTools: BlockTool[] = []
+  const movedTools: BlockTool[] = []
+  for (const t of block.tools) {
+    const m = Math.round((t.minutes * moved * 10) / screen) / 10
+    const k = Math.round((t.minutes - m) * 10) / 10
+    if (k > 0) keepTools.push({ ...t, minutes: k })
+    if (m > 0) movedTools.push({ ...t, minutes: m })
+  }
+  return { keep, moved, keepMeasured, movedMeasured: block.minutesMeasured - keepMeasured, keepTools, movedTools }
 }
 
 // RF-CON-08: el ajuste no puede dejar el bloque con menos minutos que la inactividad mantenida en él

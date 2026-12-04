@@ -374,12 +374,29 @@ describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
       'Puedes separar como máximo 9 min: el bloque incluye 1:15 de la inactividad de 14:01–15:16. Para repartir ese tiempo, cambia la inactividad.'
     )
     expect(() => planSplit(A85, 10, [kept])).toThrow(/como máximo 9 min/)
-    expect(planSplit(A85, 9, [kept])).toEqual({ keep: 76, moved: 9, keepMeasured: 1, movedMeasured: 9 })
-    expect(planSplit(A85, 4, [kept])).toEqual({ keep: 81, moved: 4, keepMeasured: 6, movedMeasured: 4 })
+    expect(planSplit(A85, 9, [kept])).toMatchObject({ keep: 76, moved: 9, keepMeasured: 1, movedMeasured: 9 })
+    expect(planSplit(A85, 4, [kept])).toMatchObject({ keep: 81, moved: 4, keepMeasured: 6, movedMeasured: 4 })
     // La salida registrada como actividad no tiene otro tiempo que separar.
     expect(() => planSplit(M, 30, [activity])).toThrow(/^No hay tiempo que separar: el bloque incluye 1:15 de la inactividad de 14:01–15:16/)
     // Sin inactividad se reparte como siempre.
-    expect(planSplit({ ...B, minutesMeasured: 40 }, 21, [kept])).toEqual({ keep: 21, moved: 21, keepMeasured: 20, movedMeasured: 20 })
+    expect(planSplit({ ...B, minutesMeasured: 40 }, 21, [kept])).toMatchObject({ keep: 21, moved: 21, keepMeasured: 20, movedMeasured: 20 })
+  })
+
+  it('dividir reparte las herramientas en proporción entre las dos partes (#7)', () => {
+    const tool = (title: string, minutes: number) => ({ app: 'EXCEL.EXE', title, minutes })
+    // 1:19 de 0:38 + 0:27 + 0:14; se separan 15 min.
+    const b = { ...B, minutes: 79, minutesMeasured: 79, tools: [tool('Balanza', 38), tool('Conciliación', 27), tool('Auxiliares', 14)] }
+    const plan = planSplit(b, 15)
+    expect(plan.movedTools).toEqual([tool('Balanza', 7.2), tool('Conciliación', 5.1), tool('Auxiliares', 2.7)])
+    expect(plan.keepTools).toEqual([tool('Balanza', 30.8), tool('Conciliación', 21.9), tool('Auxiliares', 11.3)])
+    // Una herramienta que en la parte nueva queda en 0 no se copia.
+    const tiny = planSplit({ ...b, tools: [...b.tools, tool('Portal', 0.2)] }, 15)
+    expect(tiny.movedTools.map((t) => t.title)).toEqual(['Balanza', 'Conciliación', 'Auxiliares'])
+    expect(tiny.keepTools.map((t) => t.title)).toContain('Portal')
+    // Con inactividad mantenida, la proporción es sobre el tiempo de pantalla: 4 de 10 min.
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    const A85 = { ...A, minutes: 85, tools: [tool('WhatsApp', 6), tool('Outlook', 4)] }
+    expect(planSplit(A85, 4, [kept])).toMatchObject({ movedTools: [tool('WhatsApp', 2.4), tool('Outlook', 1.6)], keepTools: [tool('WhatsApp', 3.6), tool('Outlook', 2.4)] })
   })
 
   it('ajustar no deja el bloque por debajo de la inactividad mantenida en él (#9)', () => {

@@ -62,12 +62,13 @@ export async function adjustMinutes(actor: AppUser, block: TrackerBlock, minutes
 
 // RF-CON-10: la inactividad del día dice cuántos minutos del bloque no se pueden separar (planSplit).
 export async function split(actor: AppUser, block: TrackerBlock, part: number, clientId: string, process: ProcessKey, dayIdle: IdlePeriod[]): Promise<void> {
-  const { keep, moved, keepMeasured, movedMeasured } = planSplit(block, Math.round(part), dayIdle)
+  const { keep, moved, keepMeasured, movedMeasured, keepTools, movedTools } = planSplit(block, Math.round(part), dayIdle)
   const batch = writeBatch(db)
   const ref = doc(collection(db, COL.blocks))
   batch.update(doc(db, COL.blocks, block.id), {
     minutes: keep,
     minutesMeasured: keepMeasured,
+    tools: keepTools,
     origin: 'ADJUSTED',
     adjustReason: block.adjustReason || 'División de bloque',
     updatedAt: now(),
@@ -84,7 +85,7 @@ export async function split(actor: AppUser, block: TrackerBlock, part: number, c
     adjustReason: 'División de bloque',
     status: clientId ? 'PENDING' : 'UNCLASSIFIED',
     detection: 'MANUAL',
-    tools: block.tools,
+    tools: movedTools,
   })
   await batch.commit()
   await audit(actor, 'bloque', block.id, 'dividir', { minutes: block.minutes }, { keep, moved, nuevo: ref.id, clientId })
