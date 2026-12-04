@@ -39,7 +39,7 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -65,7 +65,8 @@ SAMPLE_SECONDS = 5  # muestreo de la ventana activa
 FLUSH_SECONDS = 60  # envío de eventos cerrados (CU-01: cada 60 s)
 HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
 PARAMS_SECONDS = 600  # relee exclusiones y umbral (RF-ADM-05: < 15 min)
-MAX_SEGMENT_SECONDS = 300  # un evento largo se corta cada 5 min para que llegue pronto (RNF-02)
+MAX_SEGMENT_SECONDS = 300  # ningún evento dura más de 5 min, de ningún tipo, para que llegue pronto (RNF-02)
+MAX_SEGMENT_MS = MAX_SEGMENT_SECONDS * 1000
 IDLE_MIN_SECONDS = 60  # umbral mínimo (y de respaldo) de inactividad: 1 min sin teclado ni ratón
 # Escritorio Remoto: el cliente clásico (mstsc) y el de la app nueva de Windows (msrdc). En minúsculas.
 SERVER_APPS = {"mstsc.exe", "msrdc.exe"}
@@ -141,6 +142,32 @@ def umbral_inactividad(params: dict) -> int:
     if not math.isfinite(segundos):
         return IDLE_MIN_SECONDS
     return max(IDLE_MIN_SECONDS, int(segundos))
+
+
+def siguiente_medianoche(ms: int) -> int:
+    """Instante (ms) de la siguiente medianoche local después de ms."""
+    dia = datetime.fromtimestamp(ms / 1000).date() + timedelta(days=1)
+    return int(datetime(dia.year, dia.month, dia.day).timestamp() * 1000)
+
+
+def trozos(start: int, end: int) -> list[tuple[int, int]]:
+    """Divide [start, end] en trozos contiguos de ≤ 5 min que no cruzan la medianoche local.
+
+    Cada trozo empieza exactamente donde terminó el anterior, así la web puede volver a
+    unir un periodo IDLE largo (mismo deviceId, end == start del siguiente).
+    """
+    partes = []
+    t = start
+    while t < end:
+        fin = min(t + MAX_SEGMENT_MS, end, siguiente_medianoche(t))
+        partes.append((t, fin))
+        t = fin
+    return partes
+
+
+def corte_alineado(start: int, now: int) -> int:
+    """Último múltiplo de 5 min desde start que no pasa de now (para cortar en trozos exactos)."""
+    return start + (now - start) // MAX_SEGMENT_MS * MAX_SEGMENT_MS
 
 
 # ---------------------------------------------------------------- Firebase REST
@@ -450,28 +477,30 @@ class Agent:
         self.retenidos = []
 
     def _emitir(self, seg: dict) -> None:
-        end_ms = seg["end"]
-        dur = (end_ms - seg["start"]) // 1000
-        event_id = f"{self.cfg['deviceId']}_{seg['start']}"
-        self.q.put(
-            event_id,
-            {
-                "userId": self.s.uid,
-                "deviceId": self.cfg["deviceId"],
-                "deviceName": socket.gethostname(),
-                "app": seg["app"][:300],
-                "title": seg["title"][:1000],
-                "url": seg["url"][:1000],
-                "path": "",
-                "start": seg["start"],
-                "end": end_ms,
-                "durationSec": int(dur),
-                "kind": seg["kind"],
-                "date": datetime.fromtimestamp(seg["start"] / 1000).strftime("%Y-%m-%d"),
-                "source": "AGENT",
-                "createdAt": int(time.time() * 1000),
-            },
-        )
+        """Encola el tramo como eventos de ≤ 5 min; cada uno con id {deviceId}_{inicio del trozo}."""
+        for ini, fin in trozos(seg["start"], seg["end"]):
+            dur = (fin - ini) // 1000
+            if dur < 1:  # resto de menos de 1 s junto a la medianoche
+                continue
+            self.q.put(
+                f"{self.cfg['deviceId']}_{ini}",
+                {
+                    "userId": self.s.uid,
+                    "deviceId": self.cfg["deviceId"],
+                    "deviceName": socket.gethostname(),
+                    "app": seg["app"][:300],
+                    "title": seg["title"][:1000],
+                    "url": seg["url"][:1000],
+                    "path": "",
+                    "start": ini,
+                    "end": fin,
+                    "durationSec": int(dur),
+                    "kind": seg["kind"],
+                    "date": datetime.fromtimestamp(ini / 1000).strftime("%Y-%m-%d"),
+                    "source": "AGENT",
+                    "createdAt": int(time.time() * 1000),
+                },
+            )
 
     def sample(self, now: int | None = None) -> None:
         now = int(time.time() * 1000) if now is None else now
@@ -497,6 +526,11 @@ class Agent:
                 self.close_segment(start)
                 self.recortar_retenidos(start)
                 self.segment = {"kind": "IDLE", "app": "", "title": "", "url": "", "start": start, "excluded": False}
+            elif now - self.segment["start"] >= MAX_SEGMENT_MS:
+                # La ausencia sigue: se envía lo que va en trozos exactos y el IDLE continúa sin hueco.
+                corte = corte_alineado(self.segment["start"], now)
+                self.close_segment(corte)
+                self.segment = {"kind": "IDLE", "app": "", "title": "", "url": "", "start": corte, "excluded": False}
             self.current = {**self.current, "idle": True}
             return
 
@@ -508,10 +542,14 @@ class Agent:
         self.current = {"app": "" if excluded else app, "title": "" if excluded else title, "url": "" if excluded else url, "idle": False}
         seg = self.segment
         same = seg and seg["kind"] == kind and seg["app"] == app and seg["title"] == title and seg["url"] == url
-        too_long = seg and (now - seg["start"]) / 1000 >= MAX_SEGMENT_SECONDS
-        if not same or too_long:
+        if not same:
             self.close_segment(now)
             self.segment = {"kind": kind, "app": app, "title": title, "url": url, "start": now, "excluded": excluded}
+        elif now - seg["start"] >= MAX_SEGMENT_MS:
+            # Misma ventana (también Escritorio Remoto) por 5 min: se corta en el minuto exacto y sigue.
+            corte = corte_alineado(seg["start"], now)
+            self.close_segment(corte)
+            self.segment = {**seg, "start": corte, "excluded": excluded}
 
     def flush(self) -> None:
         pending = self.q.take()
