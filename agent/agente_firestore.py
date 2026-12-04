@@ -31,6 +31,7 @@ import base64
 import ctypes
 import getpass
 import json
+import math
 import os
 import platform
 import socket
@@ -65,7 +66,7 @@ FLUSH_SECONDS = 60  # envío de eventos cerrados (CU-01: cada 60 s)
 HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
 PARAMS_SECONDS = 600  # relee exclusiones y umbral (RF-ADM-05: < 15 min)
 MAX_SEGMENT_SECONDS = 300  # un evento largo se corta cada 5 min para que llegue pronto (RNF-02)
-IDLE_START_SECONDS = 60  # a partir de 1 min sin teclado ni ratón se abre un tramo inactivo
+IDLE_MIN_SECONDS = 60  # umbral mínimo (y de respaldo) de inactividad: 1 min sin teclado ni ratón
 SERVER_APPS = {"mstsc.exe"}
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
 
@@ -119,6 +120,24 @@ def load_config() -> dict:
 
 def save_config(cfg: dict) -> None:
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+def umbral_inactividad(params: dict) -> int:
+    """Segundos sin teclado ni ratón para abrir un tramo IDLE (RF-CAP-07).
+
+    Usa idleThresholdMin de trackerSettings/params (en minutos) × 60, con 60 s
+    como mínimo; si falta o no es un número válido, 60 s.
+    """
+    valor = params.get("idleThresholdMin")
+    if isinstance(valor, bool):
+        return IDLE_MIN_SECONDS
+    try:
+        segundos = float(valor) * 60
+    except (TypeError, ValueError):
+        return IDLE_MIN_SECONDS
+    if not math.isfinite(segundos):
+        return IDLE_MIN_SECONDS
+    return max(IDLE_MIN_SECONDS, int(segundos))
 
 
 # ---------------------------------------------------------------- Firebase REST
@@ -333,6 +352,7 @@ class Agent:
         self.q = queue
         self.cfg = cfg
         self.user = user
+        # Mismos valores por defecto que la web (DEFAULT_PARAMS) mientras no llega trackerSettings/params.
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5}
         self.segment: dict | None = None
         self.paused = False
@@ -400,7 +420,7 @@ class Agent:
             return
 
         idle_s = segundos_inactivo()
-        if idle_s >= IDLE_START_SECONDS:
+        if idle_s >= umbral_inactividad(self.params):
             start = now - int(idle_s * 1000)
             if not self.segment or self.segment["kind"] != "IDLE":
                 self.close_segment(start)
