@@ -55,6 +55,7 @@ class SesionFalsa:
         self.uid = uid
         self.necesita_login = False
         self.enviados: list[tuple[str, dict]] = []
+        self.hora_servidor: list[tuple[str, ...]] = []  # los campos con la hora del servidor de cada commit
         self.docs: dict[str, dict | None] = {"users/u1": {"active": True, "name": "Ana"}, "trackerSettings/params": None}
 
     def retomar(self):
@@ -63,8 +64,9 @@ class SesionFalsa:
     def get_doc(self, path):
         return self.docs.get(path)
 
-    def commit(self, docs, merge_fields=False):
+    def commit(self, docs, merge_fields=False, hora_servidor=()):
         self.enviados.extend(docs)
+        self.hora_servidor.append(hora_servidor)
 
 
 class Resp:
@@ -92,6 +94,10 @@ class FirebaseFalso:
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5, "inheritWindowMin": 10}
         self.escrituras: list[dict] = []
         self.status_commit = 200
+        self.rechaza: set[str] = set()  # ids de eventos que las reglas rechazan (C3)
+        self.rechaza_hora_servidor = False  # reglas de hoy: devices con los 13 campos, sin serverSync
+        self.commits = 0
+        self.token_de: dict[str, str] = {}  # id del evento → sesión con la que se escribió
 
     def post(self, url, json=None, data=None, headers=None, timeout=None):  # noqa: A002 - firma de requests
         if "securetoken.googleapis.com" in url:
@@ -104,9 +110,18 @@ class FirebaseFalso:
             return Resp(200, {"id_token": f"id-{token}", "user_id": uid, "refresh_token": token, "expires_in": "3600"})
         if url.endswith(":commit"):
             assert headers["Authorization"].startswith("Bearer id-")
+            self.commits += 1
             if self.status_commit != 200:
                 return Resp(self.status_commit, {"error": {"message": "PERMISSION_DENIED"}})
+            ids = [w["update"]["name"].rsplit("/", 1)[1] for w in json["writes"]]
+            if self.rechaza.intersection(ids):  # Firestore rechaza el lote completo
+                return Resp(403, {"error": {"message": "PERMISSION_DENIED"}})
+            if self.rechaza_hora_servidor and any(
+                "/devices/" in w["update"]["name"] and "updateTransforms" in w for w in json["writes"]
+            ):
+                return Resp(403, {"error": {"message": "PERMISSION_DENIED"}})
             self.escrituras.extend(json["writes"])
+            self.token_de.update({i: headers["Authorization"] for i in ids})
             return Resp(200, {})
         raise AssertionError(f"POST inesperado: {url}")
 
@@ -381,6 +396,103 @@ def test_el_heartbeat_aplica_las_exclusiones_vigentes(agente, monkeypatch, pesta
     assert beat["idle"] is True and beat["currentApp"] == beat["currentTitle"] == beat["currentUrl"] == ""
     e.cerrar()
     assert all(d["app"] != "brave.exe" for d in e.eventos())
+
+
+# ------------------------------------------------------------------ PRIV-10: sin exclusiones y ventanas privadas
+def test_sin_exclusiones_solo_se_registra_la_aplicacion(agente, monkeypatch, pestanas):
+    """Mientras no se pudieron leer las exclusiones no se guarda título, URL ni ruta, ni en el respaldo."""
+    consultas = []
+    agente.rutas = lambda app, title, pid: consultas.append(title) or r"C:\Clientes\ACME\Balanza.xlsx"
+    agente.params_cargados = False
+    pestanas.reportar("Banco", "https://mibanco.com/cuentas")
+    e = Escena(agente, monkeypatch, ventana=("EXCEL.EXE", "Balanza ACME.xlsx - Excel", 10))
+    e.muestrear(MIN)
+    agente.guardar_abierto()
+    respaldo = agente.q.leer_abierto()["segment"]
+    assert (respaldo["app"], respaldo["title"], respaldo["url"], respaldo["path"]) == ("EXCEL.EXE", "", "", "")
+    e.ventana = ("brave.exe", "Banco - Brave", 11)
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [(d["app"], d["title"], d["url"], d["path"]) for d in e.eventos()] == [
+        ("EXCEL.EXE", "", "", ""),
+        ("brave.exe", "", "", ""),
+    ]
+    assert consultas == []  # ni siquiera se buscó la ruta del documento
+
+
+def test_al_llegar_las_exclusiones_el_tramo_abierto_ya_lleva_titulo_y_ruta(agente, monkeypatch):
+    agente.rutas = lambda app, title, pid: r"C:\Clientes\ACME\Balanza.xlsx"
+    agente.params_cargados = False
+    e = Escena(agente, monkeypatch, ventana=("EXCEL.EXE", "Balanza.xlsx - Excel", 10))
+    e.muestrear(MIN)
+    agente.params_cargados = True  # se leyeron las exclusiones y se aplican a todo el tramo
+    e.muestrear(MIN)
+    e.cerrar()
+    [ev] = e.eventos()
+    assert (ev["title"], ev["path"], ev["start"]) == ("Balanza.xlsx - Excel", r"C:\Clientes\ACME\Balanza.xlsx", T0 + 5 * SEG)
+
+
+def test_lo_excluido_no_se_guarda_con_titulo_en_el_respaldo(agente, monkeypatch):
+    agente.params = {**agente.params, "excludedApps": ["whatsapp.exe"]}
+    e = Escena(agente, monkeypatch, ventana=("WhatsApp.exe", "Chat con el contador"))
+    e.muestrear(MIN)
+    agente.guardar_abierto()
+    respaldo = agente.q.leer_abierto()["segment"]
+    assert respaldo["excluded"] is True and respaldo["title"] == ""
+
+
+@pytest.mark.parametrize(
+    "app,title,esperado",
+    [
+        ("msedge.exe", "Banco - [InPrivate] - Microsoft\u200b Edge", True),
+        ("msedge.exe", "Nueva pestaña InPrivate y 2 páginas más - [InPrivate] - Microsoft\u200b Edge", True),
+        ("firefox.exe", "Correo — Navegación privada de Mozilla Firefox", True),
+        ("firefox.exe", "Correo — Mozilla Firefox Private Browsing", True),
+        ("chrome.exe", "Nueva pestaña de incógnito - Google Chrome", True),
+        ("chrome.exe", "New Incognito Tab - Google Chrome", True),
+        ("brave.exe", "Nueva pestaña privada - Brave", True),
+        ("brave.exe", "New Private Tab - Brave", True),
+        ("brave.exe", "SAT - Clave privada de la e.firma - Brave", False),  # «privada» sola no basta
+        ("excel.exe", "Incognito.xlsx - Excel", False),  # no es navegador
+        ("msedge.exe", "Declaraciones - Personal - Microsoft\u200b Edge", False),
+    ],
+)
+def test_ventanas_privadas_o_de_incognito_por_el_titulo(agente, pestanas, app, title, esperado):
+    assert agente.es_excluido(app, title, "") is esperado
+
+
+def test_la_ventana_de_incognito_que_reporta_la_extension_no_se_registra(agente, monkeypatch, pestanas):
+    pestanas.reportar("Mi banco", "", privada=True)  # extensión 1.3 con permiso en incógnito
+    pestanas.reportar("SAT", "https://sat.gob.mx/")
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "Mi banco - Brave"))
+    e.muestrear(2 * MIN)
+    agente.heartbeat()
+    _, beat = agente.s.enviados[-1]
+    assert beat["currentApp"] == ""
+    e.ventana = ("brave.exe", "SAT - Brave")
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [(d["title"], d["url"]) for d in e.eventos()] == [("SAT - Brave", "https://sat.gob.mx/")]
+    assert pestanas.url_para("Mi banco - Brave") is None
+
+
+def test_ventana_que_la_extension_no_confirma_va_sin_titulo_ni_url(agente, monkeypatch, pestanas):
+    """Con la extensión en Brave, una ventana sin pestaña reportada es de incógnito (sin permiso) u otro perfil."""
+    pestanas.reportar("SAT", "https://sat.gob.mx/")
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "SAT - Brave"))
+    e.muestrear(MIN)
+    e.ventana = ("brave.exe", "Resultados del laboratorio - Brave")  # incógnito: la extensión no la ve
+    e.muestrear(MIN)
+    agente.guardar_abierto()
+    assert agente.q.leer_abierto()["segment"]["title"] == ""
+    e.ventana = ("msedge.exe", "factura.pdf - Personal - Microsoft\u200b Edge")  # Edge sin la extensión
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [(d["app"], d["title"], d["url"]) for d in e.eventos()] == [
+        ("brave.exe", "SAT - Brave", "https://sat.gob.mx/"),
+        ("brave.exe", "", ""),
+        ("msedge.exe", "factura.pdf - Personal - Microsoft\u200b Edge", ""),
+    ]
 
 
 # ------------------------------------------------------------------ umbral de inactividad (a)
@@ -788,12 +900,35 @@ def test_formato_del_evento_e_id_deviceid_start(agente, monkeypatch):
         assert type(d[campo]) is int
 
 
+def unidades_utf16(texto: str) -> int:
+    return len(texto.encode("utf-16-le")) // 2
+
+
 def test_campos_largos_se_recortan_a_lo_que_aceptan_las_reglas(agente):
-    agente.segment = {"kind": "WINDOW", "app": "a" * 400, "title": "t" * 1500, "url": "u" * 1500, "start": T0, "excluded": False}
+    agente.segment = {"kind": "WINDOW", "app": "a" * 400, "title": "t" * 2500, "url": "u" * 2500, "start": T0, "excluded": False}
     agente.close_segment(T0 + MIN)
     agente.liberar()
     [(_, d)] = agente.q.take()
-    assert (len(d["app"]), len(d["title"]), len(d["url"])) == (300, 1000, 1000)
+    assert (len(d["app"]), len(d["title"]), len(d["url"])) == (300, 2000, 2000)
+
+
+def test_los_recortes_cuentan_unidades_utf16_como_las_reglas(agente):
+    """TT-11: un emoji vale 2 en las reglas; recortar por caracteres dejaba pasar títulos de más."""
+    agente.segment = {"kind": "WINDOW", "app": "𝔸" * 200, "title": "x" + "😀" * 1500, "url": "https://a.mx/" + "é" * 2500, "start": T0, "excluded": False}
+    agente.close_segment(T0 + MIN)
+    agente.liberar()
+    [(_, d)] = agente.q.take()
+    assert unidades_utf16(d["app"]) == 300 and unidades_utf16(d["url"]) == 2000
+    assert d["title"] == "x" + "😀" * 999 and unidades_utf16(d["title"]) == 1999  # sin partir el último emoji
+    json.dumps(d, ensure_ascii=False).encode("utf-8")  # sin mitades de pares sustitutos
+
+
+@pytest.mark.parametrize(
+    "texto,maximo,esperado",
+    [("abc", 2, "ab"), ("a😀b", 2, "a"), ("a😀b", 3, "a😀"), ("a😀b", 4, "a😀b"), ("", 5, ""), ("ñandú", 5, "ñandú")],
+)
+def test_recortar_utf16(texto, maximo, esperado):
+    assert af.recortar_utf16(texto, maximo) == esperado
 
 
 def test_tramos_de_menos_de_1_s_no_se_envian(agente):
@@ -812,9 +947,59 @@ def test_heartbeat_con_los_campos_de_devices(agente, monkeypatch):
     path, d = agente.s.enviados[-1]
     assert path == f"devices/{agente.s.uid}_{DEVICE}"
     assert set(d) == CAMPOS_DEVICE
-    assert d["status"] == "CAPTURING" and d["currentApp"] == "brave.exe" and d["currentUrl"] == "https://sat.gob.mx/aplicacion"
+    assert d["status"] == "CAPTURING" and d["currentApp"] == "brave.exe"
+    assert d["currentTitle"] == d["currentUrl"] == ""  # PRIV-07: el monitor solo ve la aplicación
     assert d["idle"] is False and d["userName"] == "Ana" and d["consentAt"] == T0
     assert isinstance(d["lastSync"], int) and isinstance(d["queued"], int)
+
+
+def test_heartbeat_pide_la_hora_del_servidor_en_serversync(con_firebase):
+    fb, _s, a = con_firebase
+    a.heartbeat()
+    [w] = fb.escrituras
+    assert w["update"]["name"].endswith(f"/devices/u1_{DEVICE}") and "updateMask" not in w
+    assert set(w["update"]["fields"]) == CAMPOS_DEVICE  # los mismos 13 campos: serverSync lo pone Firestore
+    assert w["updateTransforms"] == [{"fieldPath": "serverSync", "setToServerValue": "REQUEST_TIME"}]
+
+
+def test_heartbeat_sin_serversync_mientras_las_reglas_no_lo_acepten(con_firebase, capsys):
+    fb, _s, a = con_firebase
+    fb.rechaza_hora_servidor = True  # reglas de hoy: exactamente los 13 campos
+    for _ in range(3):
+        a.heartbeat()
+    latidos = [w for w in fb.escrituras if "/devices/" in w["update"]["name"]]
+    assert len(latidos) == 3 and all("updateTransforms" not in w for w in latidos)
+    assert fb.commits == 4  # solo el primer latido se reintentó, enseguida y sin serverSync
+    salida = capsys.readouterr().out
+    assert salida.count("todavía no aceptan serverSync") == 1 and "No se pudo publicar" not in salida
+
+
+def test_heartbeat_deja_en_el_log_un_fallo_por_racha(agente, capsys):
+    commit = agente.s.commit
+
+    def rechazado(docs, merge_fields=False, hora_servidor=()):
+        raise af.ErrorFirestore(403, '{"error": {"message": "PERMISSION_DENIED"}}')
+
+    agente.s.commit = rechazado  # p. ej. el reloj de Windows está desfasado más de 10 min
+    agente.heartbeat()
+    agente.heartbeat()
+    salida = capsys.readouterr().out
+    assert salida.count("No se pudo publicar el latido") == 1 and "Firestore respondió 403" in salida
+    assert "revisa la fecha y la hora de Windows" in salida
+    assert "serverSync" not in salida  # sin serverSync tampoco salió: no era por él
+    agente.s.commit = commit
+    agente.heartbeat()
+    agente.heartbeat()
+    assert capsys.readouterr().out.count("se volvió a publicar") == 1
+    assert agente.s.hora_servidor == [("serverSync",), ("serverSync",)]  # se sigue pidiendo la hora del servidor
+
+
+def test_heartbeat_recorta_el_nombre_a_lo_que_aceptan_las_reglas(agente, monkeypatch):
+    agente.user = {"name": "Ñ" * 150 + "😀" * 40}
+    Escena(agente, monkeypatch).muestrear(10 * SEG)
+    agente.heartbeat()
+    _, d = agente.s.enviados[-1]
+    assert unidades_utf16(d["userName"]) <= 200 and d["userName"].startswith("Ñ" * 150)
 
 
 def test_heartbeat_con_otra_cuenta_en_el_mismo_equipo_usa_su_propio_documento(agente, monkeypatch):
@@ -891,6 +1076,81 @@ def test_apartar_y_recuperar_eventos_de_otra_cuenta(cola):
     assert cola.size() == 0
     assert cola.recuperar("u2") == 1
     assert dict(cola.take()) == {"e1": {"userId": "u2"}}
+
+
+def test_lo_apartado_se_borra_a_los_7_dias(cola):
+    for i in ("a", "b", "c"):
+        cola.put(i, {"userId": "u2"})
+    cola.apartar(["a"])
+    cola.rechazar(["b"])
+    with cola.lock:  # apartado por una versión anterior, sin fecha
+        cola.db.execute("INSERT INTO ilegibles (id, payload) VALUES ('viejo', x'00')")
+        cola.db.commit()
+    ahora = int(time.time() * 1000)
+    assert cola.purgar_apartados(ahora + 6 * 86_400_000) == 0
+    assert cola.purgar_apartados(ahora + 7 * 86_400_000 + 5000) == 2
+    assert cola.apartadas("otra_cuenta") == cola.apartadas("rechazados") == []
+    assert cola.apartadas("ilegibles") == ["viejo"]  # cuenta desde la primera purga que lo vio
+    assert [i for i, _ in cola.take()] == ["c"]
+
+
+def test_el_cambio_de_cuenta_descarta_tambien_los_rechazados_de_la_anterior(cola):
+    for i, uid in (("a", "u1"), ("b", "u1"), ("c", "u2"), ("d", "u2")):
+        cola.put(i, {"userId": uid})
+    cola.rechazar(["a", "c"], "Firestore respondió 403: PERMISSION_DENIED")
+    with cola.lock:  # rechazado que ya no se puede descifrar
+        cola.db.execute("INSERT INTO rechazados (id, payload) VALUES ('ilegible', x'00')")
+        cola.db.commit()
+    assert cola.descartar_ajenos("u2") == 3  # a y b de u1, y el rechazado ilegible
+    assert cola.apartadas("rechazados") == ["c"] and [i for i, _ in cola.take()] == ["d"]
+
+
+def test_cola_de_una_version_anterior_recibe_la_fecha_de_apartado(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(af, "win32crypt", None)
+    db = sqlite3.connect(tmp_path / "c.db")
+    db.execute("CREATE TABLE cola (id TEXT PRIMARY KEY, payload BLOB)")
+    db.execute("CREATE TABLE otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")
+    db.execute("INSERT INTO otra_cuenta VALUES ('x', ?)", (base64.b64encode(b'{"userId": "u2"}'),))
+    db.commit()
+    db.close()
+    q = af.Queue(tmp_path / "c.db")
+    assert q.recuperar("u2") == 1 and q.size() == 1
+    q.rechazar(["x"])
+    assert q.apartadas("rechazados") == ["x"] and q.purgar_apartados(dias=0) == 1
+    q.db.close()
+
+
+def test_cola_de_una_version_anterior_recibe_la_columna_motivo(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(af, "win32crypt", None)
+    db = sqlite3.connect(tmp_path / "c.db")
+    db.execute("CREATE TABLE cola (id TEXT PRIMARY KEY, payload BLOB)")
+    db.execute("CREATE TABLE otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")  # antes de C3
+    db.execute("CREATE TABLE rechazados (id TEXT PRIMARY KEY, payload BLOB, apartado_en INTEGER)")  # C3 sin motivo
+    db.execute("INSERT INTO rechazados VALUES ('viejo', x'00', 1)")
+    db.execute("INSERT INTO cola VALUES ('nuevo', ?)", (base64.b64encode(b'{"userId": "u1"}'),))
+    db.commit()
+    db.close()
+    q = af.Queue(tmp_path / "c.db")
+    for tabla in af.Queue.APARTADAS:
+        assert {"apartado_en", "motivo"} <= {c[1] for c in q.db.execute(f"PRAGMA table_info({tabla})")}
+    q.rechazar(["nuevo"], "Firestore respondió 400: x")
+    filas = q.db.execute("SELECT id, motivo FROM rechazados ORDER BY id").fetchall()
+    assert filas == [("nuevo", "Firestore respondió 400: x"), ("viejo", None)] and q.contar("rechazados") == 2
+    q.db.close()
+
+
+def test_take_devuelve_la_cola_en_orden_cronologico(cola):
+    """El id es {deviceId}_{inicio en ms}: cada lote lleva lo más viejo, aunque se haya encolado después."""
+    inicios = [T0 + 2 * MIN, T0, T0 + 3 * MIN, T0 + MIN]
+    for s in inicios:
+        cola.put(f"{DEVICE}_{s}", evento(start=s))
+    cola.put(f"{DEVICE}_{T0}", evento(start=T0, title="Libro2"))  # reemplazarlo no lo manda al final
+    assert [d["start"] for _, d in cola.take()] == sorted(inicios)
+    assert [d["start"] for _, d in cola.take(limit=2)] == [T0, T0 + MIN]
 
 
 def test_cola_cifrada_con_dpapi(tmp_path, monkeypatch):
@@ -1100,15 +1360,46 @@ def test_otra_cuenta_inicia_sesion_y_el_agente_sigue_con_ella(monkeypatch, con_f
     af.actualizar_config({"refreshToken": "de-otra", "uid": "u9", "email": "beto@x.mx"})  # --login de Beto
     a.flush()  # el hilo de sincronización lo detecta y no envía nada a medias
     assert a.cambio_pendiente and not a.inactivo and fb.escrituras == []
-    e.muestrear(MIN)  # el hilo principal cierra lo de u1 y sigue con u9
+    e.muestrear(MIN)  # el hilo principal cierra lo de u1, lo envía con la sesión de u1 y sigue con u9
     assert s.uid == "u9" and not a.detener.is_set() and not a.cambio_pendiente
+    de_ana = [d for d in escritos(fb, "trackerEvents")]
+    assert de_ana and {d["userId"] for d in de_ana} == {"u1"}  # C3: salió antes del cambio
     e.muestrear(MIN)
     e.cerrar()
     a.flush()
-    assert {d["userId"] for d in escritos(fb, "trackerEvents")} == {"u9"}  # verificó a Beto y envió lo suyo
-    apartados = a.q.db.execute("SELECT COUNT(*) FROM otra_cuenta").fetchone()[0]
-    assert apartados >= 1  # lo de u1 no se perdió: se envía si u1 vuelve a entrar aquí
-    assert a.q.size() == 0
+    assert {d["userId"] for d in escritos(fb, "trackerEvents")} == {"u1", "u9"}  # verificó a Beto y envió lo suyo
+    for d in escritos(fb, "trackerEvents"):
+        token = fb.token_de[f"{d['deviceId']}_{d['start']}"]
+        assert token == ("Bearer id-bueno" if d["userId"] == "u1" else "Bearer id-de-otra")
+    assert a.q.size() == 0 and a.q.apartadas("otra_cuenta") == []  # nada de Ana se queda en este equipo
+
+
+def test_cambio_de_cuenta_sin_red_descarta_lo_de_la_anterior(monkeypatch, con_firebase, capsys):
+    """C3: con la cuenta nueva no se puede enviar lo de la anterior, y no se guarda la actividad de otra persona."""
+    fb, s, a = con_firebase
+    fb.refresh_validos.add("de-otra")
+    fb.uid_de["de-otra"] = "u9"
+    fb.usuarios["u9"] = {"active": True, "name": "Beto"}
+    e = Escena(a, monkeypatch)
+    e.muestrear(2 * MIN)
+    a.q.put("de-otra-cuenta", evento(userId="u7", start=T0 - 30 * MIN, end=T0 - 29 * MIN))
+    a.q.apartar(["de-otra-cuenta"])
+    a.q.put("beto-de-antes", evento(userId="u9", start=T0 - 20 * MIN, end=T0 - 19 * MIN))
+    a.q.apartar(["beto-de-antes"])  # Beto ya había usado este equipo
+    af.actualizar_config({"refreshToken": "de-otra", "uid": "u9", "email": "beto@x.mx"})
+    a.flush()
+    fb.status_commit = 503  # el servidor no responde justo en el cambio
+    e.muestrear(MIN)
+    assert s.uid == "u9"
+    salida = capsys.readouterr().out
+    assert "No se pudo enviar lo pendiente de la cuenta anterior" in salida and "Se descartaron" in salida
+    assert {d["userId"] for _, d in a.q.take()} == {"u9"} and a.q.apartadas("otra_cuenta") == []
+    fb.status_commit = 200
+    e.muestrear(MIN)
+    e.cerrar()
+    a.flush()
+    enviados = escritos(fb, "trackerEvents")
+    assert {d["userId"] for d in enviados} == {"u9"} and any(d["start"] == T0 - 20 * MIN for d in enviados)
 
 
 def test_logout_con_el_agente_corriendo_deja_de_capturar_y_enviar(monkeypatch, con_firebase):
@@ -1173,12 +1464,86 @@ def test_cuenta_deshabilitada_a_mitad_deja_de_capturar(con_firebase):
     assert a.inactivo and a.detener.is_set()
 
 
-def test_un_403_al_enviar_adelanta_la_revision_del_usuario(con_firebase):
+def test_un_403_con_el_usuario_activo_aparta_solo_las_filas_rechazadas(con_firebase, capsys):
+    """C3: una fila que no cumple las reglas ya no detiene la cola."""
+    fb, _s, a = con_firebase
+    ids = [f"{DEVICE}_{T0 + k * MIN}" for k in range(7)]
+    for k, i in enumerate(ids):
+        a.q.put(i, evento(start=T0 + k * MIN, end=T0 + (k + 1) * MIN))
+    fb.rechaza = {ids[2], ids[5]}
+    a.flush()
+    assert sorted(fb.eventos()) == sorted(set(ids) - fb.rechaza)
+    assert a.q.size() == 0 and a.q.apartadas("rechazados") == sorted(fb.rechaza)
+    assert fb.commits <= 1 + 2 * len(ids)  # por mitades: nunca más envíos que filas por dos
+    assert "rechazó 2 eventos" in capsys.readouterr().out and a.online
+    a.q.put(f"{DEVICE}_{T0 + 9 * MIN}", evento(start=T0 + 9 * MIN, end=T0 + 10 * MIN))
+    antes = fb.commits
+    a.flush()
+    assert fb.commits == antes + 1 and a.q.size() == 0  # lo siguiente ya sale en un solo envío
+
+
+def test_cada_evento_rechazado_guarda_el_motivo_de_firestore(con_firebase, monkeypatch):
+    """El motivo es lo que respondió Firestore al envío de esa fila sola, no al del lote."""
+    fb, _s, a = con_firebase
+    post = fb.post
+
+    def post_con_tamano_del_lote(url, json=None, **k):  # noqa: A002 - firma de requests
+        r = post(url, json=json, **k)
+        if r.status_code == 403:
+            r.text = f"PERMISSION_DENIED en un lote de {len(json['writes'])}"
+        return r
+
+    monkeypatch.setattr(af.requests, "post", post_con_tamano_del_lote)
+    ids = [f"{DEVICE}_{T0 + k * MIN}" for k in range(4)]
+    for k, i in enumerate(ids):
+        a.q.put(i, evento(start=T0 + k * MIN, end=T0 + (k + 1) * MIN))
+    fb.rechaza = {ids[1]}
+    a.flush()
+    motivo = "Firestore respondió 403: PERMISSION_DENIED en un lote de 1"
+    assert a.q.db.execute("SELECT id, motivo FROM rechazados").fetchall() == [(ids[1], motivo)]
+    assert a.q.contar("rechazados") == 1 and sorted(fb.eventos()) == [ids[0], ids[2], ids[3]]
+
+
+def test_un_403_con_el_usuario_inactivo_no_aparta_nada(con_firebase):
+    fb, _s, a = con_firebase
+    fb.status_commit = 403
+    fb.usuarios["u1"]["active"] = False
+    a.q.put("e", evento())
+    a.flush()
+    assert a.inactivo and a.q.size() == 1 and a.q.apartadas("rechazados") == []
+
+
+def test_un_403_sin_poder_revisar_al_usuario_deja_todo_en_la_cola(con_firebase, monkeypatch):
     fb, _s, a = con_firebase
     fb.status_commit = 403
     a.q.put("e", evento())
+
+    def sin_red(*_a, **_k):
+        raise af.requests.ConnectionError("sin red")
+
+    monkeypatch.setattr(af.requests, "get", sin_red)
     a.flush()
-    assert a.revisar_ya and a.q.size() == 1
+    assert a.revisar_ya and a.q.size() == 1 and a.q.apartadas("rechazados") == []
+
+
+def test_si_se_cae_la_red_al_aislar_lo_no_revisado_se_queda_en_la_cola(con_firebase, monkeypatch):
+    fb, _s, a = con_firebase
+    ids = [f"{DEVICE}_{T0 + k * MIN}" for k in range(8)]
+    for k, i in enumerate(ids):
+        a.q.put(i, evento(start=T0 + k * MIN, end=T0 + (k + 1) * MIN))
+    fb.rechaza = {ids[6]}
+    post = fb.post
+
+    def se_cae_al_tercer_envio(url, **k):
+        if url.endswith(":commit") and fb.commits >= 2:
+            raise af.requests.ConnectionError("sin red")
+        return post(url, **k)
+
+    monkeypatch.setattr(af.requests, "post", se_cae_al_tercer_envio)
+    a.flush()
+    enviados, en_cola = set(fb.eventos()), {i for i, _ in a.q.take()}
+    assert enviados and not enviados & en_cola and enviados | en_cola == set(ids)  # nada se pierde
+    assert a.q.apartadas("rechazados") == [] and not a.online
 
 
 def sin_red_hasta(monkeypatch, fb):
@@ -1279,11 +1644,87 @@ def test_config_viejo_en_texto_plano_se_lee_y_se_cifra(monkeypatch, config_tmp):
 
 def test_config_con_bom_y_sin_dpapi(monkeypatch, config_tmp):
     monkeypatch.setattr(af, "win32crypt", None)
+    monkeypatch.setattr(af, "hay_dpapi", lambda: False)  # fuera de Windows (desarrollo)
     config_tmp.write_bytes(b"\xef\xbb\xbf" + json.dumps({"apiKey": "k", "projectId": "p", "refreshToken": "r"}).encode())
     cfg = af.load_config()
     assert cfg["refreshToken"] == "r" and cfg["deviceId"]
     af.actualizar_config({"refreshToken": "r2"})
     assert json.loads(config_tmp.read_text(encoding="utf-8"))["refreshToken"] == "r2"
+
+
+def dpapi_falso(datos: bytes, proteger: bool) -> bytes:
+    """Doble reversible de _dpapi_ctypes: «cifra» invirtiendo los bytes detrás de una marca."""
+    if proteger:
+        return b"DPAPI" + datos[::-1]
+    assert datos.startswith(b"DPAPI"), "se quiso descifrar algo que no se cifró"
+    return datos[5:][::-1]
+
+
+def windows_sin_pywin32(monkeypatch, dpapi=dpapi_falso) -> None:
+    """PRIV-14: Windows sin pywin32; el refreshToken se cifra con _dpapi_ctypes (aquí, un doble)."""
+    monkeypatch.setattr(af, "win32crypt", None)
+    monkeypatch.setattr(af, "hay_dpapi", lambda: True)
+    monkeypatch.setattr(af, "_dpapi_ctypes", dpapi)
+
+
+def test_config_con_token_cifrado_que_ya_no_abre_y_otro_en_texto_plano(monkeypatch, config_tmp):
+    """Los dos campos a la vez (config editado a mano): no truena; se pide el login otra vez."""
+
+    def no_abre(datos, proteger):
+        if proteger:
+            return dpapi_falso(datos, True)
+        raise OSError("la clave de DPAPI ya no abre")
+
+    windows_sin_pywin32(monkeypatch, dpapi=no_abre)
+    crudo = {"apiKey": "k", "projectId": "p", "refreshTokenDpapi": "QUJD", "refreshToken": "plano", "uid": "u1"}
+    config_tmp.write_text(json.dumps(crudo), encoding="utf-8")
+    cfg = af.load_config()
+    assert "refreshToken" not in cfg
+
+
+def test_sin_pywin32_el_token_se_cifra_con_la_api_de_windows(monkeypatch, config_tmp):
+    windows_sin_pywin32(monkeypatch)
+    af.save_config({"apiKey": "k", "projectId": "p", "refreshToken": "secreto", "uid": "u1"})
+    guardado = json.loads(config_tmp.read_text(encoding="utf-8"))
+    assert "refreshToken" not in guardado
+    assert base64.b64decode(guardado["refreshTokenDpapi"]) == b"DPAPI" + b"secreto"[::-1]
+    assert af.leer_config_guardada()["refreshToken"] == "secreto"
+    assert af.load_config()["refreshToken"] == "secreto"
+
+
+def test_config_en_texto_plano_se_cifra_aunque_falte_pywin32(monkeypatch, config_tmp):
+    windows_sin_pywin32(monkeypatch)
+    config_tmp.write_text(json.dumps({"apiKey": "k", "projectId": "p", "refreshToken": "secreto"}), encoding="utf-8")
+    assert af.load_config()["refreshToken"] == "secreto"
+    guardado = json.loads(config_tmp.read_text(encoding="utf-8"))
+    assert "refreshToken" not in guardado and guardado["refreshTokenDpapi"]
+    assert af.leer_config_guardada()["refreshToken"] == "secreto"
+
+
+def test_si_no_se_puede_cifrar_el_token_no_se_guarda_en_texto_plano(monkeypatch, config_tmp, capsys):
+    def sin_dpapi(datos: bytes, proteger: bool) -> bytes:
+        raise OSError("DPAPI no disponible")
+
+    windows_sin_pywin32(monkeypatch, sin_dpapi)
+    af.save_config({"apiKey": "k", "projectId": "p", "refreshToken": "secreto", "uid": "u1"})
+    assert json.loads(config_tmp.read_text(encoding="utf-8")) == {"apiKey": "k", "projectId": "p", "uid": "u1"}
+    assert "habrá que iniciar sesión otra vez" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI solo existe en Windows")
+def test_dpapi_con_ctypes_ida_y_vuelta():
+    datos = "token-de-sesión".encode("utf-8")
+    cifrado = af._dpapi_ctypes(datos, True)
+    assert cifrado != datos and datos not in cifrado
+    assert af._dpapi_ctypes(cifrado, False) == datos
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI solo existe en Windows")
+def test_lo_cifrado_con_ctypes_lo_abre_pywin32_y_al_reves():
+    win32crypt = pytest.importorskip("win32crypt")
+    datos = b"secreto"
+    assert win32crypt.CryptUnprotectData(af._dpapi_ctypes(datos, True), None, None, None, 0)[1] == datos
+    assert af._dpapi_ctypes(win32crypt.CryptProtectData(datos, "tt-agent", None, None, None, 0), False) == datos
 
 
 def test_apikey_vacia_en_config_usa_el_env(monkeypatch, config_tmp):
@@ -1423,6 +1864,56 @@ def test_receptor_guarda_la_url_con_el_titulo_de_su_pestana(monkeypatch, pestana
         assert r.status_code == 400
         r = requests.post(url, data=json.dumps(["url"]), headers=origen, timeout=10)
         assert r.status_code == 400
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
+def test_receptor_marca_las_pestanas_de_incognito_sin_guardar_su_url(monkeypatch, pestanas):
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    monkeypatch.setattr(af, "url_actual", "")
+    servidor = af.abrir_receptor()
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    origen = {"Origin": "chrome-extension://abcdef"}
+    try:
+        url = f"http://127.0.0.1:{puerto}"
+        cuerpo = {"url": "https://mibanco.com/cuentas", "title": "Mi banco", "incognito": True}
+        r = requests.post(url, data=json.dumps(cuerpo), headers=origen, timeout=10)
+        assert r.status_code == 204
+        assert pestanas.es_privada("Mi banco - Brave") and pestanas.url_para("Mi banco - Brave") is None
+        assert pestanas.reportes == [("mi banco", "", True)]  # la URL de incógnito no se guarda ni en memoria
+        r = requests.post(url, data=json.dumps({**cuerpo, "incognito": "sí"}), headers=origen, timeout=10)
+        assert r.status_code == 400
+        r = requests.post(url, data=json.dumps({"url": "https://a.mx/", "incognito": True}), headers=origen, timeout=10)
+        assert r.status_code == 204 and af.url_actual == ""  # 1.1 sin título: de incógnito no se toma la URL
+        cuerpo = {"url": "https://sat.gob.mx/", "title": "SAT", "incognito": False}
+        r = requests.post(url, data=json.dumps(cuerpo), headers=origen, timeout=10)
+        assert r.status_code == 204 and pestanas.url_para("SAT - Brave") == "https://sat.gob.mx/"
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
+def test_receptor_asocia_un_titulo_de_pestana_largo_con_su_ventana(monkeypatch, pestanas):
+    """Con el título recortado a 1000, una ventana leída completa no coincidía con su pestaña."""
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    monkeypatch.setattr(af, "url_actual", "")
+    servidor = af.abrir_receptor()
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    origen = {"Origin": "chrome-extension://abcdef"}
+    try:
+        url = f"http://127.0.0.1:{puerto}"
+        titulo = ("Declaración anual 2026 " + "x" * 1500)[:1500]
+        cuerpo = {"url": "https://sat.gob.mx/declaracion", "title": titulo}
+        r = requests.post(url, data=json.dumps(cuerpo), headers=origen, timeout=10)
+        assert r.status_code == 204
+        assert pestanas.url_para(titulo + " - Brave") == "https://sat.gob.mx/declaracion"  # título completo
+        assert pestanas.url_para((titulo + " - Brave")[:511]) == "https://sat.gob.mx/declaracion"  # GetWindowText
+        cuerpo = {"url": "https://a.mx/", "title": "y" * (af.MAX_TITULO_PESTANA + 10)}
+        r = requests.post(url, data=json.dumps(cuerpo), headers=origen, timeout=10)
+        assert r.status_code == 204 and len(pestanas.reportes[-1][0]) == af.MAX_TITULO_PESTANA
     finally:
         servidor.shutdown()
         servidor.server_close()
@@ -1584,6 +2075,23 @@ def test_estado_de_la_bandeja(agente):
     assert af.estado_agente(agente) == ("sin sesión, guardando en la cola", "aviso")
     agente.inactivo = True
     assert af.estado_agente(agente) == ("detenido (usuario inactivo)", "detenido")
+
+
+def test_la_bandeja_avisa_si_hay_eventos_rechazados(agente):
+    for i in ("a", "b", "c"):
+        agente.q.put(i, evento())
+    agente.q.rechazar(["a", "b"], "Firestore respondió 403: PERMISSION_DENIED")
+    aviso = "2 eventos rechazados por Firestore (ver agente.log)"
+    assert af.estado_agente(agente) == (f"capturando; {aviso}", "aviso")
+    agente.current = {**agente.current, "idle": True}
+    assert af.estado_agente(agente) == (f"capturando (inactivo); {aviso}", "aviso")
+    agente.online = False  # los demás estados conservan su prioridad
+    assert af.estado_agente(agente) == ("sin conexión, 1 en cola", "aviso")
+    agente.online, agente.paused = True, True
+    assert af.estado_agente(agente) == ("en pausa privada", "pausa")
+    agente.paused = False
+    agente.q.purgar_apartados(dias=0)  # a los 7 días se borran y el ícono vuelve a verde
+    assert af.estado_agente(agente) == ("capturando (inactivo)", "capturando")
 
 
 def test_url_de_la_bandeja_web(monkeypatch):

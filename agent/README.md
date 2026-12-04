@@ -18,7 +18,8 @@ Captura, mientras la PC está en uso:
   `C:\Clientes\ACME\Contabilidad\Balanza noviembre.xlsx`); en otros programas, la del archivo
   con el que se abrieron, si su nombre está en el título. Sirve para clasificar por cliente.
 - Los periodos de inactividad (sin teclado ni ratón, o con la sesión de Windows bloqueada).
-- Un estado en vivo del equipo para el monitor (cada ~15 s).
+- Un estado en vivo del equipo para el monitor (cada ~15 s): solo la aplicación al frente, sin
+  título ni URL.
 
 **No** toma capturas de pantalla, **no** registra teclas, **no** lee el contenido de las
 páginas ni de los documentos. Las aplicaciones y dominios excluidos por la administradora
@@ -26,6 +27,19 @@ páginas ni de los documentos. Las aplicaciones y dominios excluidos por la admi
 con la pausa privada no se registra nada. En un navegador cuya URL no se conoce (incógnito,
 Firefox, sin extensión) un dominio excluido se reconoce por el título: «Facebook - Brave»
 cuenta como `facebook.com`.
+
+**Ventanas privadas o de incógnito (PRIV-10):** no se registran. Edge (InPrivate) y Firefox
+(navegación privada) las marcan en el título; en Chrome y Brave solo la pestaña nueva lleva la
+marca, así que el resto lo reconoce la extensión: con permiso en incógnito (ver abajo) avisa
+que la pestaña es privada, sin mandar su URL, y el agente no registra esa ventana. Sin ese
+permiso, una ventana de un navegador con la extensión que no corresponde a ninguna pestaña
+reportada (incógnito u otro perfil) se registra solo con el nombre de la aplicación, sin
+título, URL ni ruta.
+
+**Sin exclusiones no hay títulos (PRIV-10):** mientras el agente no ha podido leer las
+exclusiones (por ejemplo, arrancó sin red), registra solo el nombre de la aplicación: ni
+título, ni URL, ni ruta, tampoco en el respaldo local. En cuanto las lee, el tramo abierto ya
+lleva título y ruta, con las exclusiones aplicadas.
 
 ## Requisitos
 
@@ -68,13 +82,18 @@ El agente corre desde esta carpeta del repositorio: si la mueves, vuelve a corre
 1. Abre `brave://extensions`.
 2. Activa **Modo de desarrollador** (arriba a la derecha).
 3. Clic en **Cargar descomprimida** y elige la carpeta `agent\extension` de este repositorio.
+4. En **Detalles** de la extensión, activa el permiso para incógnito («Permitir en modo
+   incógnito»; en Brave es el de ventanas privadas y en Edge, «Permitir en InPrivate»). Así el
+   agente reconoce esas ventanas y no las registra.
 
 En Chrome o Edge es igual con `chrome://extensions` o `edge://extensions`. La extensión
-("Time Tracker: pestaña activa", versión 1.2) solo manda el sitio, la ruta y el título de la
+("Time Tracker: pestaña activa", versión 1.3) solo manda el sitio, la ruta y el título de la
 pestaña activa del navegador que tiene el foco a `http://127.0.0.1:8765`, donde escucha el
-agente; no lee el contenido de las páginas. Al actualizar el repositorio, recárgala con el
-botón ↻ de su tarjeta en `brave://extensions` (la 1.1 sigue funcionando, pero sin título la
-URL se puede pegar a otra ventana del navegador).
+agente; no lee el contenido de las páginas. De una pestaña de incógnito solo manda el título y
+la marca `incognito`, nunca la URL. Al actualizar el repositorio, recárgala con el botón ↻ de
+su tarjeta en `brave://extensions` **antes** de darle el permiso para incógnito: la 1.2
+mandaría la URL de esas pestañas como si fueran normales (la 1.1 sigue funcionando, pero sin
+título la URL se puede pegar a otra ventana del navegador).
 
 ### Desinstalación
 
@@ -93,8 +112,10 @@ La primera vez (`instalar.ps1` lo hace con `--configurar`) el agente:
 1. Muestra el **aviso de privacidad** y no captura nada hasta que el colaborador lo acepta
    (se guarda `consentAt`).
 2. Pide **correo y contraseña** de la cuenta del Time Tracker. Solo se guarda el
-   `refreshToken`, cifrado con DPAPI (solo la misma cuenta de Windows lo puede abrir); nunca
-   la contraseña ni el `idToken`.
+   `refreshToken`, nunca la contraseña ni el `idToken`. En Windows siempre va cifrado con
+   DPAPI (solo la misma cuenta de Windows lo puede abrir): con `pywin32` o, si falta, directo
+   con la API de Windows; si no se puede cifrar, no se guarda y al volver a arrancar hay que
+   iniciar sesión otra vez. Solo fuera de Windows (desarrollo) queda en texto plano.
 3. Verifica que el usuario exista y esté activo (`users/{uid}.active`).
 
 El login por consola **solo** ocurre al arrancar: sin sesión guardada, con `--login` o con
@@ -126,7 +147,8 @@ capturar y termina (RF-CAP-08).
 ### Ícono en la bandeja del sistema
 
 El color dice qué está haciendo el agente: **verde** capturando, **gris** en pausa privada,
-**ámbar** sin sesión o sin conexión (los eventos esperan en la cola) y **rojo** detenido por
+**ámbar** sin sesión o sin conexión (los eventos esperan en la cola) o con eventos que
+Firestore rechazó (se apartan con su motivo; ver `agente.log`) y **rojo** detenido por
 usuario inactivo. Al pasar el ratón se ve el detalle. Con clic derecho:
 
 - **Pausa privada:** no se registra nada mientras está marcada; el monitor muestra `PAUSED` y
@@ -152,6 +174,13 @@ funciona igual, sin ícono, y los avisos van a la consola o a la bitácora.
 - **Sin red:** los eventos se guardan en `%APPDATA%\TimeTrackerAgent\cola.db` (SQLite, cada
   evento cifrado con DPAPI) y se reenvían solos cuando vuelve la conexión. El id del evento es
   `{deviceId}_{inicio}`, así que reenviar nunca duplica.
+- **Un evento rechazado no detiene la cola:** si Firestore rechaza un envío y el usuario sigue
+  activo, el agente envía por mitades hasta dar con los eventos que no cumplen las reglas, los
+  aparta y manda los demás. Cada evento rechazado se guarda con lo que respondió Firestore al
+  enviarlo solo (columna `motivo` de la tabla `rechazados` en `cola.db`) y, mientras haya
+  alguno, el ícono de la bandeja queda en ámbar: «capturando; 3 eventos rechazados por
+  Firestore (ver agente.log)». Lo apartado (eventos rechazados, de otra cuenta o que ya no se
+  pueden descifrar) se borra a los 7 días.
 - **Apagado sin cerrar el agente:** después de cada muestra el tramo abierto se respalda
   cifrado en la cola. Si Windows se apaga, se cierra la sesión o el proceso muere, al volver a
   arrancar se recupera: si pasó menos de 1 min sigue el mismo tramo; si no, se cierra en la
@@ -164,8 +193,8 @@ funciona igual, sin ícono, y los avisos van a la consola o a la bitácora.
 - **Cambiar de cuenta en la misma PC:** `--login` con la otra cuenta (o `--logout` y luego
   `--login`). El agente que ya corre cierra lo capturado con la cuenta anterior y sigue con la
   nueva en menos de un minuto; con `--logout` deja de capturar hasta que alguien inicie sesión.
-  Los eventos pendientes de la cuenta anterior se apartan y se envían si esa cuenta vuelve a
-  entrar en el equipo.
+  Antes del cambio, lo pendiente de la cuenta anterior se envía con su propia sesión; lo que no
+  se pueda enviar (sin red) se descarta, para no guardar la actividad de otra persona en el equipo.
 
 ### Argumentos
 
@@ -222,8 +251,8 @@ python agente_firestore.py --configurar --pausar   # igual, pero espera Enter al
 | `deviceId` | string | `equipo-usuario` en minúsculas |
 | `deviceName` | string | nombre del equipo |
 | `app` | string ≤ 300 | proceso al frente; vacío en `IDLE` |
-| `title` | string ≤ 1000 | título de la ventana; vacío en `IDLE` |
-| `url` | string ≤ 1000 | origen + ruta, sin query; vacío si no es navegador o en `IDLE` |
+| `title` | string ≤ 2000 | título de la ventana; vacío en `IDLE` |
+| `url` | string ≤ 2000 | origen + ruta, sin query; vacío si no es navegador o en `IDLE` |
 | `path` | string ≤ 1000 | ruta completa del documento activo si se pudo obtener (Office por COM u otro programa por su línea de comandos; OneDrive sin query); vacío en `IDLE`, `SERVER`, navegadores y apps sin documento |
 | `start`, `end` | int (ms) | `end ≥ start`, `end − start ≤ 300 000` |
 | `durationSec` | int | segundos completos del trozo |
@@ -232,11 +261,26 @@ python agente_firestore.py --configurar --pausar   # igual, pero espera Enter al
 | `source` | string | `AGENT` |
 | `createdAt` | int (ms) | cuándo se encoló |
 
+Los largos se cuentan en unidades UTF-16, como en las reglas: un emoji vale 2. El agente recorta
+sin partir caracteres, así un título largo nunca hace que Firestore rechace el evento.
+
 ### `devices/{uid}_{deviceId}` (heartbeat cada ~15 s)
 
 `userId`, `userName`, `name`, `os`, `agentVersion`, `lastSync` (ms), `status`
-(`CAPTURING` | `PAUSED`), `currentApp`, `currentTitle`, `currentUrl` (vacíos si lo actual está
-excluido o en pausa), `idle` (bool), `consentAt` (ms o null) y `queued` (eventos en cola).
+(`CAPTURING` | `PAUSED`), `currentApp` (vacío si lo actual está excluido o en pausa),
+`currentTitle` y `currentUrl` (siempre vacíos: el monitor en vivo solo ve la aplicación; el
+título y la URL van únicamente en los eventos), `idle` (bool), `consentAt` (ms o null) y
+`queued` (eventos en cola).
+
+Además de esos 13 campos va `serverSync` (timestamp), que no sale del reloj de Windows: el
+agente pide a Firestore que ponga la hora de su reloj al recibir la escritura
+(`updateTransforms` con `setToServerValue: REQUEST_TIME`). Mientras las reglas acepten solo los
+13 campos, Firestore rechaza ese latido (403): el agente lo reintenta enseguida sin
+`serverSync`, lo anota una vez en `agente.log` y sigue sin él hasta que se reinicie. Si sin
+`serverSync` tampoco sale, el problema es otro y se sigue pidiendo. Un latido que falla (sin
+red, reglas, fecha u hora de Windows con más de 10 min de diferencia con el servidor) no
+detiene la captura: en `agente.log` quedan el primer fallo de la racha y cuando se vuelve a
+publicar.
 
 Las reglas (`firestore.rules`) solo aceptan estos documentos del propio usuario activo.
 
@@ -277,9 +321,13 @@ sesión, formato); el módulo se importa aunque falte `pywin32`.
 - **Dentro de Escritorio Remoto solo se ve la conexión:** el agente registra la ventana de
   `mstsc`/`msrdc` con su título (el servidor), pero no qué aplicaciones se usan dentro de la
   sesión remota.
-- Solo Windows. Las URLs solo en Brave, Chrome y Edge con la extensión; en incógnito (salvo
-  que se permita la extensión ahí), Firefox, Opera o Vivaldi se registran la aplicación y el
-  título, y las exclusiones de dominio se aplican por el título.
+- Solo Windows. Las URLs solo en Brave, Chrome y Edge con la extensión; en Firefox, Opera o
+  Vivaldi se registran la aplicación y el título, y las exclusiones de dominio se aplican por
+  el título.
+- Una página abierta en incógnito en Chrome o Brave no lleva marca en el título: si el
+  navegador no tiene la extensión, el agente no la distingue de una ventana normal. Con la
+  extensión sin permiso en incógnito, la primera ventana de ese navegador en la corrida (antes
+  de que la extensión confirme alguna) tampoco se distingue.
 - Si dos pestañas de navegadores distintos tienen exactamente el mismo título, la URL puede
   ser la de cualquiera de las dos.
 - El ícono de la bandeja (pausa, avisos, salir) requiere `pystray` y `Pillow` (vienen en

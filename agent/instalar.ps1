@@ -486,6 +486,8 @@ try {
     Write-Host '    2. Activa "Modo de desarrollador" (arriba a la derecha).'
     Write-Host '    3. Haz clic en "Cargar descomprimida" y elige esta carpeta:'
     Write-Host "         $DirExtension" -ForegroundColor White
+    Write-Host '    4. En "Detalles" de la extensión, activa el permiso para incógnito (en Brave, el de ventanas'
+    Write-Host '       privadas): así el agente reconoce esas ventanas y no las registra.'
     Write-Host '    En Chrome o Edge es igual, con chrome://extensions o edge://extensions.'
     if (-not (Test-Path -LiteralPath $DirExtension -PathType Container)) {
         Write-Aviso "No se encontró la carpeta de la extensión: $DirExtension"

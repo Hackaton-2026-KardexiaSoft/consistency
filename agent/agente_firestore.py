@@ -12,6 +12,8 @@ directo en Firestore con la sesión del colaborador, igual que la app web.
 - RF-CAP-04: cola local en SQLite, cifrada con DPAPI de Windows; reenvío sin
   duplicados (el id del evento es equipo + inicio).
 - RF-CAP-05 / RN-08: apps y dominios excluidos nunca salen de la PC.
+- PRIV-10: sin las exclusiones leídas solo se registra la aplicación; las ventanas
+  privadas o de incógnito no se registran.
 - RF-CAP-06: pausa privada desde la bandeja del sistema (si hay pystray) o con
   el archivo PAUSA en la carpeta de configuración.
 - RF-CAP-07: la inactividad se envía como evento IDLE; la web pide el motivo.
@@ -50,6 +52,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -85,6 +88,14 @@ SALTO_MAX_SECONDS = 60  # más de 1 min entre dos muestras = equipo suspendido, 
 FLUSH_SECONDS = 60  # envío de eventos cerrados (CU-01: cada 60 s)
 HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
 PARAMS_SECONDS = 600  # relee exclusiones, umbral y si el usuario sigue activo (RF-ADM-05: < 15 min)
+DIAS_APARTADOS = 7  # filas apartadas de la cola (otra cuenta, ilegibles, rechazadas): se borran a los 7 días
+MAX_ENVIOS_AISLAR = 40  # tope de envíos por vuelta para encontrar las filas que Firestore rechaza
+# Límites de las reglas de Firestore, en unidades UTF-16 como las cuentan ellas (TT-11).
+MAX_APP = 300
+MAX_TITULO = 2000
+MAX_URL = 2000
+MAX_RUTA = 1000  # las reglas no la limitan; se acota igual
+MAX_NOMBRE = 200  # devices.userName
 PUERTO_EXTENSION = 8765  # la extensión del navegador manda aquí la URL de la pestaña activa
 MAX_SEGMENT_SECONDS = 300  # ningún evento dura más de 5 min, de ningún tipo, para que llegue pronto (RNF-02)
 MAX_SEGMENT_MS = MAX_SEGMENT_SECONDS * 1000
@@ -94,6 +105,14 @@ SERVER_APPS = {"mstsc.exe", "msrdc.exe"}
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
 # Navegadores en los que, sin URL verificable, los dominios excluidos se buscan en el título.
 NAVEGADORES = BROWSERS | {"firefox.exe", "opera.exe", "vivaldi.exe"}
+# PRIV-10: marcas de las ventanas privadas o de incógnito en el título, sin acentos y en minúsculas.
+# Edge: «… - [InPrivate] - Microsoft Edge»; Firefox: «… — Navegación privada de Mozilla Firefox»;
+# Chrome y Brave en la pestaña nueva: «Nueva pestaña de incógnito», «Nueva pestaña privada». Una
+# página abierta en incógnito en Chrome o Brave no lleva marca: esa la reconoce la extensión.
+MARCAS_PRIVADAS = (
+    "inprivate", "incognito", "private browsing", "navegacion privada",
+    "private tab", "pestana privada", "private window", "ventana privada",
+)
 # Partes de un dominio que no lo identifican (no se buscan en el título).
 ETIQUETAS_GENERICAS = {"www", "com", "net", "org", "gob", "edu", "web", "app", "online", "site", "info", "mail", "login"}
 # Sesión bloqueada o sin usuario al frente: se cuenta como inactividad, no como ventana. En minúsculas.
@@ -116,7 +135,9 @@ el título de la ventana, la dirección del sitio (sin parámetros) y los
 periodos de inactividad. NO toma capturas de pantalla ni registra teclas.
 Los datos se usan para conciliar tus horas por cliente y calcular el costo
 de los servicios. Puedes pausar la captura en cualquier momento (pausa
-privada) y los sitios o aplicaciones excluidos nunca se envían.
+privada) y los sitios o aplicaciones excluidos nunca se envían. De las
+ventanas privadas o de incógnito no se registra el título ni la dirección
+(en Chrome y Brave hace falta la extensión del agente).
 Tú revisas y confirmas tus horas antes de que tu coordinador las apruebe.
 ==================================================================
 """
@@ -146,12 +167,73 @@ def _leer_disco() -> dict:
         return {}
 
 
+class DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]  # DWORD y BYTE*
+
+
+CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+
+def _dpapi_ctypes(datos: bytes, proteger: bool) -> bytes:
+    """DPAPI directo con la API de Windows (crypt32), para cuando falta pywin32.
+
+    Da el mismo blob que win32crypt (cuenta de Windows, sin entropía): lo que cifra uno lo abre el otro.
+    Las DLL se cargan aquí y no al importar, para que el módulo se importe también fuera de Windows.
+    """
+    from ctypes import wintypes
+
+    # WinDLL propios, como en _kernel32(): los argtypes no cambian los de ctypes.windll que use otro código.
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32")
+    blob = ctypes.POINTER(DATA_BLOB)
+    # pDataIn, descripción, entropía, reservado, prompt, dwFlags, pDataOut
+    crypt32.CryptProtectData.argtypes = [
+        blob, wintypes.LPCWSTR, blob, wintypes.LPVOID, wintypes.LPVOID, wintypes.DWORD, blob,
+    ]
+    crypt32.CryptUnprotectData.argtypes = [
+        blob, ctypes.POINTER(wintypes.LPWSTR), blob, wintypes.LPVOID, wintypes.LPVOID, wintypes.DWORD, blob,
+    ]
+    crypt32.CryptProtectData.restype = crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
+    kernel32.LocalFree.restype = wintypes.HLOCAL
+    copia = ctypes.create_string_buffer(datos, len(datos))
+    entrada = DATA_BLOB(len(datos), ctypes.cast(copia, ctypes.POINTER(ctypes.c_char)))
+    salida = DATA_BLOB()
+    try:
+        if proteger:
+            ok = crypt32.CryptProtectData(
+                ctypes.byref(entrada), "tt-agent", None, None, None, CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(salida)
+            )
+        else:  # sin pedir la descripción (NULL): no hay otro búfer que liberar
+            ok = crypt32.CryptUnprotectData(
+                ctypes.byref(entrada), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(salida)
+            )
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ctypes.string_at(salida.pbData, salida.cbData)
+    finally:
+        kernel32.LocalFree(salida.pbData)  # con NULL (si falló) no hace nada
+
+
+def hay_dpapi() -> bool:
+    """¿Se puede cifrar el refreshToken? Con pywin32 o, si falta, directo con la API de Windows."""
+    return win32crypt is not None or sys.platform == "win32"
+
+
 def _proteger(texto: str) -> str:
-    return base64.b64encode(win32crypt.CryptProtectData(texto.encode("utf-8"), "tt-agent", None, None, None, 0)).decode("ascii")
+    datos = texto.encode("utf-8")
+    if win32crypt:
+        blob = win32crypt.CryptProtectData(datos, "tt-agent", None, None, None, 0)
+    else:
+        blob = _dpapi_ctypes(datos, True)
+    return base64.b64encode(blob).decode("ascii")
 
 
 def _desproteger(cifrado: str) -> str:
-    return win32crypt.CryptUnprotectData(base64.b64decode(cifrado), None, None, None, 0)[1].decode("utf-8")
+    blob = base64.b64decode(cifrado)
+    if win32crypt:
+        return win32crypt.CryptUnprotectData(blob, None, None, None, 0)[1].decode("utf-8")
+    return _dpapi_ctypes(blob, False).decode("utf-8")
 
 
 def _desde_disco(data: dict) -> dict:
@@ -168,9 +250,9 @@ def _desde_disco(data: dict) -> dict:
 def load_config() -> dict:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     crudo = _leer_disco()
-    en_texto_plano = bool(crudo.get("refreshToken")) and win32crypt is not None
+    en_texto_plano = bool(crudo.get("refreshToken")) and hay_dpapi()
     cfg = _desde_disco(crudo)
-    if en_texto_plano:
+    if en_texto_plano and cfg.get("refreshToken"):  # sin token si además había uno cifrado que ya no abre
         actualizar_config({"refreshToken": cfg["refreshToken"]})  # config viejo: se cifra el token
     env = read_env_file()
     # Un valor vacío en config.json no tapa al .env.
@@ -186,15 +268,24 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    """Guarda config.json. El refreshToken va cifrado con DPAPI (solo esta cuenta de Windows lo abre)."""
+    """Guarda config.json. El refreshToken va cifrado con DPAPI (solo esta cuenta de Windows lo abre).
+
+    En Windows nunca queda en texto plano: si no se puede cifrar, no se guarda. Solo sin DPAPI (fuera
+    de Windows, en desarrollo) se guarda tal cual.
+    """
     datos = dict(cfg)
     token = datos.pop("refreshToken", None)
     datos.pop("refreshTokenDpapi", None)
-    if token:
-        if win32crypt:
+    if token and hay_dpapi():
+        try:
             datos["refreshTokenDpapi"] = _proteger(token)
-        else:
-            datos["refreshToken"] = token
+        except Exception as e:  # noqa: BLE001 - nunca en texto plano: sin token, al arrancar se pide el login
+            print(
+                f"No se pudo cifrar la sesión con DPAPI ({e}): no se guarda y al volver a arrancar el agente "
+                "habrá que iniciar sesión otra vez."
+            )
+    elif token:
+        datos["refreshToken"] = token
     texto = json.dumps(datos, indent=2)
     tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
     tmp.write_text(texto, encoding="utf-8")
@@ -532,7 +623,11 @@ class Session:
             raise ErrorFirestore(r.status_code, r.text[:300])
         return {k: from_value(v) for k, v in r.json().get("fields", {}).items()}
 
-    def commit(self, docs: list[tuple[str, dict]], merge_fields: bool = False) -> None:
+    def commit(
+        self, docs: list[tuple[str, dict]], merge_fields: bool = False, hora_servidor: tuple[str, ...] = ()
+    ) -> None:
+        """Escribe los documentos en un solo commit. Los campos de hora_servidor los llena Firestore con la
+        hora de su reloj al recibir la escritura (REQUEST_TIME), no el reloj de Windows."""
         base = firestore_base(self.cfg["projectId"])
         name_root = base.split("/v1/", 1)[1]
         writes = []
@@ -540,6 +635,8 @@ class Session:
             w = {"update": {"name": f"{name_root}/{path}", "fields": {k: to_value(v) for k, v in data.items()}}}
             if merge_fields:
                 w["updateMask"] = {"fieldPaths": list(data.keys())}
+            if hora_servidor:
+                w["updateTransforms"] = [{"fieldPath": f, "setToServerValue": "REQUEST_TIME"} for f in hora_servidor]
             writes.append(w)
         r = requests.post(f"{base}:commit", json={"writes": writes}, headers=self.headers(), timeout=20)
         if r.status_code == 401:
@@ -580,13 +677,22 @@ def intentar_al_arrancar(fn, intentos: int = 1, espera: float = 5):
 
 # ---------------------------------------------------------------- cola local cifrada
 class Queue:
+    # Filas que se apartan para que no detengan el envío de todo lo demás: eventos de otra cuenta, filas
+    # que ya no se pueden descifrar y eventos que Firestore rechaza (C3). Se borran a los DIAS_APARTADOS días.
+    APARTADAS = ("otra_cuenta", "ilegibles", "rechazados")
+
     def __init__(self, path: Path | str | None = None):
         self.db = sqlite3.connect(path or QUEUE_FILE, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS cola (id TEXT PRIMARY KEY, payload BLOB)")
-        # Eventos de otra cuenta (se cambió de sesión en este equipo) y filas que ya no se pueden
-        # descifrar: se apartan para que no bloqueen el envío de todo lo demás.
-        self.db.execute("CREATE TABLE IF NOT EXISTS otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")
-        self.db.execute("CREATE TABLE IF NOT EXISTS ilegibles (id TEXT PRIMARY KEY, payload BLOB)")
+        for tabla in self.APARTADAS:
+            self.db.execute(
+                f"CREATE TABLE IF NOT EXISTS {tabla} "
+                "(id TEXT PRIMARY KEY, payload BLOB, apartado_en INTEGER, motivo TEXT)"
+            )
+            columnas = {c[1] for c in self.db.execute(f"PRAGMA table_info({tabla})")}
+            for columna, tipo in (("apartado_en", "INTEGER"), ("motivo", "TEXT")):
+                if columna not in columnas:
+                    self.db.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}")  # cola de una versión anterior
         # Respaldo del tramo abierto (una sola fila): si Windows se apaga sin cerrar el agente.
         self.db.execute("CREATE TABLE IF NOT EXISTS abierto (id INTEGER PRIMARY KEY CHECK (id = 1), payload BLOB)")
         self.db.commit()
@@ -612,7 +718,8 @@ class Queue:
 
     def take(self, limit: int = 200) -> list[tuple[str, dict]]:
         with self.lock:
-            rows = self.db.execute("SELECT id, payload FROM cola LIMIT ?", (limit,)).fetchall()
+            # Por id ({deviceId}_{inicio en ms}) es orden cronológico: cada lote lleva lo más viejo de la cola.
+            rows = self.db.execute("SELECT id, payload FROM cola ORDER BY id LIMIT ?", (limit,)).fetchall()
         eventos, malos = [], []
         for i, p in rows:
             try:
@@ -623,16 +730,72 @@ class Queue:
             self._mover(malos, "ilegibles")
         return eventos
 
-    def _mover(self, ids: list[str], tabla: str, origen: str = "cola") -> None:
+    def _mover(self, ids: list[str], tabla: str, origen: str = "cola", motivo: str = "") -> None:
+        ahora = int(time.time() * 1000)
         with self.lock:
             for i in ids:
-                self.db.execute(f"INSERT OR REPLACE INTO {tabla} SELECT id, payload FROM {origen} WHERE id = ?", (i,))
+                if tabla == "cola":
+                    self.db.execute(f"INSERT OR REPLACE INTO cola (id, payload) SELECT id, payload FROM {origen} WHERE id = ?", (i,))
+                else:
+                    self.db.execute(
+                        f"INSERT OR REPLACE INTO {tabla} (id, payload, apartado_en, motivo) "
+                        f"SELECT id, payload, ?, ? FROM {origen} WHERE id = ?",
+                        (ahora, motivo, i),
+                    )
                 self.db.execute(f"DELETE FROM {origen} WHERE id = ?", (i,))
             self.db.commit()
 
     def apartar(self, ids: list[str]) -> None:
         """Aparta eventos de otra cuenta: se envían si esa cuenta vuelve a iniciar sesión aquí."""
         self._mover(ids, "otra_cuenta")
+
+    def rechazar(self, ids: list[str], motivo: str = "") -> None:
+        """Aparta eventos que Firestore rechazó (no cumplen las reglas): ya no detienen a los demás (C3).
+
+        motivo: lo que respondió Firestore, para revisar después por qué no salieron.
+        """
+        self._mover(ids, "rechazados", motivo=motivo)
+
+    def apartadas(self, tabla: str) -> list[str]:
+        with self.lock:
+            return [i for (i,) in self.db.execute(f"SELECT id FROM {tabla} ORDER BY id")]
+
+    def contar(self, tabla: str) -> int:
+        with self.lock:
+            return self.db.execute(f"SELECT COUNT(*) FROM {tabla}").fetchone()[0]
+
+    def descartar_ajenos(self, uid: str) -> int:
+        """Tras un cambio de cuenta (C3): borra los eventos de otras cuentas, en la cola, apartados y rechazados."""
+        tablas = ("cola", "otra_cuenta", "rechazados")
+        with self.lock:
+            filas = {t: self.db.execute(f"SELECT id, payload FROM {t}").fetchall() for t in tablas}
+        borrar: dict[str, list[str]] = {t: [] for t in tablas}
+        for tabla, rows in filas.items():
+            for i, p in rows:
+                try:
+                    ajeno = self._open(p).get("userId") != uid
+                except Exception:  # noqa: BLE001 - ilegible: en la cola lo aparta take(); apartado, se borra
+                    ajeno = tabla != "cola"
+                if ajeno:
+                    borrar[tabla].append(i)
+        with self.lock:
+            for tabla, ids in borrar.items():
+                self.db.executemany(f"DELETE FROM {tabla} WHERE id = ?", [(i,) for i in ids])
+            self.db.commit()
+        return sum(len(ids) for ids in borrar.values())
+
+    def purgar_apartados(self, ahora_ms: int | None = None, dias: float = DIAS_APARTADOS) -> int:
+        """Borra lo apartado hace más de `dias` días. Devuelve cuántas filas se borraron."""
+        ahora = int(time.time() * 1000) if ahora_ms is None else ahora_ms
+        limite = ahora - int(dias * 86_400_000)
+        borradas = 0
+        with self.lock:
+            for tabla in self.APARTADAS:
+                # Lo apartado por una versión anterior (sin fecha) cuenta desde hoy.
+                self.db.execute(f"UPDATE {tabla} SET apartado_en = ? WHERE apartado_en IS NULL", (ahora,))
+                borradas += self.db.execute(f"DELETE FROM {tabla} WHERE apartado_en <= ?", (limite,)).rowcount
+            self.db.commit()
+        return borradas
 
     def recuperar(self, uid: str) -> int:
         """Regresa a la cola los eventos apartados de esta cuenta. Devuelve cuántos."""
@@ -695,6 +858,7 @@ class Queue:
 # ---------------------------------------------------------------- sensores (del agente original)
 url_actual = ""  # extensión 1.1 (manda la URL sin el título de la pestaña): vale para cualquier ventana
 MAX_CUERPO = 16 * 1024  # la extensión manda {"url": ..., "title": ...}; nada legítimo pesa más
+MAX_TITULO_PESTANA = 4096  # Chromium no permite títulos de pestaña más largos
 
 
 class Pestanas:
@@ -704,37 +868,53 @@ class Pestanas:
     de incógnito (que la extensión no ve) o la pestaña nueva antes de que llegara su reporte.
     Ahora la URL solo se usa si el título de su pestaña coincide con el de la ventana al
     frente (Chromium lo arma como «<pestaña> - Brave»); si ninguna coincide, no se sabe.
+
+    PRIV-10: la extensión 1.3 avisa cuando la pestaña es de una ventana de incógnito (si tiene
+    permiso ahí) y no manda su URL; esa ventana queda marcada como privada.
     """
 
     MAXIMO = 30
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.reportes: list[tuple[str, str]] = []  # (título normalizado, url), del más viejo al más nuevo
+        # (título normalizado, url, privada), del más viejo al más nuevo
+        self.reportes: list[tuple[str, str, bool]] = []
 
     @staticmethod
     def _normal(texto: str) -> str:
         return " ".join(texto.split()).casefold()
 
-    def reportar(self, titulo: str, url: str) -> None:
+    def reportar(self, titulo: str, url: str, privada: bool = False) -> None:
         t = self._normal(titulo)
         if not t:
             return
+        reporte = (t, "" if privada else url, privada)
         with self.lock:
-            self.reportes = [r for r in self.reportes if r[0] != t][-(self.MAXIMO - 1):] + [(t, url)]
+            self.reportes = [r for r in self.reportes if r[0] != t][-(self.MAXIMO - 1):] + [reporte]
 
-    def url_para(self, ventana: str) -> str | None:
-        """URL de la pestaña que está en la ventana con este título, o None si no se sabe."""
+    def coincidencia(self, ventana: str) -> tuple[str, str, bool] | None:
+        """El reporte de la pestaña que está en la ventana con este título, o None si no hay."""
         v = self._normal(ventana)
-        mejor: tuple[str, str] | None = None
+        mejor: tuple[str, str, bool] | None = None
         with self.lock:
-            for t, url in self.reportes:
+            for r in self.reportes:
+                t = r[0]
                 # Edge: «<pestaña> y 3 páginas más - Perfil - Microsoft Edge»; título recortado a 511.
                 coincide = v == t or any(v.startswith(t + sep) for sep in (" - ", " y ", " and ", " — "))
                 if coincide or (len(v) >= 500 and t.startswith(v)):
                     if mejor is None or len(t) >= len(mejor[0]):
-                        mejor = (t, url)
-        return None if mejor is None else mejor[1]
+                        mejor = r
+        return mejor
+
+    def url_para(self, ventana: str) -> str | None:
+        """URL de la pestaña que está en la ventana con este título; None si no se sabe o es privada."""
+        r = self.coincidencia(ventana)
+        return None if r is None or r[2] else r[1]
+
+    def es_privada(self, ventana: str) -> bool:
+        """PRIV-10: la extensión reportó la pestaña de esta ventana como de incógnito."""
+        r = self.coincidencia(ventana)
+        return r is not None and r[2]
 
     def vaciar(self) -> None:
         with self.lock:
@@ -759,6 +939,31 @@ def titulo_menciona_dominio(titulo: str, dominios: list) -> bool:
             if len(nombre) >= 4 and etiqueta not in ETIQUETAS_GENERICAS and nombre in compacto:
                 return True
     return False
+
+
+def sin_acentos(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+
+
+def titulo_privado(titulo: str) -> bool:
+    """PRIV-10: ¿el título es de una ventana privada o de incógnito? Solo vale para navegadores."""
+    t = " ".join(sin_acentos(titulo).casefold().split())
+    return any(m in t for m in MARCAS_PRIVADAS)
+
+
+def recortar_utf16(texto: str, maximo: int) -> str:
+    """Corta a `maximo` unidades UTF-16, como cuentan las reglas de Firestore, sin partir un carácter (TT-11).
+
+    len() de Python cuenta caracteres: un emoji o un carácter fuera del plano básico vale 1 aquí y 2 en las reglas.
+    """
+    if len(texto) * 2 <= maximo:
+        return texto
+    unidades = 0
+    for i, c in enumerate(texto):
+        unidades += 2 if ord(c) > 0xFFFF else 1
+        if unidades > maximo:
+            return texto[:i]
+    return texto
 
 
 def limpiar_url(valor: str) -> str:
@@ -940,12 +1145,17 @@ class Receptor(BaseHTTPRequestHandler):
                 datos = json.loads(cuerpo)
                 url = datos["url"]
                 titulo = datos.get("title")
+                privada = datos.get("incognito", False)  # extensión 1.3 con permiso en incógnito
                 if not isinstance(url, str) or not (titulo is None or isinstance(titulo, str)):
                     raise TypeError("url o title no son texto")
+                if not isinstance(privada, bool):
+                    raise TypeError("incognito no es booleano")
                 if titulo is None:
-                    url_actual = limpiar_url(url)  # extensión 1.1
+                    if not privada:
+                        url_actual = limpiar_url(url)  # extensión 1.1
                 else:
-                    pestanas.reportar(titulo[:1000], limpiar_url(url))
+                    # PRIV-10: de una pestaña de incógnito solo se guarda el título, para reconocer su ventana.
+                    pestanas.reportar(titulo[:MAX_TITULO_PESTANA], "" if privada else limpiar_url(url), privada)
                 self.send_response(204)
             except (ValueError, KeyError, TypeError):
                 self.send_response(400)
@@ -1101,6 +1311,14 @@ class Agent:
         self.notificar = print  # avisos breves; la bandeja los cambia por un globo de notificación
         self.idle_desde = 0  # inicio del periodo de inactividad abierto (para el aviso al volver)
         self.rutas = BuscadorRutas()  # RF-CAP-09: ruta del archivo activo al cambiar de ventana
+        # PRIV-10: navegadores en los que la extensión ya confirmó alguna ventana. En ellos, una ventana
+        # que no corresponde a ninguna pestaña reportada es casi siempre de incógnito (sin permiso para
+        # la extensión) u otro perfil: se registra solo la aplicación.
+        self.con_extension: set[str] = set()
+        # El latido pide a Firestore su hora en serverSync; si las reglas aún no lo aceptan (solo los 13 campos),
+        # se manda sin él hasta que el agente se reinicie.
+        self.latido_con_hora_servidor = True
+        self.latido_fallando = False  # en agente.log va el primer fallo de cada racha, no uno cada 15 s
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -1118,23 +1336,32 @@ class Agent:
     def es_excluido(self, app: str, title: str, url: str | None) -> bool:
         """RN-08 para un tramo, un evento en cola o lo que publica el heartbeat.
 
-        En un navegador sin URL verificable (incógnito, otro perfil, sin extensión o antes de
-        que llegue su reporte) no se sabe el dominio: se busca en el título.
+        Las ventanas privadas o de incógnito nunca se registran (PRIV-10). En un navegador sin URL
+        verificable (incógnito, otro perfil, sin extensión o antes de que llegue su reporte) no se
+        sabe el dominio: se busca en el título.
         """
         if self.excluded(app, url or ""):
             return True
-        if app.lower() in NAVEGADORES and not (url or "").startswith(("http://", "https://")):
-            return titulo_menciona_dominio(title, self.params.get("excludedDomains", []))
+        if app.lower() in NAVEGADORES:
+            if titulo_privado(title) or pestanas.es_privada(title):
+                return True
+            if not (url or "").startswith(("http://", "https://")):
+                return titulo_menciona_dominio(title, self.params.get("excludedDomains", []))
         return False
 
     def url_navegador(self, app: str, title: str) -> str | None:
         """"" si no es navegador; None si es navegador y no se sabe la URL de esa ventana."""
         if app.lower() not in BROWSERS:
             return ""
-        url = pestanas.url_para(title)
-        if url is None and url_actual:
-            return url_actual  # extensión 1.1, sin título: como antes
-        return url
+        reporte = pestanas.coincidencia(title)
+        if reporte is not None:
+            self.con_extension.add(app.lower())  # PRIV-10: este navegador tiene la extensión
+            return None if reporte[2] else reporte[1]
+        return url_actual or None  # extensión 1.1, sin título: como antes
+
+    def sin_confirmar(self, seg: dict) -> bool:
+        """PRIV-10: ventana de un navegador con la extensión que no corresponde a ninguna pestaña reportada."""
+        return seg.get("url") is None and seg.get("app", "").lower() in self.con_extension
 
     def aviso_sesion(self) -> None:
         if not self.avisado_login:
@@ -1207,6 +1434,7 @@ class Agent:
                 return
             self.close_segment(now)  # lo capturado hasta aquí es de la cuenta anterior
             self.liberar()
+            self.enviar_antes_de_cambiar()  # C3: lo pendiente de la cuenta anterior sale con su propia sesión
             self.s.adoptar(guardada)
             self.user = {}
             self.usuario_verificado = False  # se confirma que la cuenta nueva esté activa antes de enviar
@@ -1218,6 +1446,8 @@ class Agent:
             self.inicio_ms = now
             if n := self.q.recuperar(self.s.uid):
                 print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
+            if n := self.q.descartar_ajenos(self.s.uid):
+                print(f"Se descartaron {n} eventos de otra cuenta que no se pudieron enviar antes del cambio.")
             print(f"Se inició sesión con otra cuenta ({guardada.get('email') or self.s.uid}): el agente sigue con ella.")
 
     def load_params(self) -> bool:
@@ -1301,6 +1531,12 @@ class Agent:
 
     def _emitir(self, seg: dict) -> None:
         """Encola el tramo como eventos de ≤ 5 min; cada uno con id {deviceId}_{inicio del trozo}."""
+        # PRIV-10: si se capturó sin conocer las exclusiones, o es una ventana de navegador que la extensión
+        # no confirma (incógnito sin permiso para la extensión, otro perfil), solo se registra la aplicación.
+        solo_app = bool(seg.get("anonimo")) or self.sin_confirmar(seg)
+        title = "" if solo_app else seg["title"]
+        url = "" if solo_app else seg["url"] or ""
+        path = "" if solo_app else seg.get("path", "")
         for ini, fin in trozos(seg["start"], seg["end"]):
             dur = (fin - ini) // 1000
             if dur < 1:  # resto de menos de 1 s junto a la medianoche
@@ -1311,10 +1547,10 @@ class Agent:
                     "userId": seg.get("uid") or self.s.uid,  # uid: tramo recuperado de otra corrida
                     "deviceId": self.cfg["deviceId"],
                     "deviceName": socket.gethostname(),
-                    "app": seg["app"][:300],
-                    "title": seg["title"][:1000],
-                    "url": (seg["url"] or "")[:1000],
-                    "path": seg.get("path", "")[:1000],
+                    "app": recortar_utf16(seg["app"], MAX_APP),
+                    "title": recortar_utf16(title, MAX_TITULO),
+                    "url": recortar_utf16(url, MAX_URL),
+                    "path": recortar_utf16(path, MAX_RUTA),
                     "start": ini,
                     "end": fin,
                     "durationSec": int(dur),
@@ -1339,12 +1575,18 @@ class Agent:
             return
         self.q.guardar_abierto({
             "uid": self.s.uid,
-            "segment": self.segment,
-            "retenidos": self.retenidos,
+            "segment": self._para_respaldo(self.segment),
+            "retenidos": [self._para_respaldo(r) for r in self.retenidos],
             "ultima_muestra": self.ultima_muestra,
             "ultima_entrada": self.ultima_entrada_vista,
         })
         self.respaldo_guardado = True
+
+    def _para_respaldo(self, seg: dict | None) -> dict | None:
+        """PRIV-10: al disco no va el título, la URL ni la ruta de lo que no se registraría con ellos."""
+        if seg and (seg.get("excluded") or seg.get("anonimo") or self.sin_confirmar(seg)):
+            return {**seg, "title": "", "url": "", "path": ""}
+        return seg
 
     def recuperar_abierto(self, now: int) -> None:
         """Al arrancar: lo que quedó abierto se cierra como tras una suspensión (revisar_salto)."""
@@ -1458,12 +1700,22 @@ class Agent:
         if not same:
             self.close_segment(now)
             excluded = self.es_excluido(app, title, url)
-            path = self.rutas(app, title, pid) if kind == "WINDOW" and not excluded else ""
-            self.segment = {"kind": kind, "app": app, "title": title, "url": url, "path": path, "start": now, "excluded": excluded}
+            # PRIV-10: sin exclusiones conocidas el tramo solo registrará la aplicación (ni título, ni URL, ni ruta).
+            anonimo = not self.params_cargados
+            path = self.rutas(app, title, pid) if kind == "WINDOW" and not excluded and not anonimo else ""
+            self.segment = {
+                "kind": kind, "app": app, "title": title, "url": url, "path": path, "start": now,
+                "excluded": excluded, "anonimo": anonimo,
+            }
         else:
             if seg["url"] is None and url is not None:
                 seg["url"] = url  # llegó la URL de una ventana que se abrió sin ella: vale para todo el tramo
             seg["excluded"] = self.es_excluido(app, title, seg["url"])  # con las exclusiones vigentes
+            if seg.get("anonimo") and self.params_cargados:
+                # Llegaron las exclusiones y ya se aplicaron a todo el tramo: desde ahora lleva título y ruta.
+                seg["anonimo"] = False
+                if kind == "WINDOW" and not seg["excluded"]:
+                    seg["path"] = self.rutas(app, title, pid)
             if now - seg["start"] >= MAX_SEGMENT_MS:
                 # Misma ventana (también Escritorio Remoto) por 5 min: se corta en el minuto exacto y sigue.
                 corte = corte_alineado(seg["start"], now)
@@ -1479,6 +1731,38 @@ class Agent:
             return  # sin sesión: los eventos esperan en la cola cifrada
         if not self.params_al_dia():
             return  # RN-08: sin exclusiones vigentes no se envía nada
+        try:
+            if not self._enviar_cola():
+                return
+            if not self.online:
+                print("Conexión recuperada: se reenviaron los eventos en cola.")
+            self.online = True
+        except SesionVencida:
+            self.aviso_sesion()
+        except UsuarioInactivo as e:
+            self.desactivar(f"la cuenta está deshabilitada ({e})")
+        except Exception as e:  # noqa: BLE001
+            if isinstance(e, ErrorFirestore) and e.status == 403:
+                self.revisar_ya = True  # quizá el usuario quedó inactivo: se revisa sin esperar 10 min
+            if self.online:
+                print("No se pudieron enviar los eventos; quedan en la cola cifrada:", str(e)[:200])
+            self.online = False
+
+    def enviar_antes_de_cambiar(self) -> None:
+        """Antes de adoptar otra cuenta: lo pendiente de la anterior se envía con su sesión (C3).
+
+        Lo que no salga (sin red, sesión vencida) se descarta después del cambio: con la cuenta nueva
+        no se puede enviar y no se guarda la actividad de otra persona en este equipo.
+        """
+        if self.s.necesita_login or self.inactivo or self.sesion_cerrada or not self.params_cargados:
+            return
+        try:
+            self._enviar_cola(revisar_rechazos=False)
+        except Exception as e:  # noqa: BLE001
+            print("No se pudo enviar lo pendiente de la cuenta anterior:", str(e)[:200])
+
+    def _enviar_cola(self, revisar_rechazos: bool = True) -> bool:
+        """Envía un lote de la cola. False si no había nada que enviar."""
         pending = self.q.take()
         # Lo capturado antes de conocer las exclusiones (p. ej. con la sesión vencida) se filtra aquí.
         excluidos = [
@@ -1496,23 +1780,54 @@ class Agent:
             print(f"Se apartan {len(ajenos)} eventos de otra cuenta; se envían si esa cuenta vuelve a iniciar sesión aquí.")
             pending = [(i, d) for i, d in pending if d.get("userId") == self.s.uid]
         if not pending:
-            return
+            return False
         try:
             self.s.commit([(f"trackerEvents/{i}", d) for i, d in pending])
-            self.q.drop([i for i, _ in pending])
-            if not self.online:
-                print("Conexión recuperada: se reenviaron los eventos en cola.")
-            self.online = True
-        except SesionVencida:
-            self.aviso_sesion()
-        except UsuarioInactivo as e:
-            self.desactivar(f"la cuenta está deshabilitada ({e})")
-        except Exception as e:  # noqa: BLE001
-            if isinstance(e, ErrorFirestore) and e.status == 403:
-                self.revisar_ya = True  # quizá el usuario quedó inactivo: se revisa sin esperar 10 min
-            if self.online:
-                print("No se pudieron enviar los eventos; quedan en la cola cifrada:", str(e)[:200])
-            self.online = False
+        except ErrorFirestore as e:
+            # C3: con el usuario activo, un lote rechazado trae alguna fila que no cumple las reglas.
+            if not revisar_rechazos or e.status not in (400, 403) or not self.load_params():
+                raise
+            self.aislar_rechazados(pending, e)
+            return True
+        self.q.drop([i for i, _ in pending])
+        return True
+
+    def aislar_rechazados(self, pending: list[tuple[str, dict]], error: ErrorFirestore) -> None:
+        """C3: Firestore rechazó el lote (error) y el usuario sigue activo. Se envía por mitades hasta dar con
+        las filas rechazadas, que se apartan con el motivo de su rechazo; las demás salen. Lo que no alcance a
+        revisarse en esta vuelta (MAX_ENVIOS_AISLAR) se queda en la cola para la siguiente.
+        """
+        rechazadas: list[str] = []
+        por_revisar: list[list[tuple[str, dict]]] = []
+
+        def partir(lote: list[tuple[str, dict]], rechazo: ErrorFirestore) -> None:
+            if len(lote) == 1:
+                rechazadas.append(lote[0][0])
+                self.q.rechazar([lote[0][0]], str(rechazo)[:300])  # lo que respondió Firestore a esa fila sola
+            else:
+                mitad = len(lote) // 2
+                por_revisar.extend([lote[mitad:], lote[:mitad]])  # pop() toma primero la primera mitad
+
+        partir(pending, error)
+        envios = 0
+        try:
+            while por_revisar and envios < MAX_ENVIOS_AISLAR:
+                lote = por_revisar.pop()
+                envios += 1
+                try:
+                    self.s.commit([(f"trackerEvents/{i}", d) for i, d in lote])
+                except ErrorFirestore as e:
+                    if e.status not in (400, 403):
+                        raise
+                    partir(lote, e)
+                    continue
+                self.q.drop([i for i, _ in lote])
+        finally:
+            if rechazadas:
+                print(
+                    f"Firestore rechazó {len(rechazadas)} eventos que no cumplen sus reglas; se apartan para que "
+                    f"no detengan el envío de los demás y se borran a los {DIAS_APARTADOS} días."
+                )
 
     def heartbeat(self) -> None:
         if self.s.necesita_login or self.inactivo or not self.params_cargados:
@@ -1528,22 +1843,24 @@ class Agent:
             # se sigue mostrando mientras el usuario está inactivo.
             cur = {"app": "", "title": "", "url": "", "idle": cur["idle"]}
         try:
-            self.s.commit(
+            self._publicar_latido(
                 [
                     (
                         # Un documento por usuario y equipo: las reglas solo dejan escribir el propio y un cambio de cuenta no pisa el del anterior.
                         f"devices/{self.s.uid}_{self.cfg['deviceId']}",
                         {
                             "userId": self.s.uid,
-                            "userName": self.user.get("name", self.cfg.get("email", "")),
+                            "userName": recortar_utf16(str(self.user.get("name") or self.cfg.get("email") or ""), MAX_NOMBRE),
                             "name": socket.gethostname(),
                             "os": f"{platform.system()} {platform.release()}",
                             "agentVersion": VERSION,
                             "lastSync": int(time.time() * 1000),
                             "status": status,
-                            "currentApp": cur["app"][:300],
-                            "currentTitle": cur["title"][:500],
-                            "currentUrl": (cur["url"] or "")[:500],
+                            "currentApp": recortar_utf16(cur["app"], MAX_APP),
+                            # PRIV-07: el monitor en vivo solo ve la aplicación; el título y la URL van
+                            # únicamente en los eventos, que el colaborador revisa antes de la aprobación.
+                            "currentTitle": "",
+                            "currentUrl": "",
                             "idle": bool(cur["idle"]),
                             "consentAt": self.cfg.get("consentAt"),
                             "queued": self.q.size(),
@@ -1555,8 +1872,42 @@ class Agent:
             self.aviso_sesion()
         except UsuarioInactivo as e:
             self.desactivar(f"la cuenta está deshabilitada ({e})")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001 - sin latido se sigue capturando
+            if not self.latido_fallando:
+                texto = f"No se pudo publicar el latido (estado en vivo del equipo): {str(e)[:200]}"
+                if isinstance(e, ErrorFirestore) and e.status == 403:
+                    texto += (
+                        ". Las reglas piden que lastSync esté a menos de 10 min de la hora del servidor: "
+                        "revisa la fecha y la hora de Windows."
+                    )
+                print(texto)
+            self.latido_fallando = True
+        else:
+            if self.latido_fallando:
+                print("El latido (estado en vivo del equipo) se volvió a publicar.")
+            self.latido_fallando = False
+
+    def _publicar_latido(self, latido: list[tuple[str, dict]]) -> None:
+        """Escribe devices y pide a Firestore que ponga su hora en serverSync (REQUEST_TIME).
+
+        Las reglas de hoy aceptan exactamente los 13 campos: si rechazan el latido con serverSync (403) y sin
+        él sale, se sigue sin serverSync hasta que el agente se reinicie. Si sin él tampoco sale, el problema
+        es otro (p. ej. el reloj de Windows) y en el siguiente latido se vuelve a pedir.
+        """
+        if not self.latido_con_hora_servidor:
+            self.s.commit(latido)
+            return
+        try:
+            self.s.commit(latido, hora_servidor=("serverSync",))
+        except ErrorFirestore as e:
+            if e.status != 403:
+                raise
+            self.s.commit(latido)
+            self.latido_con_hora_servidor = False
+            print(
+                "Las reglas de Firestore todavía no aceptan serverSync en devices: el latido se publica sin la "
+                "hora del servidor hasta que se reinicie el agente."
+            )
 
     def sincronizar(self) -> None:
         """Hilo aparte: cola, heartbeat y parámetros. Una red lenta (timeouts de 15-20 s) no frena el muestreo.
@@ -1574,6 +1925,7 @@ class Agent:
                     self.revisar_ya = False
                     last_params = t
                     self.load_params()
+                    self.q.purgar_apartados()
                 if t - last_flush >= FLUSH_SECONDS:
                     last_flush = t
                     self.flush()
@@ -1586,6 +1938,8 @@ class Agent:
 
     def run(self) -> None:
         self.ancla = self.inicio_ms = int(time.time() * 1000)
+        if n := self.q.purgar_apartados():
+            print(f"Se borraron {n} eventos apartados hace más de {DIAS_APARTADOS} días.")
         if self.s.uid and (n := self.q.recuperar(self.s.uid)):
             print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
         if self.online:
@@ -1639,7 +1993,12 @@ def estado_agente(agent: Agent) -> tuple[str, str]:
         return "en pausa privada", "pausa"
     if not agent.online:
         return f"sin conexión, {agent.q.size()} en cola", "aviso"
-    return ("capturando (inactivo)" if agent.current.get("idle") else "capturando"), "capturando"
+    texto = "capturando (inactivo)" if agent.current.get("idle") else "capturando"
+    # C3: lo rechazado ya no detiene la cola, pero no llega a la web. La bandeja pregunta cada 2 s: contar los
+    # rechazados (pocas filas, por índice) cuesta lo mismo que el size() de la cola sin conexión.
+    if n := agent.q.contar("rechazados"):
+        return f"{texto}; {n} eventos rechazados por Firestore (ver agente.log)", "aviso"
+    return texto, "capturando"
 
 
 def url_bandeja_web(cfg: dict, user: dict) -> str:
