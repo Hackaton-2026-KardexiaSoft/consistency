@@ -60,6 +60,10 @@ export default function SettingsPage() {
   )
 }
 
+// Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
+// Las validaciones son Error con mensaje en español: solo se muestran en pantalla.
+const unexpected = (e: unknown) => !(e instanceof Error) || e.name !== 'Error' || 'code' in e
+
 function useFeedback() {
   const [msg, setMsg] = useState('')
   const [error, setError] = useState('')
@@ -72,8 +76,8 @@ function useFeedback() {
       const r = await fn()
       setMsg(typeof r === 'string' ? r : 'Guardado.')
     } catch (e) {
-      console.error(e)
-      setError((e as Error).message)
+      if (unexpected(e)) console.error(e)
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }

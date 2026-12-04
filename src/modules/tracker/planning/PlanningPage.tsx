@@ -14,6 +14,10 @@ import { ClientSelect, ErrorNote, Modal, ProcessSelect, Stat, useClients } from 
 
 type Tab = 'orders' | 'agenda' | 'load'
 
+// Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
+// Las validaciones son Error con mensaje en español: solo se muestran en pantalla.
+const unexpected = (e: unknown) => !(e instanceof Error) || e.name !== 'Error' || 'code' in e
+
 export default function PlanningPage() {
   const { profile } = useAuth()
   const users = useUsers()
@@ -53,8 +57,8 @@ export default function PlanningPage() {
     try {
       await fn()
     } catch (e) {
-      console.error(e)
-      setError((e as Error).message)
+      if (unexpected(e)) console.error(e)
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
@@ -397,7 +401,8 @@ function AdHocModal({
       })
       onClose()
     } catch (e) {
-      setError((e as Error).message)
+      if (unexpected(e)) console.error(e)
+      setError(e instanceof Error ? e.message : String(e))
     }
   }
   return (
