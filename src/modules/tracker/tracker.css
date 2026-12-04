@@ -72,3 +72,7 @@
   .tt-block-head { grid-template-columns: 24px 1fr 1fr; }
   .tt-idle-grid { grid-template-columns: 1fr; }
 }
+
+/* Avisos de la bandeja (RF-CON-07) */
+.alert-warning { background: #fef3c7; color: #92400e; line-height: 1.5; }
+.alert-warning .chip-btn { margin: 0 .1rem; }

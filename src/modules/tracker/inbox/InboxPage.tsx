@@ -39,6 +39,9 @@ export default function InboxPage() {
   const ordersQ = useLive<WorkOrder>(COL.orders, uid ? [] : null, [uid])
   const rulesQ = useLive<ClassificationRule>(COL.rules, uid ? [] : null, [uid])
   const approval = useDoc<WeekApproval>(COL.weeks, uid ? `${uid}_${weekKey}` : null)
+  // RF-CON-07: otros días de la semana que siguen sin conciliar.
+  const weekBlocksQ = useLive<TrackerBlock>(COL.blocks, uid ? [where('userId', '==', uid), where('weekKey', '==', weekKey)] : null, [uid, weekKey])
+  const weekIdleQ = useLive<IdlePeriod>(COL.idle, uid ? [where('userId', '==', uid), where('weekKey', '==', weekKey)] : null, [uid, weekKey])
 
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [modal, setModal] = useState<ModalState>(null)
@@ -107,6 +110,15 @@ export default function InboxPage() {
   const confirmed = live.filter((b) => b.status === 'CONFIRMED' || b.status === 'APPROVED').reduce((s, b) => s + b.minutes, 0)
   const toReview = live.filter((b) => ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status))
   const blockers = dayBlockers(toReview, idle)
+  const otherPendingDays = [
+    ...new Set([
+      ...weekBlocksQ.items.filter((b) => ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status)).map((b) => b.date),
+      ...weekIdleQ.items.filter((p) => p.resolution === 'PENDING').map((p) => p.date),
+    ]),
+  ]
+    .filter((d) => d !== date && d <= todayKey())
+    .sort()
+  const lateToday = date === todayKey() && new Date().getHours() >= 18 && (toReview.length > 0 || idle.some((p) => p.resolution === 'PENDING'))
   const dayError = validateDay(total, date, todayKey())
   const unclassified = live.filter((b) => !b.clientId).length
 
@@ -192,6 +204,21 @@ export default function InboxPage() {
         </div>
       )}
       <ErrorNote text={error || blocksQ.error || idleQ.error || eventsQ.error} />
+      {!locked && otherPendingDays.length > 0 && (
+        <div className="alert alert-warning">
+          Tienes días sin conciliar esta semana:{' '}
+          {otherPendingDays.map((d, i) => (
+            <React.Fragment key={d}>
+              {i > 0 && ', '}
+              <button className="chip-btn" onClick={() => setDate(d)}>
+                {fmtDay(d)}
+              </button>
+            </React.Fragment>
+          ))}
+          . Tu coordinador no puede aprobar la semana hasta que los confirmes.
+        </div>
+      )}
+      {!locked && lateToday && <div className="alert alert-warning">Ya son más de las 18:00: revisa y confirma tu día antes de salir (RF-CON-07).</div>}
       {!locked && toReview.length > 0 && blockers.length > 0 && <div className="alert alert-info">Para confirmar el día falta resolver: {blockers.join(' y ')}.</div>}
 
       <div className="tt-stats">
