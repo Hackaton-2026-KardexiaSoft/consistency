@@ -1532,11 +1532,72 @@ def test_config_viejo_en_texto_plano_se_lee_y_se_cifra(monkeypatch, config_tmp):
 
 def test_config_con_bom_y_sin_dpapi(monkeypatch, config_tmp):
     monkeypatch.setattr(af, "win32crypt", None)
+    monkeypatch.setattr(af, "hay_dpapi", lambda: False)  # fuera de Windows (desarrollo)
     config_tmp.write_bytes(b"\xef\xbb\xbf" + json.dumps({"apiKey": "k", "projectId": "p", "refreshToken": "r"}).encode())
     cfg = af.load_config()
     assert cfg["refreshToken"] == "r" and cfg["deviceId"]
     af.actualizar_config({"refreshToken": "r2"})
     assert json.loads(config_tmp.read_text(encoding="utf-8"))["refreshToken"] == "r2"
+
+
+def dpapi_falso(datos: bytes, proteger: bool) -> bytes:
+    """Doble reversible de _dpapi_ctypes: «cifra» invirtiendo los bytes detrás de una marca."""
+    if proteger:
+        return b"DPAPI" + datos[::-1]
+    assert datos.startswith(b"DPAPI"), "se quiso descifrar algo que no se cifró"
+    return datos[5:][::-1]
+
+
+def windows_sin_pywin32(monkeypatch, dpapi=dpapi_falso) -> None:
+    """PRIV-14: Windows sin pywin32; el refreshToken se cifra con _dpapi_ctypes (aquí, un doble)."""
+    monkeypatch.setattr(af, "win32crypt", None)
+    monkeypatch.setattr(af, "hay_dpapi", lambda: True)
+    monkeypatch.setattr(af, "_dpapi_ctypes", dpapi)
+
+
+def test_sin_pywin32_el_token_se_cifra_con_la_api_de_windows(monkeypatch, config_tmp):
+    windows_sin_pywin32(monkeypatch)
+    af.save_config({"apiKey": "k", "projectId": "p", "refreshToken": "secreto", "uid": "u1"})
+    guardado = json.loads(config_tmp.read_text(encoding="utf-8"))
+    assert "refreshToken" not in guardado
+    assert base64.b64decode(guardado["refreshTokenDpapi"]) == b"DPAPI" + b"secreto"[::-1]
+    assert af.leer_config_guardada()["refreshToken"] == "secreto"
+    assert af.load_config()["refreshToken"] == "secreto"
+
+
+def test_config_en_texto_plano_se_cifra_aunque_falte_pywin32(monkeypatch, config_tmp):
+    windows_sin_pywin32(monkeypatch)
+    config_tmp.write_text(json.dumps({"apiKey": "k", "projectId": "p", "refreshToken": "secreto"}), encoding="utf-8")
+    assert af.load_config()["refreshToken"] == "secreto"
+    guardado = json.loads(config_tmp.read_text(encoding="utf-8"))
+    assert "refreshToken" not in guardado and guardado["refreshTokenDpapi"]
+    assert af.leer_config_guardada()["refreshToken"] == "secreto"
+
+
+def test_si_no_se_puede_cifrar_el_token_no_se_guarda_en_texto_plano(monkeypatch, config_tmp, capsys):
+    def sin_dpapi(datos: bytes, proteger: bool) -> bytes:
+        raise OSError("DPAPI no disponible")
+
+    windows_sin_pywin32(monkeypatch, sin_dpapi)
+    af.save_config({"apiKey": "k", "projectId": "p", "refreshToken": "secreto", "uid": "u1"})
+    assert json.loads(config_tmp.read_text(encoding="utf-8")) == {"apiKey": "k", "projectId": "p", "uid": "u1"}
+    assert "habrá que iniciar sesión otra vez" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI solo existe en Windows")
+def test_dpapi_con_ctypes_ida_y_vuelta():
+    datos = "token-de-sesión".encode("utf-8")
+    cifrado = af._dpapi_ctypes(datos, True)
+    assert cifrado != datos and datos not in cifrado
+    assert af._dpapi_ctypes(cifrado, False) == datos
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="DPAPI solo existe en Windows")
+def test_lo_cifrado_con_ctypes_lo_abre_pywin32_y_al_reves():
+    win32crypt = pytest.importorskip("win32crypt")
+    datos = b"secreto"
+    assert win32crypt.CryptUnprotectData(af._dpapi_ctypes(datos, True), None, None, None, 0)[1] == datos
+    assert af._dpapi_ctypes(win32crypt.CryptProtectData(datos, "tt-agent", None, None, None, 0), False) == datos
 
 
 def test_apikey_vacia_en_config_usa_el_env(monkeypatch, config_tmp):

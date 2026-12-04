@@ -112,8 +112,10 @@ La primera vez (`instalar.ps1` lo hace con `--configurar`) el agente:
 1. Muestra el **aviso de privacidad** y no captura nada hasta que el colaborador lo acepta
    (se guarda `consentAt`).
 2. Pide **correo y contraseña** de la cuenta del Time Tracker. Solo se guarda el
-   `refreshToken`, cifrado con DPAPI (solo la misma cuenta de Windows lo puede abrir); nunca
-   la contraseña ni el `idToken`.
+   `refreshToken`, nunca la contraseña ni el `idToken`. En Windows siempre va cifrado con
+   DPAPI (solo la misma cuenta de Windows lo puede abrir): con `pywin32` o, si falta, directo
+   con la API de Windows; si no se puede cifrar, no se guarda y al volver a arrancar hay que
+   iniciar sesión otra vez. Solo fuera de Windows (desarrollo) queda en texto plano.
 3. Verifica que el usuario exista y esté activo (`users/{uid}.active`).
 
 El login por consola **solo** ocurre al arrancar: sin sesión guardada, con `--login` o con

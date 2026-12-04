@@ -167,12 +167,73 @@ def _leer_disco() -> dict:
         return {}
 
 
+class DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]  # DWORD y BYTE*
+
+
+CRYPTPROTECT_UI_FORBIDDEN = 0x1
+
+
+def _dpapi_ctypes(datos: bytes, proteger: bool) -> bytes:
+    """DPAPI directo con la API de Windows (crypt32), para cuando falta pywin32.
+
+    Da el mismo blob que win32crypt (cuenta de Windows, sin entropía): lo que cifra uno lo abre el otro.
+    Las DLL se cargan aquí y no al importar, para que el módulo se importe también fuera de Windows.
+    """
+    from ctypes import wintypes
+
+    # WinDLL propios, como en _kernel32(): los argtypes no cambian los de ctypes.windll que use otro código.
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32")
+    blob = ctypes.POINTER(DATA_BLOB)
+    # pDataIn, descripción, entropía, reservado, prompt, dwFlags, pDataOut
+    crypt32.CryptProtectData.argtypes = [
+        blob, wintypes.LPCWSTR, blob, wintypes.LPVOID, wintypes.LPVOID, wintypes.DWORD, blob,
+    ]
+    crypt32.CryptUnprotectData.argtypes = [
+        blob, ctypes.POINTER(wintypes.LPWSTR), blob, wintypes.LPVOID, wintypes.LPVOID, wintypes.DWORD, blob,
+    ]
+    crypt32.CryptProtectData.restype = crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [wintypes.HLOCAL]
+    kernel32.LocalFree.restype = wintypes.HLOCAL
+    copia = ctypes.create_string_buffer(datos, len(datos))
+    entrada = DATA_BLOB(len(datos), ctypes.cast(copia, ctypes.POINTER(ctypes.c_char)))
+    salida = DATA_BLOB()
+    try:
+        if proteger:
+            ok = crypt32.CryptProtectData(
+                ctypes.byref(entrada), "tt-agent", None, None, None, CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(salida)
+            )
+        else:  # sin pedir la descripción (NULL): no hay otro búfer que liberar
+            ok = crypt32.CryptUnprotectData(
+                ctypes.byref(entrada), None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(salida)
+            )
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ctypes.string_at(salida.pbData, salida.cbData)
+    finally:
+        kernel32.LocalFree(salida.pbData)  # con NULL (si falló) no hace nada
+
+
+def hay_dpapi() -> bool:
+    """¿Se puede cifrar el refreshToken? Con pywin32 o, si falta, directo con la API de Windows."""
+    return win32crypt is not None or sys.platform == "win32"
+
+
 def _proteger(texto: str) -> str:
-    return base64.b64encode(win32crypt.CryptProtectData(texto.encode("utf-8"), "tt-agent", None, None, None, 0)).decode("ascii")
+    datos = texto.encode("utf-8")
+    if win32crypt:
+        blob = win32crypt.CryptProtectData(datos, "tt-agent", None, None, None, 0)
+    else:
+        blob = _dpapi_ctypes(datos, True)
+    return base64.b64encode(blob).decode("ascii")
 
 
 def _desproteger(cifrado: str) -> str:
-    return win32crypt.CryptUnprotectData(base64.b64decode(cifrado), None, None, None, 0)[1].decode("utf-8")
+    blob = base64.b64decode(cifrado)
+    if win32crypt:
+        return win32crypt.CryptUnprotectData(blob, None, None, None, 0)[1].decode("utf-8")
+    return _dpapi_ctypes(blob, False).decode("utf-8")
 
 
 def _desde_disco(data: dict) -> dict:
@@ -189,7 +250,7 @@ def _desde_disco(data: dict) -> dict:
 def load_config() -> dict:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     crudo = _leer_disco()
-    en_texto_plano = bool(crudo.get("refreshToken")) and win32crypt is not None
+    en_texto_plano = bool(crudo.get("refreshToken")) and hay_dpapi()
     cfg = _desde_disco(crudo)
     if en_texto_plano:
         actualizar_config({"refreshToken": cfg["refreshToken"]})  # config viejo: se cifra el token
@@ -207,15 +268,24 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    """Guarda config.json. El refreshToken va cifrado con DPAPI (solo esta cuenta de Windows lo abre)."""
+    """Guarda config.json. El refreshToken va cifrado con DPAPI (solo esta cuenta de Windows lo abre).
+
+    En Windows nunca queda en texto plano: si no se puede cifrar, no se guarda. Solo sin DPAPI (fuera
+    de Windows, en desarrollo) se guarda tal cual.
+    """
     datos = dict(cfg)
     token = datos.pop("refreshToken", None)
     datos.pop("refreshTokenDpapi", None)
-    if token:
-        if win32crypt:
+    if token and hay_dpapi():
+        try:
             datos["refreshTokenDpapi"] = _proteger(token)
-        else:
-            datos["refreshToken"] = token
+        except Exception as e:  # noqa: BLE001 - nunca en texto plano: sin token, al arrancar se pide el login
+            print(
+                f"No se pudo cifrar la sesión con DPAPI ({e}): no se guarda y al volver a arrancar el agente "
+                "habrá que iniciar sesión otra vez."
+            )
+    elif token:
+        datos["refreshToken"] = token
     texto = json.dumps(datos, indent=2)
     tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
     tmp.write_text(texto, encoding="utf-8")
