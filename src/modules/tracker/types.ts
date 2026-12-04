@@ -260,6 +260,7 @@ export interface Device {
   currentUrl: string
   idle: boolean
   consentAt: number | null
+  queued?: number // eventos en la cola local del agente que aún no suben
 }
 
 // ===== Orden (RF-PLA-01 a 08) =====

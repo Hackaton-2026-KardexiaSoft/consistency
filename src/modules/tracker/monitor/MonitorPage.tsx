@@ -40,6 +40,7 @@ export default function MonitorPage() {
             <th>Aplicación</th>
             <th>Ventana</th>
             <th>Última sincronización</th>
+            <th className="num">En cola</th>
           </tr>
         </thead>
         <tbody>
@@ -66,12 +67,15 @@ export default function MonitorPage() {
                   {d.status !== 'PAUSED' && d.currentUrl && <div className="muted">{d.currentUrl}</div>}
                 </td>
                 <td>{d.lastSync ? timeAgo(d.lastSync) : '—'}</td>
+                <td className="num" title="Eventos guardados en la PC que aún no suben (sin conexión o rechazados)">
+                  {d.queued ? <span className={d.queued >= 200 ? 'tt-neg' : ''}>{d.queued}</span> : <span className="muted">0</span>}
+                </td>
               </tr>
             )
           })}
           {!rows.length && (
             <tr>
-              <td colSpan={6} className="muted">
+              <td colSpan={7} className="muted">
                 Ningún equipo ha enviado datos todavía. Instala el agente (carpeta <code>agent/</code> del repositorio) en la PC del colaborador.
               </td>
             </tr>
