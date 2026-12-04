@@ -6,6 +6,7 @@ import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mer
 import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
 import { fmtHM, weekKeyOf } from './dates'
+import { isExpiredEvent, retentionCutoff, retentionDue } from './retention'
 
 const client = (id: string, extra: Partial<Client> = {}): Client => ({
   id,
@@ -246,5 +247,20 @@ describe('planeación', () => {
     expect(orderSemaphore('2026-12-05', '2026-12-03')).toBe('red')
     expect(orderSemaphore('2026-12-30', '2026-12-03')).toBe('green')
     expect(fmtHM(95)).toBe('1:35')
+  })
+})
+
+describe('retención de eventos crudos (RNF-10)', () => {
+  it('conserva 90 días y borra lo anterior', () => {
+    expect(retentionCutoff('2026-12-03')).toBe('2026-09-04')
+    expect(isExpiredEvent('2026-09-03', '2026-12-03')).toBe(true)
+    expect(isExpiredEvent('2026-09-04', '2026-12-03')).toBe(false)
+    expect(isExpiredEvent('2026-12-03', '2026-12-03')).toBe(false)
+  })
+
+  it('corre una vez al día', () => {
+    expect(retentionDue(undefined, '2026-12-03')).toBe(true)
+    expect(retentionDue('2026-12-02', '2026-12-03')).toBe(true)
+    expect(retentionDue('2026-12-03', '2026-12-03')).toBe(false)
   })
 })
