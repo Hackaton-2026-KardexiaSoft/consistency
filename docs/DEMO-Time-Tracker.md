@@ -39,7 +39,8 @@ La app abre en http://localhost:5173. La configuración de Firebase va en `.env`
 2. **Usuarios.** Cada persona necesita su perfil en `users/{uid}` con `role` y `active: true` (lo crea el alta de usuarios de la plataforma).
 
 3. **Datos de prueba** (entra como administradora → *Configuración del tracker*):
-   - **1. Completar datos de prueba**: llena solo lo vacío. RFC, alias, rutas, iguala, tipo de contribuyente y contador de cartera en clientes; nivel, coordinador y horas en colaboradores; costos por nivel y exclusiones de ejemplo.
+   - **1. Completar datos de prueba**: llena solo lo vacío. RFC, alias, rutas, tipo de contribuyente y contador de cartera en clientes; iguala en `clientFees` (solo administración); nivel, coordinador y horas en colaboradores; costos por nivel y exclusiones de ejemplo.
+   - Revisa después en *Colaboradores* el coordinador de cada contador: decide quién ve sus datos (sección 7).
    - **2. Simular mes aprobado**: elige el mes anterior. Crea bloques ya aprobados para que el margen tenga contenido (un cliente sale con margen negativo y otro sin iguala).
    - Luego en *Planeación y carga* → **Generar órdenes del mes**. Cada orden va al contador de cartera del cliente; si no tiene el nivel requerido (RN-11) queda sin asignar para el coordinador.
 
@@ -101,7 +102,27 @@ powershell -ExecutionPolicy Bypass -File .\agent\instalar.ps1
 
 Para las URLs y títulos de pestaña, carga la extensión en `brave://extensions` → *Modo de desarrollador* → *Cargar descomprimida* → carpeta `agent\extension`. Si ya estaba cargada, pulsa ↻ en su tarjeta para pasar a la versión 1.2.
 
-## 7. Fuera del alcance de esta versión
+## 7. Seguridad y privacidad
+
+No hay backend: las reglas de Firestore (`firestore.rules`, bloque *TIME TRACKER*) son la única defensa del lado del servidor. `npm run test:rules:tracker` comprueba cada rol contra el emulador.
+
+**Qué protegen las reglas**
+- **Cada quien ve lo suyo.** El contador lee solo sus eventos, bloques, inactividad, aprobaciones y equipos. El coordinador lee además los de su equipo: los contadores que lo tienen como coordinador y los que no tienen coordinador asignado. La administradora lee todo. Las pantallas piden los datos persona por persona para cumplir esas reglas.
+- **Igualas confidenciales.** Iguala mensual, paquete, tarifa de extras y ajuste anual viven en `clientFees/{clientId}`, que solo lee y escribe la administración. La primera sesión de administración mueve ahí las igualas que estuvieran en `clients` y las quita de ahí (queda en la bitácora).
+- **Costo congelado verificable.** Al aprobar, cada bloque guarda nivel, costo por hora y la vigencia de *Costo por nivel* que se usó; las reglas comprueban que el nivel sea el del contador, que la vigencia cubra la fecha y que el costo sea minutos × costo por hora. Reabrir borra la aprobación y descongela los bloques en una sola operación.
+- **Semana aprobada cerrada.** Nadie cambia bloques ni inactividad de una semana aprobada salvo la administradora; el coordinador solo puede reabrirla. Nadie aprueba su propia semana.
+- **Evidencia segura.** Solo JPEG (las fotos se comprimen al subirlas) o PDF de unos 700 KB como máximo; un enlace `javascript:` u otro formato se rechaza.
+
+**Límites conocidos**
+- El coordinador puede leer *Costo por nivel* y ve el costo de los bloques que aprueba, porque el costo se congela en su navegador. Ocultarlo requiere congelarlo en un servidor (Cloud Function).
+- El contador puede leer el costo congelado de sus propios bloques aprobados (la pantalla no lo muestra).
+- Las reglas aprendidas y las órdenes de trabajo las leen todos los usuarios activos.
+- Las exclusiones de aplicaciones y dominios las aplica el agente, no las reglas.
+- El consentimiento del agente se guarda en la PC y se copia al equipo en cada latido; no hay un registro inmutable en el servidor.
+- El agente usa la sesión completa de la persona (no hay token por equipo sin un backend); la guarda cifrada con DPAPI en `%APPDATA%\TimeTrackerAgent`. Conviene instalarlo solo con cuentas de contador.
+- El monitor en vivo muestra la ventana activa de cada equipo; el ERS no pide esa vista, así que conviene avisarlo en el aviso de privacidad.
+
+## 8. Fuera del alcance de esta versión
 
 - Recordatorio push a las 18:00 de días sin conciliar (RF-CON-07): la bandeja avisa en pantalla.
 - Tarea programada en un servidor para la retención de 90 días (RNF-10): como no hay backend, la purga la corre la primera sesión de administración de cada día; también se puede aplicar a mano en *Configuración del tracker → Parámetros y exclusiones*.
