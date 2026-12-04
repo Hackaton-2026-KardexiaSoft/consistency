@@ -309,11 +309,26 @@ class LASTINPUTINFO(ctypes.Structure):
     _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
 
 
+if sys.platform == "win32":
+    # GetTickCount devuelve un DWORD; sin restype ctypes lo lee como int con signo.
+    ctypes.windll.kernel32.GetTickCount.restype = ctypes.c_uint
+
+
+def segundos_desde(tick_actual: int, tick_entrada: int) -> float:
+    """Segundos entre dos lecturas de GetTickCount.
+
+    El contador es de 32 bits y vuelve a 0 cada ~49.7 días; la resta módulo 2³²
+    da el intervalo correcto aunque haya dado la vuelta entre las dos lecturas.
+    """
+    return ((tick_actual - tick_entrada) & 0xFFFFFFFF) / 1000
+
+
 def segundos_inactivo() -> float:
     info = LASTINPUTINFO()
     info.cbSize = ctypes.sizeof(info)
-    ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info))
-    return (ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 1000
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return 0.0  # sin dato no se inventa inactividad
+    return segundos_desde(ctypes.windll.kernel32.GetTickCount(), info.dwTime)
 
 
 def ventana_activa() -> tuple[str, str]:
