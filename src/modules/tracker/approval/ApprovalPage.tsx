@@ -7,7 +7,7 @@ import { useUsers } from '../../users/useUsers'
 import type { AppUser } from '../../../models'
 import type { IdlePeriod, LevelCost, TrackerBlock, WeekApproval, WorkOrder } from '../types'
 import { IDLE_REASON_LABEL, IDLE_RESOLUTION_LABEL, PROCESS_LABEL } from '../types'
-import { audit, COL, teamOf, useLive } from '../data'
+import { audit, COL, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { addDays, fmtClock, fmtDay, fmtHM, fmtWeek, todayKey, weekDays, weekKeyOf } from '../engine/dates'
 import { freezeCost } from '../engine/costing'
 import { ErrorNote, EvidenceView, money, Stat, StatusPill, useClients } from '../ui'
@@ -36,13 +36,15 @@ export default function ApprovalPage() {
   const [busy, setBusy] = useState(false)
 
   const ok = !!profile && profile.role !== 'OPERATOR'
-  const blocksQ = useLive<TrackerBlock>(COL.blocks, ok ? [where('weekKey', '==', week)] : null, [ok, week])
-  const idleQ = useLive<IdlePeriod>(COL.idle, ok ? [where('weekKey', '==', week)] : null, [ok, week])
-  const weeksQ = useLive<WeekApproval>(COL.weeks, ok ? [where('weekKey', '==', week)] : null, [ok, week])
+  const team = useMemo(() => (profile ? teamOf(users, profile) : []), [users, profile])
+  // TT-14: el coordinador solo lee a su equipo (una consulta por persona); la administradora, todo.
+  const scope = useMemo(() => (ok ? readScope(profile, team) : null), [ok, profile, team])
+  const blocksQ = useLiveFor<TrackerBlock>(COL.blocks, scope, [where('weekKey', '==', week)], [week])
+  const idleQ = useLiveFor<IdlePeriod>(COL.idle, scope, [where('weekKey', '==', week)], [week])
+  const weeksQ = useLiveFor<WeekApproval>(COL.weeks, scope, [where('weekKey', '==', week)], [week])
   const costsQ = useLive<LevelCost>(COL.levelCosts, ok ? [] : null, [ok])
   const ordersQ = useLive<WorkOrder>(COL.orders, ok ? [] : null, [ok])
 
-  const team = useMemo(() => (profile ? teamOf(users, profile) : []), [users, profile])
   const days = weekDays(week)
 
   const rows: PersonRow[] = useMemo(
@@ -178,7 +180,7 @@ export default function ApprovalPage() {
       </div>
 
       {msg && <div className="alert alert-success">{msg}</div>}
-      <ErrorNote text={error || blocksQ.error || weeksQ.error} />
+      <ErrorNote text={error || blocksQ.error || idleQ.error || weeksQ.error} />
 
       <div className="tt-stats">
         <Stat label="Confirmadas" value={fmtHM(totals.confirmed)} sub="por aprobar" />

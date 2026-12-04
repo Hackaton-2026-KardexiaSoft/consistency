@@ -1,9 +1,10 @@
 // Monitor en vivo de los equipos con agente (sustituye al panel por WebSocket de Monitoreo-Contadores).
 // Solo muestra metadatos de ventana: no hay capturas de pantalla ni teclas (RN-01).
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../../hooks/useAuth'
+import { useUsers } from '../../users/useUsers'
 import type { Device } from '../types'
-import { COL, useLive } from '../data'
+import { COL, readScope, teamOf, useLiveFor } from '../data'
 import { ErrorNote } from '../ui'
 import { timeAgo } from '../../../services/period'
 
@@ -11,8 +12,11 @@ const STALE_MS = 3 * 60 * 1000
 
 export default function MonitorPage() {
   const { profile } = useAuth()
+  const users = useUsers()
   const ok = !!profile && profile.role !== 'OPERATOR'
-  const devices = useLive<Device>(COL.devices, ok ? [] : null, [ok])
+  // TT-14: el coordinador ve los equipos de su gente (y el suyo); la administradora, todos.
+  const scope = useMemo(() => (ok && profile ? readScope(profile, teamOf(users, profile)) : null), [ok, profile, users])
+  const devices = useLiveFor<Device>(COL.devices, scope, [], [])
   const [, tick] = useState(0)
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 15000)

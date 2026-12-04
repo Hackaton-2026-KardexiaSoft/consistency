@@ -6,7 +6,7 @@ import { useAuth } from '../../../hooks/useAuth'
 import { useUsers } from '../../users/useUsers'
 import type { TrackerBlock, WorkOrder } from '../types'
 import { ORDER_STATUS_LABEL, PROCESS_LABEL, type OrderStatus, type ProcessKey } from '../types'
-import { audit, COL, commitInChunks, ordersService, useLive } from '../data'
+import { audit, COL, commitInChunks, ordersService, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { where } from 'firebase/firestore'
 import { addDays, fmtDay, fmtHM, fmtMonth, fmtWeek, lastDayOfMonth, monthOf, parseDateKey, shiftMonth, todayKey, weekKeyOf } from '../engine/dates'
 import { canAssign, generateOrders, OBLIGATION_TEMPLATES, orderSemaphore, weeklyWorkload } from '../engine/orders'
@@ -29,15 +29,18 @@ export default function PlanningPage() {
 
   const ok = !!profile && profile.role !== 'OPERATOR'
   const ordersQ = useLive<WorkOrder>(COL.orders, ok ? [] : null, [ok])
-  const blocksQ = useLive<TrackerBlock>(COL.blocks, ok ? [where('weekKey', '==', week)] : null, [ok, week])
   const staff = useMemo(() => users.filter((u) => u.active && (u.role === 'OPERATOR' || u.role === 'SUPERVISOR')), [users])
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users])
+  // TT-14: la carga real sale de los bloques y el coordinador solo lee los de su equipo (y los suyos).
+  const scope = useMemo(() => (ok && profile ? readScope(profile, teamOf(users, profile)) : null), [ok, profile, users])
+  const loadStaff = useMemo(() => (scope === 'ALL' ? staff : staff.filter((u) => scope?.includes(u.id))), [staff, scope])
+  const blocksQ = useLiveFor<TrackerBlock>(COL.blocks, scope, [where('weekKey', '==', week)], [week])
 
   const monthOrders = useMemo(
     () => ordersQ.items.filter((o) => o.period.startsWith(month) && (!filterUser || o.assignedUserId === filterUser)).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.name.localeCompare(b.name)),
     [ordersQ.items, month, filterUser]
   )
-  const load = useMemo(() => weeklyWorkload(staff, ordersQ.items, blocksQ.items, week), [staff, ordersQ.items, blocksQ.items, week])
+  const load = useMemo(() => weeklyWorkload(loadStaff, ordersQ.items, blocksQ.items, week), [loadStaff, ordersQ.items, blocksQ.items, week])
 
   if (!profile) return null
   if (!ok) return <div className="module-page"><h1>Planeación</h1><p>No tienes permiso para ver esta sección.</p></div>
@@ -116,7 +119,7 @@ export default function PlanningPage() {
       </div>
 
       {msg && <div className="alert alert-success">{msg}</div>}
-      <ErrorNote text={error || ordersQ.error} />
+      <ErrorNote text={error || ordersQ.error || blocksQ.error} />
 
       {tab !== 'load' && (
         <div className="tt-toolbar">

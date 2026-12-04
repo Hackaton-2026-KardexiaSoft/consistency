@@ -1,7 +1,7 @@
 // Capa de datos del Time Tracker en Firestore.
 // Toda la lógica corre en el navegador (React + Firestore, sin backend propio):
 // el motor puro (engine/) decide y aquí solo se lee y escribe.
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   collection,
   doc,
@@ -92,6 +92,62 @@ export function useLive<T extends { id: string }>(
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
+  return { items, loading, error }
+}
+
+// ===== Lecturas por equipo (TT-14, RN-13) =====
+// Quién puede leer los datos de cada persona: la administradora lee todo con una sola consulta ('ALL');
+// los demás, a sí mismos y a su equipo (teamOf), igual que canSee en las reglas.
+export function readScope(me: AppUser | null | undefined, team: AppUser[]): string[] | 'ALL' | null {
+  if (!me) return null
+  if (me.role === 'ADMIN' || me.role === 'SUPERUSER') return 'ALL'
+  return [...new Set([me.id, ...team.map((u) => u.id)])]
+}
+
+// Las reglas solo dejan al coordinador leer a su equipo y lo comprueban persona por persona, así que la
+// consulta tiene que filtrar por userId: se abre una suscripción por integrante y se juntan los resultados.
+export function useLiveFor<T extends { id: string }>(
+  collectionName: string,
+  scope: string[] | 'ALL' | null,
+  constraints: QueryConstraint[],
+  deps: unknown[]
+): { items: T[]; loading: boolean; error: string } {
+  const [parts, setParts] = useState<Record<string, T[]>>({})
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const scopeKey = scope === null ? null : scope === 'ALL' ? 'ALL' : [...scope].sort().join(',')
+  useEffect(() => {
+    setParts({})
+    setError('')
+    if (scope === null || (scope !== 'ALL' && !scope.length)) {
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    const keys = scope === 'ALL' ? ['ALL'] : [...new Set(scope)]
+    const pending = new Set(keys)
+    const done = (key: string) => {
+      pending.delete(key)
+      if (!pending.size) setLoading(false)
+    }
+    const unsubs = keys.map((key) =>
+      onSnapshot(
+        query(collection(db, collectionName), ...(key === 'ALL' ? [] : [where('userId', '==', key)]), ...constraints),
+        (snap) => {
+          setParts((prev) => ({ ...prev, [key]: snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T) }))
+          done(key)
+        },
+        (err) => {
+          console.error(`Error al leer ${collectionName}:`, err)
+          setError(err.code === 'permission-denied' ? 'Sin permiso para leer estos datos (revisa las reglas de Firestore).' : 'No se pudieron cargar los datos.')
+          done(key)
+        }
+      )
+    )
+    return () => unsubs.forEach((u) => u())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collectionName, scopeKey, ...deps])
+  const items = useMemo(() => Object.values(parts).flat(), [parts])
   return { items, loading, error }
 }
 
