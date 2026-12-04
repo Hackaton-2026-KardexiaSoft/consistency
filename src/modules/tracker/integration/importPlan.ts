@@ -5,7 +5,9 @@
 import type { AppUser, Client } from '../../../models'
 import type { ClientFields, UserFields } from './mapping'
 import { CLIENT_IMPORT_FIELDS, FEE_IMPORT_FIELDS, mapProviderClient, mapProviderCollaborator, normalizeEmail, normalizeName, normalizeRfc, USER_IMPORT_FIELDS } from './mapping'
-import type { ClientFee } from '../types'
+import type { ClientFee, ClientFeeHistory } from '../types'
+import { feeHistoryAfterSave } from '../engine/costing'
+import { monthOf, toDateKey } from '../engine/dates'
 import type { SyncDeps } from './store'
 
 export interface FieldChange {
@@ -70,6 +72,7 @@ export interface ClientPlanItem {
   changes: FieldChange[]
   data: Partial<Omit<Client, 'id'>> // lo que se escribirá en clients (sin fechas)
   fee: Partial<Omit<ClientFee, 'id'>> | null // lo que se escribirá en clientFees/{clientId} (sin quién ni cuándo)
+  feeBefore: { monthlyFee: number; extraHourlyRate: number; history?: ClientFeeHistory[] } | null // iguala vigente antes, para el historial
   reason: string
   warnings: string[]
   candidates: ClientCandidate[] // posibles coincidencias de un conflicto
@@ -117,16 +120,18 @@ export function planClientImport(
   // La iguala vigente es la de clientFees y, sin documento, la que el cliente aún traiga en clients (como withFees de data.ts).
   // Con documento solo cambia la iguala (merge). Sin documento se crea completo, como feeDoc() de data.ts.
   const feeDiff = (f: ClientFields, clientId: string, client: Client | null) => {
-    if (fees.error) return { changes: [] as FieldChange[], fee: null }
+    if (fees.error) return { changes: [] as FieldChange[], fee: null, feeBefore: null }
     const saved = feesById.get(clientId)
     const legacy = client ? legacyFee(client) : null
     const { changes, data } = diff(FEE_IMPORT_FIELDS, f, saved ?? legacy)
-    if (!changes.length) return { changes, fee: null }
+    if (!changes.length) return { changes, fee: null, feeBefore: null }
     const next = data as Partial<Omit<ClientFee, 'id'>>
     const fee: Partial<Omit<ClientFee, 'id'>> = saved
       ? next
       : { feePackage: legacy?.feePackage ?? '', extraHourlyRate: legacy?.extraHourlyRate ?? 0, annualAdjustment: legacy?.annualAdjustment ?? '', ...next }
-    return { changes, fee }
+    const base = saved ?? legacy
+    const feeBefore = { monthlyFee: base?.monthlyFee ?? 0, extraHourlyRate: base?.extraHourlyRate ?? 0, history: saved?.history }
+    return { changes, fee, feeBefore }
   }
   const byRfc = groupBy(existing, (c) => normalizeRfc(c.rfc))
   const byName = groupBy(existing, (c) => normalizeName(c.name))
@@ -137,7 +142,7 @@ export function planClientImport(
 
   for (const r of raw) {
     const m = mapProviderClient(r)
-    const blank = { clientId: '', matchedBy: '' as MatchKind, changes: [], data: {}, fee: null, reason: '', warnings: [] as string[], candidates: [] as ClientCandidate[] }
+    const blank = { clientId: '', matchedBy: '' as MatchKind, changes: [], data: {}, fee: null, feeBefore: null, reason: '', warnings: [] as string[], candidates: [] as ClientCandidate[] }
     if (!m.ok) {
       items.push({ ...blank, action: 'invalid', label: m.label, rfc: normalizeRfc((r as { rfc?: unknown } | null)?.rfc), reason: m.error })
       continue
@@ -203,6 +208,7 @@ export function planClientImport(
         changes: all,
         data: data as Partial<Omit<Client, 'id'>>,
         fee: fee.fee,
+        feeBefore: fee.feeBefore,
       })
       continue
     }
@@ -211,7 +217,7 @@ export function planClientImport(
     const full: Partial<Omit<Client, 'id'>> = { status: 'ACTIVE', email: '', phone: '', ...(data as Partial<Omit<Client, 'id'>>) }
     const clientId = newClientId(f.rfc, usedIds)
     const fee = feeDiff(f, clientId, null)
-    items.push({ ...base, action: 'create', clientId, changes: [...changes, ...fee.changes], data: full, fee: fee.fee })
+    items.push({ ...base, action: 'create', clientId, changes: [...changes, ...fee.changes], data: full, fee: fee.fee, feeBefore: fee.feeBefore })
   }
 
   const counts = Object.fromEntries(CLIENT_ACTIONS.map((a) => [a, items.filter((i) => i.action === a).length])) as Record<ClientAction, number>
@@ -255,7 +261,16 @@ export async function importClients(deps: SyncDeps, actor: AppUser, resolutions:
     const now = (deps.now ?? Date.now)()
     const creates = plan.items.filter((i) => i.action === 'create').map((i) => ({ id: i.clientId, data: { ...i.data, createdAt: now, updatedAt: now } as Omit<Client, 'id'> }))
     const updates = plan.items.filter((i) => i.action === 'update' && Object.keys(i.data).length).map((i) => ({ id: i.clientId, data: { ...i.data, updatedAt: now } }))
-    const fees = plan.items.flatMap((i) => (i.fee ? [{ id: i.clientId, data: { ...i.fee, updatedAt: now, updatedBy: actor.id } }] : []))
+    // Si cambia la iguala, la anterior pasa al historial (como saveClientFee) para que los meses cerrados no cambien.
+    const month = monthOf(toDateKey(now))
+    const fees = plan.items.flatMap((i) => {
+      if (!i.fee) return []
+      const prev = i.feeBefore
+      const next = { monthlyFee: i.fee.monthlyFee ?? prev?.monthlyFee ?? 0, extraHourlyRate: i.fee.extraHourlyRate ?? prev?.extraHourlyRate ?? 0 }
+      const history = prev ? feeHistoryAfterSave(prev, next, month, actor.id, now) : []
+      const withHistory = history.length && history !== prev?.history ? { history } : {}
+      return [{ id: i.clientId, data: { ...i.fee, ...withHistory, updatedAt: now, updatedBy: actor.id } }]
+    })
     if (creates.length || updates.length) await deps.store.writeClients(creates, updates)
     // La iguala va después de los clientes: así una regla de clientFees que pida que el cliente exista acepta también a los nuevos.
     if (fees.length) {

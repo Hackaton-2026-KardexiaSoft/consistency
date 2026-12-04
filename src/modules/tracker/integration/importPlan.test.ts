@@ -191,8 +191,11 @@ describe('importClients', () => {
     store.clients.set('seed-cli-2', { ...store.clients.get('seed-cli-2')!, monthlyFee: 1, feePackage: 'Básico', cfdiPerMonth: 40 }) // datos viejos en clients
     await importClients({ api: fakeApi(clientesDemo), store, audit: recordingAudit(), now: () => 1_800_000_000_000 }, admin)
     const stamp = { updatedAt: 1_800_000_000_000, updatedBy: 'adm' }
-    // Con documento: solo cambia la iguala.
-    expect(store.fees.get('seed-cli-1')).toEqual({ id: 'seed-cli-1', monthlyFee: 12500, feePackage: 'PLUS', extraHourlyRate: 450, annualAdjustment: '2027-01-15', ...stamp })
+    // Con documento: solo cambia la iguala, y la anterior queda en el historial hasta el mes pasado (meses cerrados).
+    expect(store.fees.get('seed-cli-1')).toEqual({
+      id: 'seed-cli-1', monthlyFee: 12500, feePackage: 'PLUS', extraHourlyRate: 450, annualAdjustment: '2027-01-15', ...stamp,
+      history: [{ until: '2026-12', monthlyFee: 10000, extraHourlyRate: 450, changedAt: stamp.updatedAt, changedBy: 'adm' }],
+    })
     // Sin documento: completo, como feeDoc() de data.ts, y con lo que el cliente ya traía.
     expect(store.fees.get('prov-PTR210405JK2')).toEqual({ id: 'prov-PTR210405JK2', monthlyFee: 6200, feePackage: '', extraHourlyRate: 0, annualAdjustment: '', ...stamp })
     expect(store.fees.get('seed-cli-2')).toEqual({ id: 'seed-cli-2', monthlyFee: 18000, feePackage: 'Básico', extraHourlyRate: 0, annualAdjustment: '', ...stamp })
