@@ -1,16 +1,18 @@
+import { PageHeader } from '../../components/PageHeader'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { Calendar, dateFnsLocalizer, Views } from 'react-big-calendar'
 import type { EventProps, View } from 'react-big-calendar'
-import { format, parse, startOfWeek, getDay } from 'date-fns'
+import { addMonths, format, parse, startOfMonth, startOfWeek, getDay } from 'date-fns'
 import { es } from 'date-fns/locale'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import {
   collection,
   onSnapshot,
   query,
   where,
 } from 'firebase/firestore'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { db } from '../../firebase/config'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import type { Task, Obligation, Project } from '../../models'
@@ -37,6 +39,9 @@ const localizer = dateFnsLocalizer({
 
 type EventType = 'task' | 'obligation' | 'project'
 
+const eventColors = { green: '#166534', yellow: '#854d0e', red: '#991b1b', blue: '#1e40af' }
+const eventLabels = { green: 'En plazo o completado', yellow: 'Próximo', red: 'Urgente o vencido', blue: 'Proyecto activo' }
+
 interface FiscalEvent {
   id: string
   title: string
@@ -46,7 +51,7 @@ interface FiscalEvent {
   type: EventType
   sourceId: string
   status: string
-  color: string
+  tone: keyof typeof eventColors
 }
 
 const messages = {
@@ -234,15 +239,11 @@ export default function FiscalCalendarPage() {
         type: 'task',
         sourceId: task.id,
         status: task.status,
-        color: ({
-          green: '#16a34a',
-          yellow: '#eab308',
-          red: '#dc2626',
-        })[semaphoreForDate(
+        tone: semaphoreForDate(
           task.dueDate,
           task.status === 'COMPLETED',
           settings
-        )],
+        ),
       })
     })
 
@@ -259,15 +260,11 @@ export default function FiscalCalendarPage() {
         type: 'obligation',
         sourceId: obligation.id,
         status: obligation.status,
-        color: ({
-          green: '#16a34a',
-          yellow: '#eab308',
-          red: '#dc2626',
-        })[semaphoreForDate(
+        tone: semaphoreForDate(
           obligation.dueDate,
           obligation.status === 'DONE',
           settings
-        )],
+        ),
       })
     })
 
@@ -295,9 +292,7 @@ export default function FiscalCalendarPage() {
         type: 'project',
         sourceId: project.id,
         status: project.status,
-        color: project.status === 'COMPLETED'
-          ? '#16a34a'
-          : '#2563eb',
+        tone: project.status === 'COMPLETED' ? 'green' : 'blue',
       })
     })
 
@@ -310,23 +305,27 @@ export default function FiscalCalendarPage() {
       : events.filter((event) => event.type === filter),
     [events, filter]
   )
+  const monthStart = startOfMonth(date)
+  const nextMonth = addMonths(monthStart, 1)
+  const monthEvents = visibleEvents
+    .filter(event => event.start < nextMonth && event.end > monthStart)
+    .sort((first, second) => {
+      const carryoverOrder = Number(first.start < monthStart) - Number(second.start < monthStart)
+      return carryoverOrder || first.start.getTime() - second.start.getTime()
+    })
 
-  const handleSelectEvent = (event: FiscalEvent) => {
-    if (event.type === 'task') {
-      navigate(`${base}/tasks/${event.sourceId}`)
-    } else if (event.type === 'obligation') {
-      navigate(`${base}/obligations`)
-    } else if (event.type === 'project') {
-      navigate(`${base}/projects`)
-    }
+  const eventPath = (event: FiscalEvent) => {
+    if (event.type === 'task') return `${base}/tasks/${event.sourceId}`
+    if (event.type === 'obligation') return `${base}/obligations`
+    return `${base}/projects`
   }
 
   const eventStyle = (
     event: FiscalEvent
   ): React.HTMLAttributes<HTMLDivElement> => ({
     style: {
-      backgroundColor: event.color,
-      borderColor: event.color,
+      backgroundColor: eventColors[event.tone],
+      borderColor: eventColors[event.tone],
       color: '#fff',
       borderRadius: '4px',
       fontSize: '12px',
@@ -336,22 +335,18 @@ export default function FiscalCalendarPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Calendario fiscal</h1>
-
-      <p className="text-[0.85rem] text-muted">
-        Consulta las fechas de tareas, obligaciones fiscales y
-        proyectos registrados en el sistema.
-      </p>
+      <PageHeader title="Calendario fiscal" description="Consulta las fechas de tareas, obligaciones y proyectos." />
 
       {settingsError && <p role="alert">{settingsError}</p>}
 
       {canConfigure && (
-        <form
-          className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] mb-4"
+        <details className="mb-4 rounded-xl border border-solid border-border bg-surface px-4">
+          <summary className="cursor-pointer py-3 text-sm font-semibold">Configurar semáforo</summary>
+          <form
+          className="toolbar items-end"
           onSubmit={handleSaveSettings}
         >
-          <strong>Configurar semáforo</strong>
-          <label>
+          <label className="form-field">
             Rojo: hasta cuántos días antes
             <input
               type="number"
@@ -365,7 +360,7 @@ export default function FiscalCalendarPage() {
               })}
             />
           </label>
-          <label>
+          <label className="form-field">
             Amarillo: hasta cuántos días antes
             <input
               type="number"
@@ -379,15 +374,16 @@ export default function FiscalCalendarPage() {
               })}
             />
           </label>
-          <button type="submit" disabled={saving}>
-            {saving ? 'Guardando...' : 'Guardar configuración'}
+          <button type="submit" className="btn" disabled={saving}>
+            {saving ? 'Guardando…' : 'Guardar configuración'}
           </button>
           {saveMessage && <p role="status">{saveMessage}</p>}
-        </form>
+          </form>
+        </details>
       )}
 
       <div
-        className="inline-form mb-4"
+        className="toolbar text-sm"
       >
         <label htmlFor="calendar-filter">
           Mostrar:
@@ -407,23 +403,46 @@ export default function FiscalCalendarPage() {
         </select>
       </div>
 
-      <p className="mb-4">
+      <p className="mb-4 text-sm">
         <strong>Semáforo:</strong>{' '}
-        <span className="text-[#16a34a]">● Verde</span>
+        <span className="text-success-ink">● En plazo o completado</span>
         {' · '}
-        <span className="text-[#eab308]">● Próximo</span>
+        <span className="text-amber-800">● Próximo</span>
         {' · '}
-        <span className="text-danger">● Vencido</span>
+        <span className="text-red-800">● Urgente o vencido</span>
         {' · '}
         <span className="text-focus">● Proyecto activo</span>
       </p>
 
-      {loading && <p>Cargando eventos...</p>}
+      {loading && <p role="status">Cargando eventos…</p>}
       {error && <p role="alert">{error}</p>}
 
-      <div
-        className="min-h-[650px] overflow-x-auto rounded-lg bg-surface p-4"
-      >
+      <section className="rounded-xl border border-solid border-border bg-surface md:hidden" aria-label="Agenda del mes">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+          <h2 className="m-0 text-base capitalize" aria-live="polite">{format(date, 'LLLL yyyy', { locale: es })}</h2>
+          <div className="flex items-center gap-1">
+            <button type="button" className="btn btn-ghost grid w-10 place-items-center p-0" aria-label="Mes anterior" onClick={() => setDate(addMonths(monthStart, -1))}><ChevronLeft size={17} aria-hidden="true" /></button>
+            <button type="button" className="btn btn-ghost px-2" onClick={() => setDate(new Date())}>Hoy</button>
+            <button type="button" className="btn btn-ghost grid w-10 place-items-center p-0" aria-label="Mes siguiente" onClick={() => setDate(nextMonth)}><ChevronRight size={17} aria-hidden="true" /></button>
+          </div>
+        </div>
+        {!loading && monthEvents.length === 0 && <p className="m-0 px-3 pb-4 text-sm text-muted">No hay eventos en este mes.</p>}
+        <ul className="m-0 list-none p-0">
+          {monthEvents.map(event => (
+            <li key={event.id} className="border-0 border-t border-solid border-border">
+              <Link to={eventPath(event)} className="flex items-center gap-3 px-3 py-3 text-foreground no-underline hover:bg-accent-soft">
+                <span className="min-w-12 shrink-0 rounded-md bg-brand-soft px-2 py-1 text-center text-xs font-semibold text-brand tabular-nums">
+                  {event.start < monthStart ? 'En curso' : <time dateTime={format(event.start, 'yyyy-MM-dd')}>{format(event.start, 'd MMM', { locale: es })}</time>}
+                </span>
+                <span className="min-w-0 grow break-words text-sm font-semibold">{event.title}<small className="block font-normal" style={{ color: eventColors[event.tone] }}>{eventLabels[event.tone]}</small></span>
+                <ChevronRight size={16} className="shrink-0 text-muted" aria-hidden="true" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <div className="hidden min-h-[650px] overflow-x-auto rounded-xl border border-solid border-border bg-surface p-4 md:block">
         <div className="h-155 min-w-[560px]">
           <Calendar<FiscalEvent>
             localizer={localizer}
@@ -440,7 +459,7 @@ export default function FiscalCalendarPage() {
             popup
             selectable={false}
             eventPropGetter={eventStyle}
-            onSelectEvent={handleSelectEvent}
+            onSelectEvent={event => navigate(eventPath(event))}
             tooltipAccessor={(event) =>
               `${event.title} — ${event.status}`
             }
@@ -448,11 +467,6 @@ export default function FiscalCalendarPage() {
         </div>
       </div>
 
-      <p className="text-[0.85rem] text-muted">
-        {visibleEvents.length} eventos disponibles.
-        Los cambios guardados en Firestore se reflejan
-        automáticamente en el calendario.
-      </p>
     </div>
   )
 }

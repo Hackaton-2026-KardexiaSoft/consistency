@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -23,6 +24,12 @@ const emptyForm = {
   status: 'PENDING' as ObligationStatus,
   dueDate: '',
   assignedUserId: ''
+}
+
+const SEMAPHORE_LABEL: Record<string, string> = {
+  green: 'En tiempo',
+  yellow: 'Por vencer',
+  red: 'Vencida o vence hoy',
 }
 
 const STATUS_LABEL: Record<ObligationStatus, string> = {
@@ -198,15 +205,10 @@ export default function ObligationsPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Obligaciones fiscales</h1>
-
-      <p className="text-[0.85rem] text-muted">
-        Control de obligaciones fiscales por cliente,
-        responsable y fecha límite.
-      </p>
+      <PageHeader title="Obligaciones fiscales" description="Control de obligaciones fiscales por cliente, responsable y fecha límite." />
 
       {error && (
-        <p role="alert" className="text-red-700">
+        <p role="alert" className="alert alert-error">
           {error}
         </p>
       )}
@@ -215,7 +217,7 @@ export default function ObligationsPage() {
       {success && (
         <div
           role="status"
-          className="py-3 px-4 mb-4 bg-[#ecfdf5] text-green-800 border border-solid border-[#86efac] rounded-[8px] font-medium"
+          className="alert alert-success font-medium"
         >
           ✓ {success}
         </div>
@@ -425,16 +427,17 @@ export default function ObligationsPage() {
                 return (
                   <tr key={o.id}>
                     <td>
-                      <span
-                        className={
-                          'semaphore ' +
-                          obligationSemaphore(
-                            o.dueDate,
-                            o.status,
-                            settings
-                          )
-                        }
-                      />
+                      {(() => {
+                        const tone = obligationSemaphore(o.dueDate, o.status, settings)
+                        return (
+                          <span
+                            role="img"
+                            aria-label={SEMAPHORE_LABEL[tone] ?? STATUS_LABEL[o.status]}
+                            title={SEMAPHORE_LABEL[tone] ?? STATUS_LABEL[o.status]}
+                            className={'semaphore ' + tone}
+                          />
+                        )
+                      })()}
                     </td>
 
                     <td>{o.name}</td>
@@ -469,7 +472,7 @@ export default function ObligationsPage() {
                       )}
                     </td>
 
-                    <td>{o.dueDate}</td>
+                    <td className="font-mono text-[0.85rem] tabular-nums">{o.dueDate}</td>
 
                     <td>
                       {allowed && o.status !== 'DONE' ? (

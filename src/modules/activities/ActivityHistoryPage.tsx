@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { where } from 'firebase/firestore'
@@ -115,8 +116,7 @@ export default function ActivityHistoryPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Historial de actividades</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Lo que capturó la extensión de Chrome · solo tú puedes ver tu historial</p>
+      <PageHeader title="Historial de actividades" description="Lo que capturó la extensión de Chrome · solo tú puedes ver tu historial" />
 
       {notice && (
         <div className="alert alert-success">

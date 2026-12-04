@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { addDoc, collection, doc, onSnapshot, query, where, type QueryConstraint } from 'firebase/firestore'
@@ -117,7 +118,7 @@ export default function ClientDossier() {
   const base = homeRouteForRole(profile.role) + '/expedientes'
   return (
     <div className="min-w-0">
-      <h1>Expediente del cliente</h1>
+      <PageHeader title="Expediente del cliente" />
       <label className="my-4 flex max-w-md flex-col gap-1 text-muted">
         Cliente
         <select className="field min-w-0" value={clientId || ''} onChange={e => navigate(base + (e.target.value ? '/' + e.target.value : ''))}>

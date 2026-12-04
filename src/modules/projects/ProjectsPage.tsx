@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { projectsService } from './projectsService'
@@ -53,7 +54,7 @@ export default function ProjectsPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Proyectos</h1>
+      <PageHeader title="Proyectos" />
 
       {canEdit && <form className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]" onSubmit={handleSubmit}>
         <select value={form.clientId} onChange={(e) => setForm({ ...form, clientId: e.target.value })} required>

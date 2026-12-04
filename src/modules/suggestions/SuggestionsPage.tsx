@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { where } from 'firebase/firestore'
@@ -59,8 +60,7 @@ export default function SuggestionsPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Sugerencias de horas</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Bloques de trabajo armados con lo que capturó la extensión · solo tú ves las tuyas</p>
+      <PageHeader title="Sugerencias de horas" description="Bloques de trabajo armados con lo que capturó la extensión · solo tú ves las tuyas" />
 
       {notice && (
         <div className="alert alert-success">

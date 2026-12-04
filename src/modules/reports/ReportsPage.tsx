@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { timeEntriesService } from '../timeTracker/timeTrackerService'
 import { projectsService } from '../projects/projectsService'
@@ -247,8 +248,7 @@ export default function ReportsPage() {
   return (
     <div className="min-w-0">
       <ReportPrintout report={blocked ? null : buildSummary(true)} records={records} issuer={profile?.name} logoRef={printLogo} />
-      <h1>Reportes</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Configura el reporte y expórtalo a PDF, CSV o Excel</p>
+      <PageHeader title="Reportes" description="Configura el reporte y expórtalo a PDF, CSV o Excel" />
 
       <div className="grid grid-cols-[minmax(260px,1fr)_1.2fr] gap-[1.1rem] max-[860px]:grid-cols-1 print:block">
         <div className="card print:hidden">

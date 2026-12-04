@@ -39,8 +39,11 @@ const sections: { label: string; items: Item[]; adminOnly?: boolean }[] = [
 export function WorkspaceBrand({ to, onNavigate }: { to: string; onNavigate?: () => void }) {
   return (
     <Link to={to} onClick={onNavigate} className="inline-flex min-h-11 shrink-0 items-center gap-2.5 text-inherit no-underline">
-      <img src="/logo.png" alt="" width={36} height={36} className="rounded-lg bg-white object-contain p-0.5" onError={e => { e.currentTarget.hidden = true }} />
-      <span className="text-lg font-bold tracking-tight">Siscount</span>
+      <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-brass font-display text-lg font-semibold text-ink">S</span>
+      <span className="grid leading-tight">
+        <span className="font-display text-[1.2rem] font-semibold text-white">Siscount</span>
+        <span className="text-[0.66rem] font-medium tracking-[0.12em] text-nav-label uppercase">Despacho contable</span>
+      </span>
     </Link>
   )
 }
@@ -49,17 +52,19 @@ export function AppNavigation({ base, role, onNavigate }: { base: string; role: 
   const admin = role === 'ADMIN' || role === 'SUPERUSER'
   const renderLink = ({ label, path, icon: Icon }: Item) => (
     <NavLink key={path} to={base + path} end={!path} onClick={onNavigate} className={({ isActive }) =>
-      `flex min-h-9 items-center gap-2.5 rounded-lg px-3 py-2 text-[0.85rem] leading-snug no-underline max-lg:min-h-11 ${
-        isActive ? 'bg-accent/18 font-semibold text-white' : 'text-[#c7cfec] hover:bg-white/8 hover:text-white'
+      `flex min-h-10 items-center gap-3 rounded-[7px] px-3 py-2 text-[0.875rem] leading-snug no-underline max-lg:min-h-11 ${
+        isActive
+          ? 'bg-white/10 font-semibold text-white shadow-[inset_3px_0_0_var(--brass)]'
+          : 'text-nav-text hover:bg-white/6 hover:text-white'
       }`
     }>
-      <Icon size={16} aria-hidden="true" className="shrink-0" />
+      <Icon size={17} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
       {label}
     </NavLink>
   )
 
   return (
-    <nav aria-label="Navegación principal" className="flex flex-col gap-4 px-3 pb-4">
+    <nav aria-label="Navegación principal" className="flex flex-col gap-5 px-3 pb-6">
       {renderLink({ label: 'Inicio', path: '', icon: LayoutDashboard })}
       {sections.map(section => {
         if (section.adminOnly && !admin) return null
@@ -67,8 +72,8 @@ export function AppNavigation({ base, role, onNavigate }: { base: string; role: 
         if (!items.length) return null
         return (
           <section key={section.label} aria-label={section.label}>
-            <p className="mx-3 mt-0 mb-1 text-[0.69rem] font-semibold tracking-wider text-[#aab5d6] uppercase">{section.label}</p>
-            <div className="grid">{items.map(renderLink)}</div>
+            <p className="mx-3 mt-0 mb-1.5 text-[0.66rem] font-semibold tracking-[0.12em] text-nav-label uppercase">{section.label}</p>
+            <div className="grid gap-0.5">{items.map(renderLink)}</div>
           </section>
         )
       })}

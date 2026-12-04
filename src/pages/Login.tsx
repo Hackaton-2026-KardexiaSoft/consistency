@@ -54,20 +54,21 @@ export default function Login() {
 
   return (
     <AuthForm onSubmit={handleSubmit}>
-      <img src="/logo.png" alt="Logo" className="size-16 self-center object-contain" onError={(e) => { e.currentTarget.hidden = true }} />
-      <h1 className="m-0 text-center text-[1.4rem]">Iniciar sesión</h1>
-      <p className="mx-0 -mt-2 mb-2 text-center text-[0.85rem] text-muted">Plataforma de gestión contable / fiscal</p>
+      <div className="mb-2">
+        <h1>Iniciar sesión</h1>
+        <p className="m-0 text-sm text-muted">Ingresa con el correo de tu cuenta.</p>
+      </div>
       {error && <div role="alert" className="alert alert-error mb-0">{error}</div>}
       <label className="flex flex-col gap-[0.3rem] text-[0.85rem] text-muted">
         Correo electrónico
-        <input className="field px-[0.7rem] py-[0.6rem] text-[0.95rem]" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        <input className="field min-h-11 text-base" type="email" name="email" autoComplete="username" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} required />
       </label>
       <label className="flex flex-col gap-[0.3rem] text-[0.85rem] text-muted">
         Contraseña
-        <input className="field px-[0.7rem] py-[0.6rem] text-[0.95rem]" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+        <input className="field min-h-11 text-base" type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
       </label>
       <button className="btn border-0 p-[0.7rem]" type="submit" disabled={busy}>{busy ? 'Ingresando…' : 'Ingresar'}</button>
-      <Link className="text-center text-[0.85rem] text-brand no-underline" to="/forgot-password">¿Olvidaste tu contraseña?</Link>
+      <Link className="self-center text-sm font-semibold text-action underline-offset-4 hover:underline" to="/forgot-password">¿Olvidaste tu contraseña?</Link>
     </AuthForm>
   )
 }

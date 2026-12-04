@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useState } from 'react'
 import { where } from 'firebase/firestore'
 import { notificationsService } from './notificationsService'
@@ -22,8 +23,7 @@ export default function NotificationsPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Notificaciones</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Avisos del sistema</p>
+      <PageHeader title="Notificaciones" description="Avisos del sistema" />
 
       {unread.length > 0 && (
         <div className="toolbar">

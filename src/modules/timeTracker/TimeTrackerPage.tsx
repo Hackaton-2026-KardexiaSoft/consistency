@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { PageHeader } from '../../components/PageHeader'
 import { groupHours, historyRows, localDay, originLabel } from './timeHistory'
 import { can } from '../../services/permissions'
 import LateTimeInbox from './LateTimeInbox'
@@ -139,16 +140,14 @@ export default function TimeTrackerPage() {
 
   return (
     <div className="min-w-0">
-      <header className="flex items-center justify-between flex-wrap gap-3">
-        <h1>Registro de tiempos</h1>
-        <button className="btn btn-ghost" type="button" aria-haspopup="dialog" onClick={() => {
+      <PageHeader title="Registro de tiempos"
+        description={isOperator ? 'Consulta el tiempo que registraste por tarea y cliente.' : 'Consulta el tiempo registrado por el equipo, por tarea y cliente.'}
+        actions={<button className="btn btn-ghost" type="button" aria-haspopup="dialog" onClick={() => {
           setSent(false)
           setLatePick(emptyPick)
           setLateOpen(true)
           lateDialog.current?.showModal()
-        }}>Solicitar registro extemporáneo</button>
-      </header>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">{isOperator ? 'Tu tiempo capturado' : 'Tiempo capturado por el equipo'} · vinculado a tarea y cliente</p>
+        }}>Solicitar registro extemporáneo</button>} />
 
       <dialog ref={lateDialog} aria-label="Solicitar registro extemporáneo"
         onClose={() => setLateOpen(false)}

@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useState } from 'react'
 import { where } from 'firebase/firestore'
 import { useAuth } from '../../hooks/useAuth'
@@ -52,8 +53,7 @@ export default function CaptureSettingsPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Mi captura</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Decide qué sitios nunca se registran con Lea Memory</p>
+      <PageHeader title="Mi captura" description="Decide qué sitios nunca se registran con Lea Memory" />
 
       {notice && <div className="alert alert-success">{notice}</div>}
 
