@@ -335,13 +335,19 @@ class Session:
         print("Inicia sesión con tu cuenta del Time Tracker.")
         email = input("Correo: ").strip()
         password = getpass.getpass("Contraseña: ")
-        r = requests.post(
-            f"{auth_base()}identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={self.cfg['apiKey']}",
-            json={"email": email, "password": password, "returnSecureToken": True},
-            timeout=15,
-        )
+        try:
+            r = requests.post(
+                f"{auth_base()}identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={self.cfg['apiKey']}",
+                json={"email": email, "password": password, "returnSecureToken": True},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            sys.exit(f"Sin conexión: no se pudo iniciar sesión ({e}). Revisa la red e inténtalo otra vez.")
         if r.status_code != 200:
-            sys.exit("Credenciales inválidas: no se captura nada (RF-CAP-08).")
+            motivo = motivo_error(r)
+            if motivo.startswith("USER_DISABLED"):
+                sys.exit("La cuenta está deshabilitada: no se captura nada (RF-CAP-08).")
+            sys.exit(f"Correo o contraseña incorrectos ({motivo}): no se captura nada (RF-CAP-08).")
         data = r.json()
         self.cfg.update({"email": email, "uid": data["localId"], "refreshToken": data["refreshToken"]})
         save_config(self.cfg)
@@ -428,6 +434,27 @@ class Session:
             self.id_token = ""
         if r.status_code >= 300:
             raise ErrorFirestore(r.status_code, r.text[:300])
+
+
+def es_transitorio(e: Exception) -> bool:
+    """Errores de red o del servidor que vale la pena reintentar (no credenciales ni permisos)."""
+    if isinstance(e, ErrorFirestore):
+        return e.status >= 500 or e.status in (401, 429)
+    return isinstance(e, (requests.RequestException, RuntimeError))
+
+
+def con_reintentos(fn):
+    """Al arrancar sin red (p. ej. al entrar a Windows antes de que conecte el Wi-Fi) espera y reintenta."""
+    espera = 10
+    while True:
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            if not es_transitorio(e):
+                raise
+            print(f"Sin conexión con Firebase ({str(e)[:150]}); reintento en {espera} s.")
+            time.sleep(espera)
+            espera = min(espera * 2, 300)
 
 
 # ---------------------------------------------------------------- cola local cifrada
@@ -1010,7 +1037,7 @@ def main() -> None:
         session.login()
     else:
         try:
-            session.token()
+            con_reintentos(session.token)
         except SesionVencida:
             if interactivo:
                 print("La sesión guardada ya no es válida.")
@@ -1021,7 +1048,7 @@ def main() -> None:
 
     user: dict = {}
     if not session.necesita_login:
-        user = session.get_doc(f"users/{session.uid}") or {}
+        user = con_reintentos(lambda: session.get_doc(f"users/{session.uid}")) or {}
         if not user.get("active"):
             salir_con_aviso("Tu usuario del Time Tracker no existe o está inactivo: no se captura nada (RF-CAP-08).")
 
