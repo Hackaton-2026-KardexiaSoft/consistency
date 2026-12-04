@@ -1,7 +1,14 @@
 
 import { initializeApp } from 'firebase/app'
 import { connectAuthEmulator, getAuth } from 'firebase/auth'
-import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore'
+import {
+  connectFirestoreEmulator,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore'
 
 // Los valores se toman de variables de entorno (.env).
 const useEmulators =
@@ -32,7 +39,21 @@ if (missing.length > 0) {
 
 export const app = initializeApp(firebaseConfig)
 export const auth = getAuth(app)
-export const db = getFirestore(app)
+// Caché local persistente (IndexedDB): la PWA muestra los últimos datos sin conexión
+// y envía los cambios pendientes al reconectar. Funciona con varias pestañas abiertas.
+// Si el navegador no la admite (p. ej. modo privado), se usa la caché en memoria.
+function createDb(): Firestore {
+  try {
+    return initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+    })
+  } catch (error) {
+    console.warn('Sin caché persistente de Firestore; se usará la caché en memoria.', error)
+    return getFirestore(app)
+  }
+}
+
+export const db = createDb()
 
 // Conexiones locales, únicamente cuando se habilitan explícitamente.
 if (useEmulators) {
