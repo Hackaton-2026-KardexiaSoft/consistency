@@ -1,10 +1,10 @@
 import { PageHeader } from '../../components/PageHeader'
 
 import React, { useEffect, useMemo, useState } from 'react'
+import { LayoutGrid, List, Plus, X } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import {
   obligationsService,
-  obligationSemaphore,
   isObligationDueBy,
   obligationAgendaCutoff,
   OBLIGATION_AGENDA_DAYS,
@@ -17,6 +17,11 @@ import { useUsers } from '../users/useUsers'
 import { useAuth } from '../../hooks/useAuth'
 import { can } from '../../services/permissions'
 import { Obligation, ObligationStatus, Client } from '../../models'
+import { MONTH_NAMES } from '../../services/period'
+import { StatusBadge, ToneCell } from '../../components/StatusBadge'
+import { TONE_STYLE } from '../../components/statusTone'
+import { localDateKey, obligationTone, TONE_ORDER } from './obligationTone'
+import { ObligationMatrix } from './ObligationMatrix'
 
 const emptyForm = {
   clientId: '',
@@ -24,12 +29,6 @@ const emptyForm = {
   status: 'PENDING' as ObligationStatus,
   dueDate: '',
   assignedUserId: ''
-}
-
-const SEMAPHORE_LABEL: Record<string, string> = {
-  green: 'En tiempo',
-  yellow: 'Por vencer',
-  red: 'Vencida o vence hoy',
 }
 
 const STATUS_LABEL: Record<ObligationStatus, string> = {
@@ -68,6 +67,17 @@ export default function ObligationsPage() {
   })
 
   const [historyId, setHistoryId] = useState<string | null>(null)
+  const [showForm, setShowForm] = useState(false)
+  const view = params.get('vista') === 'lista' || agenda || selectedObligation ? 'lista' : 'matriz'
+  const setView = (next: 'matriz' | 'lista') => {
+    const p = new URLSearchParams(params)
+    if (next === 'lista') p.set('vista', 'lista')
+    else { p.delete('vista'); p.delete('agenda'); p.delete('obligacion') }
+    setParams(p, { replace: true })
+  }
+  const todayKey = localDateKey()
+  const matrixPeriod = filters.period || todayKey.slice(0, 7)
+  const matrixLabel = `${MONTH_NAMES[Number(matrixPeriod.slice(5, 7)) - 1]} ${matrixPeriod.slice(0, 4)}`
 
   useEffect(() => {
     const unsubO = obligationsService.subscribe((i) => {
@@ -108,6 +118,17 @@ export default function ObligationsPage() {
           (a.dueDate || '').localeCompare(b.dueDate || '')
         ),
     [items, filters, selectedObligation, agenda, agendaCutoff, agendaAssignee]
+  )
+
+  const matrixItems = useMemo(
+    () => items.filter(o =>
+      o.dueDate?.slice(0, 7) === matrixPeriod &&
+      (!filters.clientId || o.clientId === filters.clientId) &&
+      (!filters.status || o.status === filters.status) &&
+      (!filters.assignedUserId || o.assignedUserId === filters.assignedUserId) &&
+      (profile?.role !== 'OPERATOR' || o.assignedUserId === profile.id)
+    ),
+    [items, filters, matrixPeriod, profile]
   )
 
   async function perform(
@@ -205,7 +226,34 @@ export default function ObligationsPage() {
 
   return (
     <div className="min-w-0">
-      <PageHeader title="Obligaciones fiscales" description="Control de obligaciones fiscales por cliente, responsable y fecha límite." />
+      <PageHeader
+        eyebrow="Despacho"
+        title="Obligaciones fiscales"
+        description={view === 'matriz'
+          ? `Vencimientos de ${matrixLabel.toLowerCase()} · ${new Set(matrixItems.map(o => o.clientId)).size} clientes · ${matrixItems.length} obligaciones`
+          : 'Control de obligaciones fiscales por cliente, responsable y fecha límite.'}
+        actions={<>
+          <div role="group" aria-label="Formato de visualización" className="inline-flex gap-0.5 rounded-[9px] bg-[#ECEAE3] p-[3px]">
+            {([['matriz', 'Matriz', LayoutGrid], ['lista', 'Lista', List]] as const).map(([key, label, Icon]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={view === key}
+                onClick={() => setView(key)}
+                className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-[7px] border-0 px-3.5 text-sm font-semibold ${view === key ? 'bg-white text-ink shadow-[0_1px_2px_rgba(20,28,46,.15)]' : 'bg-transparent text-muted hover:text-ink'}`}
+              >
+                <Icon size={15} strokeWidth={1.8} aria-hidden="true" />{label}
+              </button>
+            ))}
+          </div>
+          {canManage && (
+            <button type="button" className={`btn ${showForm ? 'btn-ghost' : ''}`} aria-expanded={showForm} onClick={() => setShowForm(v => !v)}>
+              {showForm ? <X size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
+              {showForm ? 'Cerrar' : 'Nueva obligación'}
+            </button>
+          )}
+        </>}
+      />
 
       {error && (
         <p role="alert" className="alert alert-error">
@@ -219,11 +267,11 @@ export default function ObligationsPage() {
           role="status"
           className="alert alert-success font-medium"
         >
-          ✓ {success}
+          {success}
         </div>
       )}
 
-      {canManage && (
+      {canManage && showForm && (
         <form
           className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]"
           onSubmit={handleSubmit}
@@ -364,7 +412,7 @@ export default function ObligationsPage() {
         </select>
 
         <input
-          aria-label="Filtrar por periodo"
+          aria-label={view === 'matriz' ? 'Periodo de la matriz' : 'Filtrar por periodo'}
           type="month"
           value={filters.period}
           onChange={(e) =>
@@ -377,6 +425,7 @@ export default function ObligationsPage() {
 
         <button
           type="button"
+          className="btn-ghost"
           onClick={() => {
             setFilters({
               clientId: '',
@@ -396,10 +445,28 @@ export default function ObligationsPage() {
         </button>
       </div>
 
+      <ul aria-label="Leyenda del semáforo" className="m-0 mb-4 flex list-none flex-wrap items-center gap-x-4 gap-y-2 p-0 text-[0.82rem] text-muted">
+        {TONE_ORDER.map(t => (
+          <li key={t} className="inline-flex items-center gap-1.5"><ToneCell tone={t} size="sm" decorative />{TONE_STYLE[t].label}</li>
+        ))}
+        {view === 'matriz' && <li className="inline-flex items-center gap-1.5"><ToneCell size="sm" decorative />No aplica</li>}
+      </ul>
+
+      {view === 'matriz' ? (
+        loading ? <p>Cargando…</p> : (
+          <ObligationMatrix
+            obligations={matrixItems}
+            clients={clients}
+            settings={settings}
+            today={todayKey}
+            linkFor={o => `?vista=lista&obligacion=${encodeURIComponent(o.id)}`}
+          />
+        )
+      ) : (<>
       {(agenda || selectedObligation) && (
         <p className="text-sm text-muted">{agenda ? `Agenda de vencimientos: atrasos y próximos ${OBLIGATION_AGENDA_DAYS} días.` : 'Obligación seleccionada desde el panel.'}</p>
       )}
-      <p>{filtered.length} obligación(es) encontrada(s)</p>
+      <p className="text-sm text-muted"><span className="font-mono font-semibold text-ink">{filtered.length}</span> obligación(es) encontrada(s)</p>
 
       {loading ? (
         <p>Cargando…</p>
@@ -427,20 +494,10 @@ export default function ObligationsPage() {
                 return (
                   <tr key={o.id}>
                     <td>
-                      {(() => {
-                        const tone = obligationSemaphore(o.dueDate, o.status, settings)
-                        return (
-                          <span
-                            role="img"
-                            aria-label={SEMAPHORE_LABEL[tone] ?? STATUS_LABEL[o.status]}
-                            title={SEMAPHORE_LABEL[tone] ?? STATUS_LABEL[o.status]}
-                            className={'semaphore ' + tone}
-                          />
-                        )
-                      })()}
+                      <ToneCell tone={obligationTone(o, settings, todayKey)} size="sm" />
                     </td>
 
-                    <td>{o.name}</td>
+                    <td className="font-semibold">{o.name}</td>
                     <td>{clientName(o.clientId)}</td>
 
                     <td>
@@ -496,9 +553,7 @@ export default function ObligationsPage() {
                           )}
                         </select>
                       ) : (
-                        <span className="pill neutral">
-                          {STATUS_LABEL[o.status]}
-                        </span>
+                        <StatusBadge tone={obligationTone(o, settings, todayKey)} label={STATUS_LABEL[o.status]} />
                       )}
                     </td>
 
@@ -521,6 +576,7 @@ export default function ObligationsPage() {
 
                       <button
                         type="button"
+                        className="chip-btn mt-1"
                         onClick={() =>
                           setHistoryId(
                             historyId === o.id ? null : o.id
@@ -602,6 +658,7 @@ export default function ObligationsPage() {
           </table>
         </div>
       )}
+      </>)}
     </div>
   )
 }
