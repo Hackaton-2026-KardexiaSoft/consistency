@@ -28,6 +28,19 @@ con la pausa privada no se registra nada. En un navegador cuya URL no se conoce 
 Firefox, sin extensión) un dominio excluido se reconoce por el título: «Facebook - Brave»
 cuenta como `facebook.com`.
 
+**Ventanas privadas o de incógnito (PRIV-10):** no se registran. Edge (InPrivate) y Firefox
+(navegación privada) las marcan en el título; en Chrome y Brave solo la pestaña nueva lleva la
+marca, así que el resto lo reconoce la extensión: con permiso en incógnito (ver abajo) avisa
+que la pestaña es privada, sin mandar su URL, y el agente no registra esa ventana. Sin ese
+permiso, una ventana de un navegador con la extensión que no corresponde a ninguna pestaña
+reportada (incógnito u otro perfil) se registra solo con el nombre de la aplicación, sin
+título, URL ni ruta.
+
+**Sin exclusiones no hay títulos (PRIV-10):** mientras el agente no ha podido leer las
+exclusiones (por ejemplo, arrancó sin red), registra solo el nombre de la aplicación: ni
+título, ni URL, ni ruta, tampoco en el respaldo local. En cuanto las lee, el tramo abierto ya
+lleva título y ruta, con las exclusiones aplicadas.
+
 ## Requisitos
 
 - Windows 10 u 11 (sin permisos de administrador).
@@ -69,13 +82,18 @@ El agente corre desde esta carpeta del repositorio: si la mueves, vuelve a corre
 1. Abre `brave://extensions`.
 2. Activa **Modo de desarrollador** (arriba a la derecha).
 3. Clic en **Cargar descomprimida** y elige la carpeta `agent\extension` de este repositorio.
+4. En **Detalles** de la extensión, activa el permiso para incógnito («Permitir en modo
+   incógnito»; en Brave es el de ventanas privadas y en Edge, «Permitir en InPrivate»). Así el
+   agente reconoce esas ventanas y no las registra.
 
 En Chrome o Edge es igual con `chrome://extensions` o `edge://extensions`. La extensión
-("Time Tracker: pestaña activa", versión 1.2) solo manda el sitio, la ruta y el título de la
+("Time Tracker: pestaña activa", versión 1.3) solo manda el sitio, la ruta y el título de la
 pestaña activa del navegador que tiene el foco a `http://127.0.0.1:8765`, donde escucha el
-agente; no lee el contenido de las páginas. Al actualizar el repositorio, recárgala con el
-botón ↻ de su tarjeta en `brave://extensions` (la 1.1 sigue funcionando, pero sin título la
-URL se puede pegar a otra ventana del navegador).
+agente; no lee el contenido de las páginas. De una pestaña de incógnito solo manda el título y
+la marca `incognito`, nunca la URL. Al actualizar el repositorio, recárgala con el botón ↻ de
+su tarjeta en `brave://extensions` **antes** de darle el permiso para incógnito: la 1.2
+mandaría la URL de esas pestañas como si fueran normales (la 1.1 sigue funcionando, pero sin
+título la URL se puede pegar a otra ventana del navegador).
 
 ### Desinstalación
 
@@ -287,9 +305,13 @@ sesión, formato); el módulo se importa aunque falte `pywin32`.
 - **Dentro de Escritorio Remoto solo se ve la conexión:** el agente registra la ventana de
   `mstsc`/`msrdc` con su título (el servidor), pero no qué aplicaciones se usan dentro de la
   sesión remota.
-- Solo Windows. Las URLs solo en Brave, Chrome y Edge con la extensión; en incógnito (salvo
-  que se permita la extensión ahí), Firefox, Opera o Vivaldi se registran la aplicación y el
-  título, y las exclusiones de dominio se aplican por el título.
+- Solo Windows. Las URLs solo en Brave, Chrome y Edge con la extensión; en Firefox, Opera o
+  Vivaldi se registran la aplicación y el título, y las exclusiones de dominio se aplican por
+  el título.
+- Una página abierta en incógnito en Chrome o Brave no lleva marca en el título: si el
+  navegador no tiene la extensión, el agente no la distingue de una ventana normal. Con la
+  extensión sin permiso en incógnito, la primera ventana de ese navegador en la corrida (antes
+  de que la extensión confirme alguna) tampoco se distingue.
 - Si dos pestañas de navegadores distintos tienen exactamente el mismo título, la URL puede
   ser la de cualquiera de las dos.
 - El ícono de la bandeja (pausa, avisos, salir) requiere `pystray` y `Pillow` (vienen en

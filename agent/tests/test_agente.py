@@ -391,6 +391,103 @@ def test_el_heartbeat_aplica_las_exclusiones_vigentes(agente, monkeypatch, pesta
     assert all(d["app"] != "brave.exe" for d in e.eventos())
 
 
+# ------------------------------------------------------------------ PRIV-10: sin exclusiones y ventanas privadas
+def test_sin_exclusiones_solo_se_registra_la_aplicacion(agente, monkeypatch, pestanas):
+    """Mientras no se pudieron leer las exclusiones no se guarda título, URL ni ruta, ni en el respaldo."""
+    consultas = []
+    agente.rutas = lambda app, title, pid: consultas.append(title) or r"C:\Clientes\ACME\Balanza.xlsx"
+    agente.params_cargados = False
+    pestanas.reportar("Banco", "https://mibanco.com/cuentas")
+    e = Escena(agente, monkeypatch, ventana=("EXCEL.EXE", "Balanza ACME.xlsx - Excel", 10))
+    e.muestrear(MIN)
+    agente.guardar_abierto()
+    respaldo = agente.q.leer_abierto()["segment"]
+    assert (respaldo["app"], respaldo["title"], respaldo["url"], respaldo["path"]) == ("EXCEL.EXE", "", "", "")
+    e.ventana = ("brave.exe", "Banco - Brave", 11)
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [(d["app"], d["title"], d["url"], d["path"]) for d in e.eventos()] == [
+        ("EXCEL.EXE", "", "", ""),
+        ("brave.exe", "", "", ""),
+    ]
+    assert consultas == []  # ni siquiera se buscó la ruta del documento
+
+
+def test_al_llegar_las_exclusiones_el_tramo_abierto_ya_lleva_titulo_y_ruta(agente, monkeypatch):
+    agente.rutas = lambda app, title, pid: r"C:\Clientes\ACME\Balanza.xlsx"
+    agente.params_cargados = False
+    e = Escena(agente, monkeypatch, ventana=("EXCEL.EXE", "Balanza.xlsx - Excel", 10))
+    e.muestrear(MIN)
+    agente.params_cargados = True  # se leyeron las exclusiones y se aplican a todo el tramo
+    e.muestrear(MIN)
+    e.cerrar()
+    [ev] = e.eventos()
+    assert (ev["title"], ev["path"], ev["start"]) == ("Balanza.xlsx - Excel", r"C:\Clientes\ACME\Balanza.xlsx", T0 + 5 * SEG)
+
+
+def test_lo_excluido_no_se_guarda_con_titulo_en_el_respaldo(agente, monkeypatch):
+    agente.params = {**agente.params, "excludedApps": ["whatsapp.exe"]}
+    e = Escena(agente, monkeypatch, ventana=("WhatsApp.exe", "Chat con el contador"))
+    e.muestrear(MIN)
+    agente.guardar_abierto()
+    respaldo = agente.q.leer_abierto()["segment"]
+    assert respaldo["excluded"] is True and respaldo["title"] == ""
+
+
+@pytest.mark.parametrize(
+    "app,title,esperado",
+    [
+        ("msedge.exe", "Banco - [InPrivate] - Microsoft\u200b Edge", True),
+        ("msedge.exe", "Nueva pestaña InPrivate y 2 páginas más - [InPrivate] - Microsoft\u200b Edge", True),
+        ("firefox.exe", "Correo — Navegación privada de Mozilla Firefox", True),
+        ("firefox.exe", "Correo — Mozilla Firefox Private Browsing", True),
+        ("chrome.exe", "Nueva pestaña de incógnito - Google Chrome", True),
+        ("chrome.exe", "New Incognito Tab - Google Chrome", True),
+        ("brave.exe", "Nueva pestaña privada - Brave", True),
+        ("brave.exe", "New Private Tab - Brave", True),
+        ("brave.exe", "SAT - Clave privada de la e.firma - Brave", False),  # «privada» sola no basta
+        ("excel.exe", "Incognito.xlsx - Excel", False),  # no es navegador
+        ("msedge.exe", "Declaraciones - Personal - Microsoft\u200b Edge", False),
+    ],
+)
+def test_ventanas_privadas_o_de_incognito_por_el_titulo(agente, pestanas, app, title, esperado):
+    assert agente.es_excluido(app, title, "") is esperado
+
+
+def test_la_ventana_de_incognito_que_reporta_la_extension_no_se_registra(agente, monkeypatch, pestanas):
+    pestanas.reportar("Mi banco", "", privada=True)  # extensión 1.3 con permiso en incógnito
+    pestanas.reportar("SAT", "https://sat.gob.mx/")
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "Mi banco - Brave"))
+    e.muestrear(2 * MIN)
+    agente.heartbeat()
+    _, beat = agente.s.enviados[-1]
+    assert beat["currentApp"] == ""
+    e.ventana = ("brave.exe", "SAT - Brave")
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [(d["title"], d["url"]) for d in e.eventos()] == [("SAT - Brave", "https://sat.gob.mx/")]
+    assert pestanas.url_para("Mi banco - Brave") is None
+
+
+def test_ventana_que_la_extension_no_confirma_va_sin_titulo_ni_url(agente, monkeypatch, pestanas):
+    """Con la extensión en Brave, una ventana sin pestaña reportada es de incógnito (sin permiso) u otro perfil."""
+    pestanas.reportar("SAT", "https://sat.gob.mx/")
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "SAT - Brave"))
+    e.muestrear(MIN)
+    e.ventana = ("brave.exe", "Resultados del laboratorio - Brave")  # incógnito: la extensión no la ve
+    e.muestrear(MIN)
+    agente.guardar_abierto()
+    assert agente.q.leer_abierto()["segment"]["title"] == ""
+    e.ventana = ("msedge.exe", "factura.pdf - Personal - Microsoft\u200b Edge")  # Edge sin la extensión
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [(d["app"], d["title"], d["url"]) for d in e.eventos()] == [
+        ("brave.exe", "SAT - Brave", "https://sat.gob.mx/"),
+        ("brave.exe", "", ""),
+        ("msedge.exe", "factura.pdf - Personal - Microsoft\u200b Edge", ""),
+    ]
+
+
 # ------------------------------------------------------------------ umbral de inactividad (a)
 @pytest.mark.parametrize(
     "valor,segundos",
@@ -1579,6 +1676,32 @@ def test_receptor_guarda_la_url_con_el_titulo_de_su_pestana(monkeypatch, pestana
         assert r.status_code == 400
         r = requests.post(url, data=json.dumps(["url"]), headers=origen, timeout=10)
         assert r.status_code == 400
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
+def test_receptor_marca_las_pestanas_de_incognito_sin_guardar_su_url(monkeypatch, pestanas):
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    monkeypatch.setattr(af, "url_actual", "")
+    servidor = af.abrir_receptor()
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    origen = {"Origin": "chrome-extension://abcdef"}
+    try:
+        url = f"http://127.0.0.1:{puerto}"
+        cuerpo = {"url": "https://mibanco.com/cuentas", "title": "Mi banco", "incognito": True}
+        r = requests.post(url, data=json.dumps(cuerpo), headers=origen, timeout=10)
+        assert r.status_code == 204
+        assert pestanas.es_privada("Mi banco - Brave") and pestanas.url_para("Mi banco - Brave") is None
+        assert pestanas.reportes == [("mi banco", "", True)]  # la URL de incógnito no se guarda ni en memoria
+        r = requests.post(url, data=json.dumps({**cuerpo, "incognito": "sí"}), headers=origen, timeout=10)
+        assert r.status_code == 400
+        r = requests.post(url, data=json.dumps({"url": "https://a.mx/", "incognito": True}), headers=origen, timeout=10)
+        assert r.status_code == 204 and af.url_actual == ""  # 1.1 sin título: de incógnito no se toma la URL
+        cuerpo = {"url": "https://sat.gob.mx/", "title": "SAT", "incognito": False}
+        r = requests.post(url, data=json.dumps(cuerpo), headers=origen, timeout=10)
+        assert r.status_code == 204 and pestanas.url_para("SAT - Brave") == "https://sat.gob.mx/"
     finally:
         servidor.shutdown()
         servidor.server_close()

@@ -12,6 +12,8 @@ directo en Firestore con la sesión del colaborador, igual que la app web.
 - RF-CAP-04: cola local en SQLite, cifrada con DPAPI de Windows; reenvío sin
   duplicados (el id del evento es equipo + inicio).
 - RF-CAP-05 / RN-08: apps y dominios excluidos nunca salen de la PC.
+- PRIV-10: sin las exclusiones leídas solo se registra la aplicación; las ventanas
+  privadas o de incógnito no se registran.
 - RF-CAP-06: pausa privada desde la bandeja del sistema (si hay pystray) o con
   el archivo PAUSA en la carpeta de configuración.
 - RF-CAP-07: la inactividad se envía como evento IDLE; la web pide el motivo.
@@ -50,6 +52,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -102,6 +105,14 @@ SERVER_APPS = {"mstsc.exe", "msrdc.exe"}
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
 # Navegadores en los que, sin URL verificable, los dominios excluidos se buscan en el título.
 NAVEGADORES = BROWSERS | {"firefox.exe", "opera.exe", "vivaldi.exe"}
+# PRIV-10: marcas de las ventanas privadas o de incógnito en el título, sin acentos y en minúsculas.
+# Edge: «… - [InPrivate] - Microsoft Edge»; Firefox: «… — Navegación privada de Mozilla Firefox»;
+# Chrome y Brave en la pestaña nueva: «Nueva pestaña de incógnito», «Nueva pestaña privada». Una
+# página abierta en incógnito en Chrome o Brave no lleva marca: esa la reconoce la extensión.
+MARCAS_PRIVADAS = (
+    "inprivate", "incognito", "private browsing", "navegacion privada",
+    "private tab", "pestana privada", "private window", "ventana privada",
+)
 # Partes de un dominio que no lo identifican (no se buscan en el título).
 ETIQUETAS_GENERICAS = {"www", "com", "net", "org", "gob", "edu", "web", "app", "online", "site", "info", "mail", "login"}
 # Sesión bloqueada o sin usuario al frente: se cuenta como inactividad, no como ventana. En minúsculas.
@@ -124,7 +135,9 @@ el título de la ventana, la dirección del sitio (sin parámetros) y los
 periodos de inactividad. NO toma capturas de pantalla ni registra teclas.
 Los datos se usan para conciliar tus horas por cliente y calcular el costo
 de los servicios. Puedes pausar la captura en cualquier momento (pausa
-privada) y los sitios o aplicaciones excluidos nunca se envían.
+privada) y los sitios o aplicaciones excluidos nunca se envían. De las
+ventanas privadas o de incógnito no se registra el título ni la dirección
+(en Chrome y Brave hace falta la extensión del agente).
 Tú revisas y confirmas tus horas antes de que tu coordinador las apruebe.
 ==================================================================
 """
@@ -763,37 +776,53 @@ class Pestanas:
     de incógnito (que la extensión no ve) o la pestaña nueva antes de que llegara su reporte.
     Ahora la URL solo se usa si el título de su pestaña coincide con el de la ventana al
     frente (Chromium lo arma como «<pestaña> - Brave»); si ninguna coincide, no se sabe.
+
+    PRIV-10: la extensión 1.3 avisa cuando la pestaña es de una ventana de incógnito (si tiene
+    permiso ahí) y no manda su URL; esa ventana queda marcada como privada.
     """
 
     MAXIMO = 30
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.reportes: list[tuple[str, str]] = []  # (título normalizado, url), del más viejo al más nuevo
+        # (título normalizado, url, privada), del más viejo al más nuevo
+        self.reportes: list[tuple[str, str, bool]] = []
 
     @staticmethod
     def _normal(texto: str) -> str:
         return " ".join(texto.split()).casefold()
 
-    def reportar(self, titulo: str, url: str) -> None:
+    def reportar(self, titulo: str, url: str, privada: bool = False) -> None:
         t = self._normal(titulo)
         if not t:
             return
+        reporte = (t, "" if privada else url, privada)
         with self.lock:
-            self.reportes = [r for r in self.reportes if r[0] != t][-(self.MAXIMO - 1):] + [(t, url)]
+            self.reportes = [r for r in self.reportes if r[0] != t][-(self.MAXIMO - 1):] + [reporte]
 
-    def url_para(self, ventana: str) -> str | None:
-        """URL de la pestaña que está en la ventana con este título, o None si no se sabe."""
+    def coincidencia(self, ventana: str) -> tuple[str, str, bool] | None:
+        """El reporte de la pestaña que está en la ventana con este título, o None si no hay."""
         v = self._normal(ventana)
-        mejor: tuple[str, str] | None = None
+        mejor: tuple[str, str, bool] | None = None
         with self.lock:
-            for t, url in self.reportes:
+            for r in self.reportes:
+                t = r[0]
                 # Edge: «<pestaña> y 3 páginas más - Perfil - Microsoft Edge»; título recortado a 511.
                 coincide = v == t or any(v.startswith(t + sep) for sep in (" - ", " y ", " and ", " — "))
                 if coincide or (len(v) >= 500 and t.startswith(v)):
                     if mejor is None or len(t) >= len(mejor[0]):
-                        mejor = (t, url)
-        return None if mejor is None else mejor[1]
+                        mejor = r
+        return mejor
+
+    def url_para(self, ventana: str) -> str | None:
+        """URL de la pestaña que está en la ventana con este título; None si no se sabe o es privada."""
+        r = self.coincidencia(ventana)
+        return None if r is None or r[2] else r[1]
+
+    def es_privada(self, ventana: str) -> bool:
+        """PRIV-10: la extensión reportó la pestaña de esta ventana como de incógnito."""
+        r = self.coincidencia(ventana)
+        return r is not None and r[2]
 
     def vaciar(self) -> None:
         with self.lock:
@@ -818,6 +847,16 @@ def titulo_menciona_dominio(titulo: str, dominios: list) -> bool:
             if len(nombre) >= 4 and etiqueta not in ETIQUETAS_GENERICAS and nombre in compacto:
                 return True
     return False
+
+
+def sin_acentos(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))
+
+
+def titulo_privado(titulo: str) -> bool:
+    """PRIV-10: ¿el título es de una ventana privada o de incógnito? Solo vale para navegadores."""
+    t = " ".join(sin_acentos(titulo).casefold().split())
+    return any(m in t for m in MARCAS_PRIVADAS)
 
 
 def recortar_utf16(texto: str, maximo: int) -> str:
@@ -1014,12 +1053,17 @@ class Receptor(BaseHTTPRequestHandler):
                 datos = json.loads(cuerpo)
                 url = datos["url"]
                 titulo = datos.get("title")
+                privada = datos.get("incognito", False)  # extensión 1.3 con permiso en incógnito
                 if not isinstance(url, str) or not (titulo is None or isinstance(titulo, str)):
                     raise TypeError("url o title no son texto")
+                if not isinstance(privada, bool):
+                    raise TypeError("incognito no es booleano")
                 if titulo is None:
-                    url_actual = limpiar_url(url)  # extensión 1.1
+                    if not privada:
+                        url_actual = limpiar_url(url)  # extensión 1.1
                 else:
-                    pestanas.reportar(titulo[:1000], limpiar_url(url))
+                    # PRIV-10: de una pestaña de incógnito solo se guarda el título, para reconocer su ventana.
+                    pestanas.reportar(titulo[:1000], "" if privada else limpiar_url(url), privada)
                 self.send_response(204)
             except (ValueError, KeyError, TypeError):
                 self.send_response(400)
@@ -1175,6 +1219,10 @@ class Agent:
         self.notificar = print  # avisos breves; la bandeja los cambia por un globo de notificación
         self.idle_desde = 0  # inicio del periodo de inactividad abierto (para el aviso al volver)
         self.rutas = BuscadorRutas()  # RF-CAP-09: ruta del archivo activo al cambiar de ventana
+        # PRIV-10: navegadores en los que la extensión ya confirmó alguna ventana. En ellos, una ventana
+        # que no corresponde a ninguna pestaña reportada es casi siempre de incógnito (sin permiso para
+        # la extensión) u otro perfil: se registra solo la aplicación.
+        self.con_extension: set[str] = set()
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -1192,23 +1240,32 @@ class Agent:
     def es_excluido(self, app: str, title: str, url: str | None) -> bool:
         """RN-08 para un tramo, un evento en cola o lo que publica el heartbeat.
 
-        En un navegador sin URL verificable (incógnito, otro perfil, sin extensión o antes de
-        que llegue su reporte) no se sabe el dominio: se busca en el título.
+        Las ventanas privadas o de incógnito nunca se registran (PRIV-10). En un navegador sin URL
+        verificable (incógnito, otro perfil, sin extensión o antes de que llegue su reporte) no se
+        sabe el dominio: se busca en el título.
         """
         if self.excluded(app, url or ""):
             return True
-        if app.lower() in NAVEGADORES and not (url or "").startswith(("http://", "https://")):
-            return titulo_menciona_dominio(title, self.params.get("excludedDomains", []))
+        if app.lower() in NAVEGADORES:
+            if titulo_privado(title) or pestanas.es_privada(title):
+                return True
+            if not (url or "").startswith(("http://", "https://")):
+                return titulo_menciona_dominio(title, self.params.get("excludedDomains", []))
         return False
 
     def url_navegador(self, app: str, title: str) -> str | None:
         """"" si no es navegador; None si es navegador y no se sabe la URL de esa ventana."""
         if app.lower() not in BROWSERS:
             return ""
-        url = pestanas.url_para(title)
-        if url is None and url_actual:
-            return url_actual  # extensión 1.1, sin título: como antes
-        return url
+        reporte = pestanas.coincidencia(title)
+        if reporte is not None:
+            self.con_extension.add(app.lower())  # PRIV-10: este navegador tiene la extensión
+            return None if reporte[2] else reporte[1]
+        return url_actual or None  # extensión 1.1, sin título: como antes
+
+    def sin_confirmar(self, seg: dict) -> bool:
+        """PRIV-10: ventana de un navegador con la extensión que no corresponde a ninguna pestaña reportada."""
+        return seg.get("url") is None and seg.get("app", "").lower() in self.con_extension
 
     def aviso_sesion(self) -> None:
         if not self.avisado_login:
@@ -1378,6 +1435,12 @@ class Agent:
 
     def _emitir(self, seg: dict) -> None:
         """Encola el tramo como eventos de ≤ 5 min; cada uno con id {deviceId}_{inicio del trozo}."""
+        # PRIV-10: si se capturó sin conocer las exclusiones, o es una ventana de navegador que la extensión
+        # no confirma (incógnito sin permiso para la extensión, otro perfil), solo se registra la aplicación.
+        solo_app = bool(seg.get("anonimo")) or self.sin_confirmar(seg)
+        title = "" if solo_app else seg["title"]
+        url = "" if solo_app else seg["url"] or ""
+        path = "" if solo_app else seg.get("path", "")
         for ini, fin in trozos(seg["start"], seg["end"]):
             dur = (fin - ini) // 1000
             if dur < 1:  # resto de menos de 1 s junto a la medianoche
@@ -1389,9 +1452,9 @@ class Agent:
                     "deviceId": self.cfg["deviceId"],
                     "deviceName": socket.gethostname(),
                     "app": recortar_utf16(seg["app"], MAX_APP),
-                    "title": recortar_utf16(seg["title"], MAX_TITULO),
-                    "url": recortar_utf16(seg["url"] or "", MAX_URL),
-                    "path": recortar_utf16(seg.get("path", ""), MAX_RUTA),
+                    "title": recortar_utf16(title, MAX_TITULO),
+                    "url": recortar_utf16(url, MAX_URL),
+                    "path": recortar_utf16(path, MAX_RUTA),
                     "start": ini,
                     "end": fin,
                     "durationSec": int(dur),
@@ -1416,12 +1479,18 @@ class Agent:
             return
         self.q.guardar_abierto({
             "uid": self.s.uid,
-            "segment": self.segment,
-            "retenidos": self.retenidos,
+            "segment": self._para_respaldo(self.segment),
+            "retenidos": [self._para_respaldo(r) for r in self.retenidos],
             "ultima_muestra": self.ultima_muestra,
             "ultima_entrada": self.ultima_entrada_vista,
         })
         self.respaldo_guardado = True
+
+    def _para_respaldo(self, seg: dict | None) -> dict | None:
+        """PRIV-10: al disco no va el título, la URL ni la ruta de lo que no se registraría con ellos."""
+        if seg and (seg.get("excluded") or seg.get("anonimo") or self.sin_confirmar(seg)):
+            return {**seg, "title": "", "url": "", "path": ""}
+        return seg
 
     def recuperar_abierto(self, now: int) -> None:
         """Al arrancar: lo que quedó abierto se cierra como tras una suspensión (revisar_salto)."""
@@ -1535,12 +1604,22 @@ class Agent:
         if not same:
             self.close_segment(now)
             excluded = self.es_excluido(app, title, url)
-            path = self.rutas(app, title, pid) if kind == "WINDOW" and not excluded else ""
-            self.segment = {"kind": kind, "app": app, "title": title, "url": url, "path": path, "start": now, "excluded": excluded}
+            # PRIV-10: sin exclusiones conocidas el tramo solo registrará la aplicación (ni título, ni URL, ni ruta).
+            anonimo = not self.params_cargados
+            path = self.rutas(app, title, pid) if kind == "WINDOW" and not excluded and not anonimo else ""
+            self.segment = {
+                "kind": kind, "app": app, "title": title, "url": url, "path": path, "start": now,
+                "excluded": excluded, "anonimo": anonimo,
+            }
         else:
             if seg["url"] is None and url is not None:
                 seg["url"] = url  # llegó la URL de una ventana que se abrió sin ella: vale para todo el tramo
             seg["excluded"] = self.es_excluido(app, title, seg["url"])  # con las exclusiones vigentes
+            if seg.get("anonimo") and self.params_cargados:
+                # Llegaron las exclusiones y ya se aplicaron a todo el tramo: desde ahora lleva título y ruta.
+                seg["anonimo"] = False
+                if kind == "WINDOW" and not seg["excluded"]:
+                    seg["path"] = self.rutas(app, title, pid)
             if now - seg["start"] >= MAX_SEGMENT_MS:
                 # Misma ventana (también Escritorio Remoto) por 5 min: se corta en el minuto exacto y sigue.
                 corte = corte_alineado(seg["start"], now)
