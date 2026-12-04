@@ -86,6 +86,7 @@ class FirebaseFalso:
 
     def __init__(self):
         self.refresh_validos = {"bueno"}
+        self.uid_de = {"bueno": "u1"}  # refresh token → uid de la cuenta
         self.deshabilitados: set[str] = set()
         self.usuarios = {"u1": {"active": True, "name": "Ana"}}
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5, "inheritWindowMin": 10}
@@ -99,7 +100,8 @@ class FirebaseFalso:
                 return Resp(400, {"error": {"message": "USER_DISABLED"}})
             if token not in self.refresh_validos:
                 return Resp(400, {"error": {"message": "INVALID_REFRESH_TOKEN"}})
-            return Resp(200, {"id_token": f"id-{token}", "user_id": "u1", "refresh_token": token, "expires_in": "3600"})
+            uid = self.uid_de.get(token, "u1")
+            return Resp(200, {"id_token": f"id-{token}", "user_id": uid, "refresh_token": token, "expires_in": "3600"})
         if url.endswith(":commit"):
             assert headers["Authorization"].startswith("Bearer id-")
             if self.status_commit != 200:
@@ -971,11 +973,58 @@ def test_sesion_vencida_a_mitad_sigue_capturando_y_retoma_la_sesion_nueva(monkey
     assert a.params_leidos_en > antes and not a.revisar_ya
 
 
-def test_otra_cuenta_inicia_sesion_y_el_agente_se_detiene(con_firebase):
-    _fb, _s, a = con_firebase
-    af.actualizar_config({"refreshToken": "de-otra", "uid": "u9"})
+def escritos(fb, coleccion: str) -> list[dict]:
+    return [
+        {k: af.from_value(v) for k, v in w["update"]["fields"].items()}
+        for w in fb.escrituras if f"/{coleccion}/" in w["update"]["name"]
+    ]
+
+
+def test_otra_cuenta_inicia_sesion_y_el_agente_sigue_con_ella(monkeypatch, con_firebase):
+    fb, s, a = con_firebase
+    fb.refresh_validos.add("de-otra")
+    fb.uid_de["de-otra"] = "u9"
+    fb.usuarios["u9"] = {"active": True, "name": "Beto"}
+    e = Escena(a, monkeypatch)
+    e.muestrear(2 * MIN)  # trabajo de u1, todavía abierto
+    af.actualizar_config({"refreshToken": "de-otra", "uid": "u9", "email": "beto@x.mx"})  # --login de Beto
+    a.flush()  # el hilo de sincronización lo detecta y no envía nada a medias
+    assert a.cambio_pendiente and not a.inactivo and fb.escrituras == []
+    e.muestrear(MIN)  # el hilo principal cierra lo de u1 y sigue con u9
+    assert s.uid == "u9" and not a.detener.is_set() and not a.cambio_pendiente
+    e.muestrear(MIN)
+    e.cerrar()
     a.flush()
-    assert a.inactivo and a.detener.is_set()
+    assert {d["userId"] for d in escritos(fb, "trackerEvents")} == {"u9"}  # verificó a Beto y envió lo suyo
+    apartados = a.q.db.execute("SELECT COUNT(*) FROM otra_cuenta").fetchone()[0]
+    assert apartados >= 1  # lo de u1 no se perdió: se envía si u1 vuelve a entrar aquí
+    assert a.q.size() == 0
+
+
+def test_logout_con_el_agente_corriendo_deja_de_capturar_y_enviar(monkeypatch, con_firebase):
+    fb, s, a = con_firebase
+    e = Escena(a, monkeypatch)
+    e.muestrear(2 * MIN)
+    guardada = af.leer_config_guardada()
+    for k in ("refreshToken", "uid", "email"):
+        guardada.pop(k, None)
+    af.save_config(guardada)  # como --logout
+    a.flush()
+    a.heartbeat()
+    assert fb.escrituras == [] and a.cierre_pendiente
+    e.muestrear(MIN)  # lo de antes del logout queda en la cola; desde aquí no se captura
+    antes = a.q.size()
+    assert antes >= 1 and a.sesion_cerrada and a.segment is None
+    e.muestrear(10 * MIN)
+    a.flush()
+    a.heartbeat()
+    assert a.q.size() == antes and fb.escrituras == [] and a.segment is None
+    assert af.estado_agente(a) == ("sesión cerrada, sin capturar", "pausa")
+    af.actualizar_config({"refreshToken": "bueno", "uid": "u1"})  # vuelve a iniciar sesión
+    a.flush()
+    assert not a.sesion_cerrada and a.q.size() == 0 and len(fb.eventos()) == antes
+    e.muestrear(MIN)
+    assert a.segment is not None and a.segment["start"] > T0 + 13 * MIN  # sin contar el tiempo sin sesión
 
 
 def test_usuario_inactivo_al_releer_parametros_deja_de_capturar(con_firebase, capsys):

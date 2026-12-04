@@ -467,23 +467,42 @@ class Session:
             return self.id_token
 
     def retomar(self) -> str | None:
-        """Adopta la sesión que otro proceso (--login, --configurar) haya guardado en config.json.
+        """Compara la sesión en memoria con la que otro proceso haya guardado en config.json.
 
-        Devuelve "retomada", "otra_cuenta" (inició sesión otro usuario: hay que reiniciar) o None.
+        - "retomada": la misma cuenta inició sesión otra vez; se adopta aquí mismo.
+        - "otra_cuenta": hay sesión de otro usuario; el agente la adopta con adoptar() cuando
+          cerró lo capturado con la cuenta anterior.
+        - "cerrada": se borró la sesión (--logout).
+        - None: nada cambió.
         """
         guardada = leer_config_guardada()
         token = guardada.get("refreshToken")
-        if not token or token == self.cfg.get("refreshToken"):
+        if not token:
+            return "cerrada" if self.cfg.get("refreshToken") else None
+        if token == self.cfg.get("refreshToken"):
             return None
         uid = guardada.get("uid") or self.uid
         if self.uid and uid != self.uid:
             return "otra_cuenta"
+        self.adoptar(guardada)
+        return "retomada"
+
+    def adoptar(self, guardada: dict) -> None:
         with self.lock:
-            self.cfg.update({"refreshToken": token, "uid": uid, "email": guardada.get("email", self.cfg.get("email", ""))})
+            uid = guardada.get("uid") or self.uid
+            self.cfg.update({"refreshToken": guardada["refreshToken"], "uid": uid, "email": guardada.get("email", "")})
+            self.uid = uid
             self.id_token = ""
             self.expires = 0.0
             self.necesita_login = False
-        return "retomada"
+
+    def olvidar(self) -> None:
+        """--logout con el agente corriendo: no se vuelve a usar el token que se tenía en memoria."""
+        with self.lock:
+            self.cfg.pop("refreshToken", None)
+            self.id_token = ""
+            self.expires = 0.0
+            self.necesita_login = True
 
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
@@ -953,6 +972,9 @@ class Agent:
         self.avisado_login = False
         self.inactivo = False  # RF-CAP-08: usuario inactivo o deshabilitado; se deja de capturar
         self.revisar_ya = False  # pedir al hilo de sincronización que relea usuario y parámetros
+        self.cambio_pendiente = False  # otra cuenta inició sesión en este equipo (lo aplica sample())
+        self.cierre_pendiente = False  # --logout con el agente corriendo (lo aplica sample())
+        self.sesion_cerrada = False  # tras un --logout no se captura hasta un nuevo inicio de sesión
         self.notificar = print  # avisos breves; la bandeja los cambia por un globo de notificación
         self.idle_desde = 0  # inicio del periodo de inactividad abierto (para el aviso al volver)
         self.rutas = BuscadorRutas()  # RF-CAP-09: ruta del archivo activo al cambiar de ventana
@@ -1024,15 +1046,56 @@ class Agent:
         self.detener.set()
 
     def puede_enviar(self) -> bool:
-        """False mientras haga falta iniciar sesión. Toma la sesión nueva si otro proceso la guardó."""
+        """False mientras haga falta iniciar sesión. Toma la sesión nueva si otro proceso la guardó.
+
+        Un cambio de cuenta o un --logout solo se anota aquí (hilo de sincronización): el hilo
+        principal cierra lo capturado con la cuenta anterior antes de cambiar (sample()).
+        """
         cambio = self.s.retomar()
         if cambio == "otra_cuenta":
-            self.desactivar("se inició sesión con otra cuenta en este equipo; vuelve a abrir el agente")
+            self.cambio_pendiente = True
+        elif cambio == "cerrada" and not self.sesion_cerrada:
+            self.cierre_pendiente = True
         elif cambio == "retomada":
             print("Sesión renovada: se reanuda el envío de los eventos en cola.")
             self.avisado_login = False
+            self.sesion_cerrada = False
             self.revisar_ya = True  # con la sesión nueva se verifica otra vez que el usuario siga activo
-        return not self.s.necesita_login and not self.inactivo
+        return not (
+            self.s.necesita_login or self.inactivo or self.cambio_pendiente or self.cierre_pendiente or self.sesion_cerrada
+        )
+
+    def atender_sesion(self, now: int) -> None:
+        """Hilo principal: aplica un --logout o un cambio de cuenta que detectó la sincronización."""
+        if self.cierre_pendiente:
+            self.cierre_pendiente = False
+            self.close_segment(now)  # lo de antes del --logout es de esa cuenta: queda en su cola
+            self.liberar()
+            self.s.olvidar()
+            self.sesion_cerrada = True
+            avisar(
+                "Se cerró la sesión del Time Tracker en este equipo: el agente deja de capturar hasta que "
+                "alguien vuelva a iniciar sesión («Time Tracker - iniciar sesión» en el menú Inicio)."
+            )
+        if self.cambio_pendiente:
+            self.cambio_pendiente = False
+            guardada = leer_config_guardada()
+            if not guardada.get("refreshToken"):
+                return
+            self.close_segment(now)  # lo capturado hasta aquí es de la cuenta anterior
+            self.liberar()
+            self.s.adoptar(guardada)
+            self.user = {}
+            self.usuario_verificado = False  # se confirma que la cuenta nueva esté activa antes de enviar
+            self.params_cargados = False
+            self.revisar_ya = True
+            self.avisado_login = False
+            self.sesion_cerrada = False
+            self.ancla = max(self.ancla, now)
+            self.inicio_ms = now
+            if n := self.q.recuperar(self.s.uid):
+                print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
+            print(f"Se inició sesión con otra cuenta ({guardada.get('email') or self.s.uid}): el agente sigue con ella.")
 
     def load_params(self) -> bool:
         """Relee si el usuario sigue activo (RF-CAP-08) y los parámetros de captura (RF-ADM-05).
@@ -1157,9 +1220,12 @@ class Agent:
     def sample(self, now: int | None = None) -> None:
         now = int(time.time() * 1000) if now is None else now
         self.revisar_salto(now)
-        paused = self.tray_pause or PAUSE_FILE.exists()
+        self.atender_sesion(now)
+        # Tras un --logout no se captura: se comporta como una pausa hasta que alguien inicie sesión.
+        paused = self.tray_pause or PAUSE_FILE.exists() or self.sesion_cerrada
         if paused != self.paused:
-            print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
+            if not self.sesion_cerrada:
+                print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
             if not paused:
                 self.ancla = max(self.ancla, now)  # la pausa no cuenta como inactividad
         self.paused = paused
@@ -1261,6 +1327,8 @@ class Agent:
     def heartbeat(self) -> None:
         if self.s.necesita_login or self.inactivo or not self.params_cargados:
             return
+        if self.cambio_pendiente or self.cierre_pendiente or self.sesion_cerrada:
+            return  # --logout o cambio de cuenta: no se publica con la sesión anterior
         status = "PAUSED" if self.paused else "CAPTURING"
         cur = self.current
         if self.paused:
@@ -1368,6 +1436,8 @@ def estado_agente(agent: Agent) -> tuple[str, str]:
     """Texto y color del ícono de la bandeja según lo que está haciendo el agente."""
     if agent.inactivo:
         return "detenido (usuario inactivo)", "detenido"
+    if agent.sesion_cerrada:
+        return "sesión cerrada, sin capturar", "pausa"
     if agent.s.necesita_login:
         return "sin sesión, guardando en la cola", "aviso"
     if agent.paused:
@@ -1536,7 +1606,7 @@ def ejecutar(args: argparse.Namespace) -> None:
         for k in ("refreshToken", "uid", "email"):
             cfg.pop(k, None)
         save_config(cfg)
-        print("Sesión olvidada.")
+        print("Sesión olvidada. Si el agente está corriendo, deja de capturar en menos de un minuto.")
         return
 
     interactivo = sys.stdin is not None and sys.stdin.isatty()
