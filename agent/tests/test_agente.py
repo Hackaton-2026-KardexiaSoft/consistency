@@ -597,6 +597,43 @@ def test_tras_la_suspension_el_idle_no_cubre_el_tiempo_dormido(agente, monkeypat
     assert not any(d["start"] < regreso and d["end"] > antes + af.SAMPLE_SECONDS * SEG for d in e.eventos())
 
 
+def test_suspension_por_inactividad_no_cuenta_como_trabajo(agente, monkeypatch):
+    """Escribe hasta las 10:30 y se va; Windows se duerme a las 10:34 y la despiertan a las 11:34."""
+    agente.params = {**agente.params, "idleThresholdMin": 10}
+    e = Escena(agente, monkeypatch)
+    e.muestrear(30 * MIN)
+    ultima = e.ultima_entrada
+    e.muestrear(4 * MIN, entrada=False)  # 4 min sin entrada: menos que el umbral, pero se va a dormir
+    antes = e.now
+    e.now += 60 * MIN
+    e.ultima_entrada = e.now  # la despierta con el teclado
+    agente.sample(e.now)
+    regreso = e.now
+    e.muestrear(MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    previos = [d for d in eventos if d["start"] < regreso]
+    assert max(d["end"] for d in previos if d["kind"] == "WINDOW") == ultima
+    idle = [d for d in previos if d["kind"] == "IDLE"]
+    assert idle[0]["start"] == ultima and idle[-1]["end"] == antes + af.SAMPLE_SECONDS * SEG
+    assert sin_enciman(eventos) and all(d["end"] <= antes + af.SAMPLE_SECONDS * SEG for d in previos)
+
+
+def test_suspension_corta_sin_llegar_al_umbral_cuenta_como_trabajo(agente, monkeypatch):
+    agente.params = {**agente.params, "idleThresholdMin": 10}
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    e.muestrear(3 * MIN, entrada=False)  # lee sin tocar el teclado
+    antes = e.now
+    e.now += 2 * MIN  # se duerme 2 min: la ausencia total (~5 min) no llega al umbral
+    e.ultima_entrada = e.now
+    agente.sample(e.now)
+    e.cerrar()
+    eventos = e.eventos()
+    assert all(d["kind"] == "WINDOW" for d in eventos)
+    assert max(d["end"] for d in eventos if d["start"] < antes) == antes + af.SAMPLE_SECONDS * SEG
+
+
 def test_reloj_que_retrocede_no_deja_duraciones_negativas(agente, monkeypatch):
     e = Escena(agente, monkeypatch)
     e.muestrear(2 * MIN)

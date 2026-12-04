@@ -1039,6 +1039,7 @@ class Agent:
         self.retenidos: list[dict] = []
         self.ancla = 0  # ningún tramo IDLE empieza antes de este instante (arranque, fin de pausa, IDLE anterior)
         self.ultima_muestra: int | None = None
+        self.ultima_entrada_vista: int | None = None
         self.paused = False
         self.tray_pause = False  # pausa privada pedida desde la bandeja; sample() hace el cambio
         self.online = True
@@ -1287,8 +1288,25 @@ class Agent:
         if previa is None or 0 <= now - previa <= SALTO_MAX_SECONDS * 1000:
             return
         corte = min(previa + SAMPLE_SECONDS * 1000, now) if now > previa else previa
-        self.close_segment(corte)
-        self.liberar()  # lo previo a la suspensión no llegó al umbral: fue trabajo
+        entrada = self.ultima_entrada_vista
+        if (
+            entrada is not None
+            and corte - entrada > SALTO_MAX_SECONDS * 1000
+            and now - entrada >= umbral_inactividad(self.params) * 1000
+        ):
+            # Windows se durmió (o apagó la pantalla) porque nadie usaba el equipo y la ausencia,
+            # contando la suspensión, llegó al umbral: desde la última entrada no fue trabajo.
+            inicio = max(entrada, self.ancla)
+            if self.segment and self.segment["kind"] == "IDLE":
+                self.close_segment(corte)  # el IDLE ya abierto llega hasta que se durmió
+            else:
+                self.close_segment(min(corte, inicio))
+                self.recortar_retenidos(inicio)
+                if corte - inicio >= IDLE_MIN_SECONDS * 1000:
+                    self._emitir({"kind": "IDLE", "app": "", "title": "", "url": "", "start": inicio, "end": corte})
+        else:
+            self.close_segment(corte)
+            self.liberar()  # hubo entrada poco antes de dormir o la ausencia no llegó al umbral: fue trabajo
         self.ancla = now
         print(f"El equipo estuvo suspendido o el reloj cambió ({(now - previa) // 60000} min): ese lapso no se cuenta.")
 
@@ -1311,6 +1329,7 @@ class Agent:
 
         idle_s = segundos_inactivo()
         ultima_entrada = now - int(idle_s * 1000)
+        self.ultima_entrada_vista = ultima_entrada  # para decidir qué fue lo previo a una suspensión
         inactivo = idle_s >= umbral_inactividad(self.params)
         ventana = None if inactivo else ventana_activa()
         if ventana is None:  # sin teclado ni ratón, o sesión bloqueada / sin ventana al frente
