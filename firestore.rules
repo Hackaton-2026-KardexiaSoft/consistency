@@ -903,7 +903,18 @@ service cloud.firestore {
     // Bitácora: solo inserción, nadie la edita ni la borra (RF-ADM-06).
     match /auditLog/{entryId} {
       allow read: if isAdminRole();
-      allow create: if isSignedIn() && isActive() && request.resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isActive()
+        && request.resource.data.keys().hasOnly(['entity', 'entityId', 'action', 'before', 'after', 'userId', 'userName', 'at'])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userName is string && request.resource.data.userName.size() <= 200
+        && request.resource.data.at is int
+        && request.resource.data.at > request.time.toMillis() - 300000
+        && request.resource.data.at < request.time.toMillis() + 300000
+        && request.resource.data.entity is string && request.resource.data.entity.size() <= 100
+        && request.resource.data.action is string && request.resource.data.action.size() <= 100
+        && request.resource.data.entityId is string && request.resource.data.entityId.size() <= 20000
+        && request.resource.data.before is string && request.resource.data.before.size() <= 2000
+        && request.resource.data.after is string && request.resource.data.after.size() <= 2000;
       allow update, delete: if false;
     }
 
