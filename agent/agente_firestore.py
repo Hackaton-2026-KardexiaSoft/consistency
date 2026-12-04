@@ -119,10 +119,42 @@ def read_env_file() -> dict:
     return env
 
 
+def _leer_disco() -> dict:
+    """config.json crudo; {} si no existe o está a medio escribir."""
+    try:
+        # utf-8-sig: tolera el BOM que agregan algunos editores y PowerShell 5.1
+        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _proteger(texto: str) -> str:
+    return base64.b64encode(win32crypt.CryptProtectData(texto.encode("utf-8"), "tt-agent", None, None, None, 0)).decode("ascii")
+
+
+def _desproteger(cifrado: str) -> str:
+    return win32crypt.CryptUnprotectData(base64.b64decode(cifrado), None, None, None, 0)[1].decode("utf-8")
+
+
+def _desde_disco(data: dict) -> dict:
+    """Descifra el refreshToken guardado con DPAPI; acepta configs viejos con el token en texto plano."""
+    cifrado = data.pop("refreshTokenDpapi", None)
+    if cifrado:
+        try:
+            data["refreshToken"] = _desproteger(cifrado)
+        except Exception:  # noqa: BLE001 - otra cuenta de Windows o se perdió la clave: hay que volver a entrar
+            data.pop("refreshToken", None)
+    return data
+
+
 def load_config() -> dict:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    # utf-8-sig: tolera el BOM que agregan algunos editores y PowerShell 5.1
-    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig")) if CONFIG_FILE.exists() else {}
+    crudo = _leer_disco()
+    en_texto_plano = bool(crudo.get("refreshToken")) and win32crypt is not None
+    cfg = _desde_disco(crudo)
+    if en_texto_plano:
+        actualizar_config({"refreshToken": cfg["refreshToken"]})  # config viejo: se cifra el token
     env = read_env_file()
     cfg.setdefault("apiKey", env.get("VITE_FIREBASE_API_KEY", ""))
     cfg.setdefault("projectId", env.get("VITE_FIREBASE_PROJECT_ID", ""))
@@ -136,15 +168,31 @@ def load_config() -> dict:
 
 
 def save_config(cfg: dict) -> None:
-    CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    """Guarda config.json. El refreshToken va cifrado con DPAPI (solo esta cuenta de Windows lo abre)."""
+    datos = dict(cfg)
+    token = datos.pop("refreshToken", None)
+    datos.pop("refreshTokenDpapi", None)
+    if token:
+        if win32crypt:
+            datos["refreshTokenDpapi"] = _proteger(token)
+        else:
+            datos["refreshToken"] = token
+    texto = json.dumps(datos, indent=2)
+    tmp = CONFIG_FILE.with_name(CONFIG_FILE.name + ".tmp")
+    tmp.write_text(texto, encoding="utf-8")
+    for _ in range(10):  # reemplazo atómico; en Windows falla si otro proceso lo está leyendo justo ahora
+        try:
+            os.replace(tmp, CONFIG_FILE)
+            return
+        except PermissionError:
+            time.sleep(0.1)
+    CONFIG_FILE.write_text(texto, encoding="utf-8")
+    tmp.unlink(missing_ok=True)
 
 
 def leer_config_guardada() -> dict:
     """config.json tal como está en disco (otro proceso pudo iniciar sesión mientras el agente corre)."""
-    try:
-        return json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
+    return _desde_disco(_leer_disco())
 
 
 def actualizar_config(cambios: dict) -> None:
