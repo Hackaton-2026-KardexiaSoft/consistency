@@ -301,6 +301,18 @@ describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
     expect(planIdleResolution(activity, choice('ACTIVITY', { clientId: 'C' }), [A, M, B]).update).toEqual([])
   })
 
+  it('al quitar lo mantenido avisa si el bloque ya no tiene esos minutos, en lugar de recortar (#9)', () => {
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    expect(planIdleResolution(kept, choice('DISCARD', { reason: 'PERSONAL' }), [{ ...A, minutes: 85 }]).update).toEqual([{ id: 'A', data: { minutes: 10 } }])
+    // Datos de antes del arreglo: el bloque se dividió y se quedó con 10 de los 85.
+    expect(() => planIdleResolution(kept, choice('DISCARD', { reason: 'PERSONAL' }), [A])).toThrow(
+      'El bloque 09:07–14:01 ya no tiene los 1:15 de esta inactividad (se ajustó o se dividió). Ajusta su duración para que los incluya y vuelve a intentarlo.'
+    )
+    // Lo registrado como actividad que ya no tiene sus minutos se borra, como antes.
+    const activity = idle({ reason: 'TRAMITE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    expect(planIdleResolution(activity, choice('DISCARD', { reason: 'PERSONAL' }), [A, { ...M, minutes: 60 }]).remove?.id).toBe('M')
+  })
+
   it('dividir deja en el bloque la inactividad que contiene y reparte lo medido por tiempo de pantalla (#9)', () => {
     const kept = idle({ resolution: 'KEEP', blockId: 'A' })
     const activity = idle({ id: 'u1_tramite', reason: 'TRAMITE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })

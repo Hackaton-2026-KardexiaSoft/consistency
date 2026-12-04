@@ -370,8 +370,13 @@ export function planIdleResolution(period: IdlePeriod, choice: IdleChoice, dayBl
     if (period.resolution === 'ACTIVITY' && rest < 1) {
       plan.remove = holder
       live.delete(holder.id)
+    } else if (rest < 1) {
+      // Recortar en silencio dejaría contados minutos de la inactividad en otro bloque (#9).
+      throw new Error(
+        `El bloque ${fmtClock(holder.start)}–${fmtClock(holder.end)} ya no tiene los ${fmtHM(period.minutes)} de esta inactividad (se ajustó o se dividió). Ajusta su duración para que los incluya y vuelve a intentarlo.`
+      )
     } else {
-      write(holder, { minutes: Math.max(1, rest) })
+      write(holder, { minutes: rest })
     }
   }
   plan.blockId = ''
