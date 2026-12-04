@@ -308,6 +308,7 @@ export default function PlanningPage() {
             const id = `${o.clientId}_ADHOC_${Date.now()}`
             await commitInChunks([(b) => b.set(doc(db, COL.orders, id), o)])
             await audit(profile, 'orden', id, 'crear ad hoc', null, o)
+            setError('')
             setMsg('Orden creada.')
           }}
         />
