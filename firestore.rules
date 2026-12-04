@@ -693,22 +693,31 @@ service cloud.firestore {
               || (owner.role == 'OPERATOR' && owner.get('coordinatorId', '') in ['', null]))));
     }
 
-    function validEvent(d) {
-      return d.kind in ['WINDOW', 'IDLE', 'SERVER']
-        && d.app is string && d.app.size() <= 300
-        && d.title is string && d.title.size() <= 1000
-        && d.url is string && d.url.size() <= 1000
-        && d.start is int && d.end is int && d.end >= d.start
-        && d.date is string;
+    // Eventos crudos: los escribe el agente (o el simulador) con la sesión del propio colaborador.
+    function validEvent(e) {
+      return e.kind in ['WINDOW', 'IDLE', 'SERVER']
+        && e.app is string && e.app.size() <= 300
+        && e.title is string && e.title.size() <= 2000
+        && e.url is string && e.url.size() <= 2000
+        && e.start is int && e.end is int && e.end >= e.start
+        && e.durationSec is int && e.durationSec >= 0
+        && e.durationSec * 1000 <= e.end - e.start
+        && isDateKey(e.date)
+        && e.start >= dayOf(e.date).toMillis() - 14 * 3600000
+        && e.start < dayOf(e.date).toMillis() + 36 * 3600000;
     }
 
-    // Eventos crudos: los escribe el agente (o el simulador) con la sesión del propio colaborador.
-    // Al reenviar, el evento guardado también debe ser suyo: nadie se apropia del evento de otra persona.
     match /trackerEvents/{eventId} {
       allow read: if reviewer() || isMine(resource.data);
       allow create: if isMine(request.resource.data) && validEvent(request.resource.data);
-      allow update: if isMine(resource.data) && isMine(request.resource.data) && validEvent(request.resource.data);
-      allow delete: if isAdminRole() || isMine(resource.data);
+      // Reenvío idempotente siempre. Con la semana abierta, el agente (tramo recuperado tras un cierre
+      // brusco) o el simulador pueden reescribir el mismo evento sin cambiar dueño, equipo, inicio, fecha ni origen.
+      allow update: if isMine(resource.data) && isMine(request.resource.data)
+        && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['createdAt'])
+          || (validEvent(request.resource.data)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'deviceId', 'start', 'date', 'source'])
+            && weekOpen(request.auth.uid, weekKeyOfDate(resource.data.date))));
+      allow delete: if isAdminRole();
     }
 
     function validMinutes(d) {
