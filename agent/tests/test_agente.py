@@ -249,7 +249,9 @@ def test_ventana_excluida_no_se_encola_ni_aparece_en_el_monitor(agente, monkeypa
     agente.params = {**agente.params, "excludedApps": ["whatsapp.exe"]}
     e = Escena(agente, monkeypatch, ventana=("WhatsApp.exe", "Chat con el contador"))
     e.muestrear(2 * MIN)
-    assert agente.current == {"app": "", "title": "", "url": "", "idle": False}
+    agente.heartbeat()
+    _, beat = agente.s.enviados[-1]
+    assert beat["currentApp"] == beat["currentTitle"] == beat["currentUrl"] == "" and beat["idle"] is False
     e.ventana = ("excel.exe", "Libro1")
     e.muestrear(MIN)
     e.cerrar()
@@ -273,6 +275,110 @@ def test_url_solo_de_navegadores(agente, monkeypatch):
     e.muestrear(MIN)
     e.cerrar()
     assert {d["url"] for d in e.eventos()} == {""}
+
+
+# ------------------------------------------------------------------ URL de la ventana al frente (RN-08)
+@pytest.fixture
+def pestanas(monkeypatch):
+    p = af.Pestanas()
+    monkeypatch.setattr(af, "pestanas", p)
+    return p
+
+
+def test_la_url_solo_vale_para_la_ventana_de_su_pestana(pestanas):
+    pestanas.reportar("SAT - Declaraciones", "https://sat.gob.mx/declaraciones")
+    pestanas.reportar("Gmail", "https://mail.google.com/mail/u/0/")
+    assert pestanas.url_para("SAT - Declaraciones - Brave") == "https://sat.gob.mx/declaraciones"
+    assert pestanas.url_para("sat  -  DECLARACIONES - Google Chrome") == "https://sat.gob.mx/declaraciones"
+    assert pestanas.url_para("Gmail y 3 páginas más - Personal: Microsoft Edge") == "https://mail.google.com/mail/u/0/"
+    assert pestanas.url_para("Mi Banco - Estado de cuenta - Brave") is None  # incógnito u otro perfil
+    assert pestanas.url_para("Gmailito - Brave") is None  # no basta con que empiece igual
+    pestanas.reportar("SAT", "https://sat.gob.mx/")
+    assert pestanas.url_para("SAT - Declaraciones - Brave") == "https://sat.gob.mx/declaraciones"  # la más precisa
+    pestanas.reportar("SAT - Declaraciones", "https://sat.gob.mx/nueva")  # mismo título, URL nueva
+    assert pestanas.url_para("SAT - Declaraciones - Brave") == "https://sat.gob.mx/nueva"
+    pestanas.reportar("", "https://a.mx/")  # sin título no se puede comprobar: se ignora
+    assert len(pestanas.reportes) == 3
+
+
+@pytest.mark.parametrize(
+    "app,title,url,esperado",
+    [
+        ("brave.exe", "Facebook - Mensajes de Pedro - Brave", None, True),
+        ("brave.exe", "(3) Facebook - Brave", "", True),
+        ("firefox.exe", "Netflix - Mozilla Firefox", "", True),
+        ("brave.exe", "Mi-Banco Personal | Inicio - Brave", None, True),
+        ("brave.exe", "Facebook - Brave", "https://sat.gob.mx/", False),  # con URL manda la URL
+        ("excel.exe", "facebook.xlsx - Excel", "", False),  # no es navegador
+        ("brave.exe", "SAT - Brave", None, False),
+        ("brave.exe", "Xbox - Brave", None, False),  # x.com: etiqueta demasiado corta para buscarla
+    ],
+)
+def test_sin_url_los_dominios_excluidos_se_buscan_en_el_titulo(agente, app, title, url, esperado):
+    agente.params = {**agente.params, "excludedDomains": ["facebook.com", "netflix.com", "mibanco-personal.com", "x.com"]}
+    assert agente.es_excluido(app, title, url) is esperado
+
+
+def test_ventana_de_incognito_con_sitio_excluido_no_sale(agente, monkeypatch, pestanas):
+    agente.params = {**agente.params, "excludedDomains": ["facebook.com"]}
+    pestanas.reportar("SAT", "https://sat.gob.mx/")  # la ventana normal; la de incógnito no reporta
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "Facebook - Brave"))
+    e.muestrear(2 * MIN)
+    agente.heartbeat()
+    _, beat = agente.s.enviados[-1]
+    assert beat["currentTitle"] == "" and beat["currentApp"] == ""
+    e.ventana = ("brave.exe", "SAT - Brave")
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [(d["title"], d["url"]) for d in e.eventos()] == [("SAT - Brave", "https://sat.gob.mx/")]
+
+
+def test_la_url_que_llega_despues_excluye_todo_el_tramo(agente, monkeypatch, pestanas):
+    agente.params = {**agente.params, "excludedDomains": ["mibanco.com"]}
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "Estado de cuenta - Brave"))
+    e.muestrear(5 * SEG)  # la muestra llega antes que el reporte de la extensión
+    pestanas.reportar("Estado de cuenta", "https://www.mibanco.com/cuentas")
+    e.muestrear(MIN)
+    e.ventana = ("excel.exe", "Libro1")
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [d["app"] for d in e.eventos()] == ["excel.exe"]  # ni un segundo del banco sale de la PC
+
+
+def test_la_url_que_llega_despues_vale_desde_el_inicio_del_tramo(agente, monkeypatch, pestanas):
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "Declaraciones - Brave"))
+    e.muestrear(5 * SEG)
+    pestanas.reportar("Declaraciones", "https://sat.gob.mx/declaraciones")
+    e.muestrear(MIN)
+    e.cerrar()
+    [ev] = e.eventos()
+    assert ev["url"] == "https://sat.gob.mx/declaraciones" and ev["start"] == T0 + 5 * SEG
+
+
+def test_dos_navegadores_con_la_extension_no_se_pisan_la_url(agente, monkeypatch, pestanas):
+    agente.params = {**agente.params, "excludedDomains": ["facebook.com"]}
+    pestanas.reportar("Mensajes", "https://www.facebook.com/messages")  # Brave
+    pestanas.reportar("Portal del cliente", "https://cliente.mx/")  # Edge, que reportó después
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "Mensajes - Brave"))
+    e.muestrear(2 * MIN)
+    e.ventana = ("msedge.exe", "Portal del cliente - Personal: Microsoft Edge")
+    e.muestrear(MIN)
+    e.cerrar()
+    assert [(d["app"], d["url"]) for d in e.eventos()] == [("msedge.exe", "https://cliente.mx/")]
+
+
+def test_el_heartbeat_aplica_las_exclusiones_vigentes(agente, monkeypatch, pestanas):
+    """Lo calculado antes de leer las exclusiones no se publica después, ni durante la inactividad."""
+    pestanas.reportar("Banco", "https://mibanco.com/cuentas")
+    e = Escena(agente, monkeypatch, ventana=("brave.exe", "Banco - Brave"))
+    e.muestrear(MIN)  # todavía sin exclusiones
+    agente.params = {**agente.params, "excludedDomains": ["mibanco.com"]}  # llegan los parámetros
+    e.muestrear(10 * MIN, entrada=False)  # el usuario se va con el banco al frente
+    agente.heartbeat()
+    _, beat = agente.s.enviados[-1]
+    assert beat["idle"] is True and beat["currentApp"] == beat["currentTitle"] == beat["currentUrl"] == ""
+    e.cerrar()
+    assert all(d["app"] != "brave.exe" for d in e.eventos())
 
 
 # ------------------------------------------------------------------ umbral de inactividad (a)
@@ -791,6 +897,16 @@ def con_firebase(tmp_path, monkeypatch, config_tmp, cola):
     return fb, s, a
 
 
+def test_flush_filtra_por_titulo_los_eventos_de_navegador_sin_url(con_firebase):
+    fb, s, a = con_firebase
+    fb.params["excludedDomains"] = ["facebook.com"]
+    a.load_params()
+    a.q.put(f"{DEVICE}_1", evento(app="brave.exe", title="Facebook - Brave", url="", start=T0, end=T0 + MIN))
+    a.q.put(f"{DEVICE}_2", evento(app="brave.exe", title="SAT - Brave", url="", start=T0 + MIN, end=T0 + 2 * MIN))
+    a.flush()
+    assert fb.eventos() == [f"{DEVICE}_2"] and a.q.size() == 0
+
+
 def test_sesion_vencida_a_mitad_sigue_capturando_y_retoma_la_sesion_nueva(monkeypatch, con_firebase, capsys):
     fb, s, a = con_firebase
     fb.refresh_validos = set()  # se revoca la sesión
@@ -942,6 +1058,27 @@ def test_receptor_solo_acepta_extensiones(monkeypatch):
         cuerpo = json.dumps({"url": "https://portal.sat.gob.mx/factura?rfc=XAXX010101000#x"})
         r = requests.post(url, data=cuerpo, headers={"Origin": "chrome-extension://abcdef"}, timeout=10)
         assert r.status_code == 204 and af.url_actual == "https://portal.sat.gob.mx/factura"
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
+def test_receptor_guarda_la_url_con_el_titulo_de_su_pestana(monkeypatch, pestanas):
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    monkeypatch.setattr(af, "url_actual", "")
+    servidor = af.abrir_receptor()
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    origen = {"Origin": "chrome-extension://abcdef"}
+    try:
+        url = f"http://127.0.0.1:{puerto}"
+        r = requests.post(url, data=json.dumps({"url": "https://sat.gob.mx/x?rfc=1", "title": "SAT"}), headers=origen, timeout=10)
+        assert r.status_code == 204 and pestanas.url_para("SAT - Brave") == "https://sat.gob.mx/x"
+        assert af.url_actual == ""  # la URL global queda solo para la extensión 1.1
+        r = requests.post(url, data=json.dumps({"url": "https://a.mx/", "title": 5}), headers=origen, timeout=10)
+        assert r.status_code == 400
+        r = requests.post(url, data=json.dumps(["url"]), headers=origen, timeout=10)
+        assert r.status_code == 400
     finally:
         servidor.shutdown()
         servidor.server_close()

@@ -92,6 +92,10 @@ IDLE_MIN_SECONDS = 60  # umbral mínimo (y de respaldo) de inactividad: 1 min si
 # Escritorio Remoto: el cliente clásico (mstsc) y el de la app nueva de Windows (msrdc). En minúsculas.
 SERVER_APPS = {"mstsc.exe", "msrdc.exe"}
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
+# Navegadores en los que, sin URL verificable, los dominios excluidos se buscan en el título.
+NAVEGADORES = BROWSERS | {"firefox.exe", "opera.exe", "vivaldi.exe"}
+# Partes de un dominio que no lo identifican (no se buscan en el título).
+ETIQUETAS_GENERICAS = {"www", "com", "net", "org", "gob", "edu", "web", "app", "online", "site", "info", "mail", "login"}
 # Sesión bloqueada o sin usuario al frente: se cuenta como inactividad, no como ventana. En minúsculas.
 PROCESOS_SIN_USUARIO = {"lockapp.exe", "logonui.exe", "system idle process"}
 
@@ -611,8 +615,72 @@ class Queue:
 
 
 # ---------------------------------------------------------------- sensores (del agente original)
-url_actual = ""
-MAX_CUERPO = 16 * 1024  # la extensión manda {"url": ...}; nada legítimo pesa más
+url_actual = ""  # extensión 1.1 (manda la URL sin el título de la pestaña): vale para cualquier ventana
+MAX_CUERPO = 16 * 1024  # la extensión manda {"url": ..., "title": ...}; nada legítimo pesa más
+
+
+class Pestanas:
+    """URL de la pestaña activa de cada navegador o perfil, con el título de esa pestaña.
+
+    Una sola URL global se pegaba a la ventana equivocada: la de otro navegador, una ventana
+    de incógnito (que la extensión no ve) o la pestaña nueva antes de que llegara su reporte.
+    Ahora la URL solo se usa si el título de su pestaña coincide con el de la ventana al
+    frente (Chromium lo arma como «<pestaña> - Brave»); si ninguna coincide, no se sabe.
+    """
+
+    MAXIMO = 30
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.reportes: list[tuple[str, str]] = []  # (título normalizado, url), del más viejo al más nuevo
+
+    @staticmethod
+    def _normal(texto: str) -> str:
+        return " ".join(texto.split()).casefold()
+
+    def reportar(self, titulo: str, url: str) -> None:
+        t = self._normal(titulo)
+        if not t:
+            return
+        with self.lock:
+            self.reportes = [r for r in self.reportes if r[0] != t][-(self.MAXIMO - 1):] + [(t, url)]
+
+    def url_para(self, ventana: str) -> str | None:
+        """URL de la pestaña que está en la ventana con este título, o None si no se sabe."""
+        v = self._normal(ventana)
+        mejor: tuple[str, str] | None = None
+        with self.lock:
+            for t, url in self.reportes:
+                # Edge: «<pestaña> y 3 páginas más - Perfil - Microsoft Edge»; título recortado a 511.
+                coincide = v == t or any(v.startswith(t + sep) for sep in (" - ", " y ", " and ", " — "))
+                if coincide or (len(v) >= 500 and t.startswith(v)):
+                    if mejor is None or len(t) >= len(mejor[0]):
+                        mejor = (t, url)
+        return None if mejor is None else mejor[1]
+
+    def vaciar(self) -> None:
+        with self.lock:
+            self.reportes = []
+
+
+pestanas = Pestanas()
+
+
+def titulo_menciona_dominio(titulo: str, dominios: list) -> bool:
+    """RN-08 sin URL: ¿el título nombra a un dominio excluido? («Facebook - Brave» → facebook.com)."""
+    t = titulo.casefold()
+    compacto = re.sub(r"[\s\-_.]", "", t)
+    for d in dominios:
+        d = str(d).casefold().lstrip("*.").strip()
+        if not d:
+            continue
+        if d in t:
+            return True
+        for etiqueta in d.split("."):
+            nombre = re.sub(r"[\-_]", "", etiqueta)
+            if len(nombre) >= 4 and etiqueta not in ETIQUETAS_GENERICAS and nombre in compacto:
+                return True
+    return False
 
 
 def limpiar_url(valor: str) -> str:
@@ -791,10 +859,15 @@ class Receptor(BaseHTTPRequestHandler):
             self.send_response(403)
         else:
             try:
-                url = json.loads(cuerpo)["url"]
-                if not isinstance(url, str):
-                    raise TypeError("url no es texto")
-                url_actual = limpiar_url(url)
+                datos = json.loads(cuerpo)
+                url = datos["url"]
+                titulo = datos.get("title")
+                if not isinstance(url, str) or not (titulo is None or isinstance(titulo, str)):
+                    raise TypeError("url o title no son texto")
+                if titulo is None:
+                    url_actual = limpiar_url(url)  # extensión 1.1
+                else:
+                    pestanas.reportar(titulo[:1000], limpiar_url(url))
                 self.send_response(204)
             except (ValueError, KeyError, TypeError):
                 self.send_response(400)
@@ -868,6 +941,27 @@ class Agent:
             if d and (host == d or host.endswith("." + d)):
                 return True
         return False
+
+    def es_excluido(self, app: str, title: str, url: str | None) -> bool:
+        """RN-08 para un tramo, un evento en cola o lo que publica el heartbeat.
+
+        En un navegador sin URL verificable (incógnito, otro perfil, sin extensión o antes de
+        que llegue su reporte) no se sabe el dominio: se busca en el título.
+        """
+        if self.excluded(app, url or ""):
+            return True
+        if app.lower() in NAVEGADORES and not (url or "").startswith(("http://", "https://")):
+            return titulo_menciona_dominio(title, self.params.get("excludedDomains", []))
+        return False
+
+    def url_navegador(self, app: str, title: str) -> str | None:
+        """"" si no es navegador; None si es navegador y no se sabe la URL de esa ventana."""
+        if app.lower() not in BROWSERS:
+            return ""
+        url = pestanas.url_para(title)
+        if url is None and url_actual:
+            return url_actual  # extensión 1.1, sin título: como antes
+        return url
 
     def aviso_sesion(self) -> None:
         if not self.avisado_login:
@@ -980,7 +1074,7 @@ class Agent:
                     "deviceName": socket.gethostname(),
                     "app": seg["app"][:300],
                     "title": seg["title"][:1000],
-                    "url": seg["url"][:1000],
+                    "url": (seg["url"] or "")[:1000],
                     "path": seg.get("path", "")[:1000],
                     "start": ini,
                     "end": fin,
@@ -1046,21 +1140,30 @@ class Agent:
         self.liberar(ultima_entrada)  # hubo entrada después de estos tramos: fueron trabajo
         app, title = ventana[0], ventana[1]
         pid = ventana[2] if len(ventana) > 2 else 0
-        url = url_actual if app.lower() in BROWSERS else ""
+        url = self.url_navegador(app, title)
         kind = "SERVER" if app.lower() in SERVER_APPS else "WINDOW"
-        excluded = self.excluded(app, url)
-        self.current = {"app": "" if excluded else app, "title": "" if excluded else title, "url": "" if excluded else url, "idle": False}
+        # Crudo: heartbeat() aplica las exclusiones vigentes al publicarlo.
+        self.current = {"app": app, "title": title, "url": url, "idle": False}
         seg = self.segment
-        same = seg and seg["kind"] == kind and seg["app"] == app and seg["title"] == title and seg["url"] == url
+        # Una URL desconocida (None) no parte el tramo: es la misma ventana sin reporte todavía.
+        same = (
+            seg and seg["kind"] == kind and seg["app"] == app and seg["title"] == title
+            and (seg["url"] == url or url is None or seg["url"] is None)
+        )
         if not same:
             self.close_segment(now)
+            excluded = self.es_excluido(app, title, url)
             path = self.rutas(app, title, pid) if kind == "WINDOW" and not excluded else ""
             self.segment = {"kind": kind, "app": app, "title": title, "url": url, "path": path, "start": now, "excluded": excluded}
-        elif now - seg["start"] >= MAX_SEGMENT_MS:
+            return
+        if seg["url"] is None and url is not None:
+            seg["url"] = url  # llegó la URL de una ventana que se abrió sin ella: vale para todo el tramo
+        seg["excluded"] = self.es_excluido(app, title, seg["url"])  # con las exclusiones vigentes
+        if now - seg["start"] >= MAX_SEGMENT_MS:
             # Misma ventana (también Escritorio Remoto) por 5 min: se corta en el minuto exacto y sigue.
             corte = corte_alineado(seg["start"], now)
             self.close_segment(corte)
-            self.segment = {**seg, "start": corte, "excluded": excluded}
+            self.segment = {**seg, "start": corte}
 
     def flush(self) -> None:
         if not self.puede_enviar():
@@ -1071,7 +1174,10 @@ class Agent:
                 return  # RN-08: sin exclusiones conocidas no se envía nada
         pending = self.q.take()
         # Lo capturado antes de conocer las exclusiones (p. ej. con la sesión vencida) se filtra aquí.
-        excluidos = [i for i, d in pending if d.get("kind") != "IDLE" and self.excluded(d.get("app", ""), d.get("url", ""))]
+        excluidos = [
+            i for i, d in pending
+            if d.get("kind") != "IDLE" and self.es_excluido(d.get("app", ""), d.get("title", ""), d.get("url", ""))
+        ]
         if excluidos:
             self.q.drop(excluidos)
             fuera = set(excluidos)
@@ -1105,7 +1211,13 @@ class Agent:
         if self.s.necesita_login or self.inactivo or not self.params_cargados:
             return
         status = "PAUSED" if self.paused else "CAPTURING"
-        cur = self.current if not self.paused else {"app": "", "title": "", "url": "", "idle": False}
+        cur = self.current
+        if self.paused:
+            cur = {"app": "", "title": "", "url": "", "idle": False}
+        elif self.es_excluido(cur["app"], cur["title"], cur["url"]):
+            # RN-08 con las exclusiones vigentes: también lo calculado antes de leerlas y lo que
+            # se sigue mostrando mientras el usuario está inactivo.
+            cur = {"app": "", "title": "", "url": "", "idle": cur["idle"]}
         try:
             self.s.commit(
                 [
@@ -1121,7 +1233,7 @@ class Agent:
                             "status": status,
                             "currentApp": cur["app"][:300],
                             "currentTitle": cur["title"][:500],
-                            "currentUrl": cur["url"][:500],
+                            "currentUrl": (cur["url"] or "")[:500],
                             "idle": bool(cur["idle"]),
                             "consentAt": self.cfg.get("consentAt"),
                             "queued": self.q.size(),
