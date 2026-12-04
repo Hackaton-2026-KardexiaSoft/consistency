@@ -83,6 +83,9 @@ BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
 PROCESOS_SIN_USUARIO = {"lockapp.exe", "logonui.exe", "system idle process"}
 
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "TimeTrackerAgent"
+if os.environ.get("FIRESTORE_EMULATOR_HOST") or os.environ.get("FIREBASE_AUTH_EMULATOR_HOST"):
+    # Con los emuladores, sesión, cola y config van aparte: nunca se mezclan con las de producción.
+    CONFIG_DIR = CONFIG_DIR / "emulador"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 QUEUE_FILE = CONFIG_DIR / "cola.db"
 PAUSE_FILE = CONFIG_DIR / "PAUSA"
