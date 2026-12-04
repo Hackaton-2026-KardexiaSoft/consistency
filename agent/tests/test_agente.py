@@ -897,6 +897,42 @@ def con_firebase(tmp_path, monkeypatch, config_tmp, cola):
     return fb, s, a
 
 
+def test_al_volver_la_red_se_releen_las_exclusiones_antes_de_enviar(con_firebase):
+    fb, s, a = con_firebase
+    a.q.put(f"{DEVICE}_1", evento(start=T0))
+    fb.status_commit = 503
+    a.flush()  # sin red: queda en la cola
+    assert not a.online and a.q.size() == 1
+    fb.params["excludedDomains"] = ["netflix.com"]  # mientras, la administradora excluye un sitio
+    netflix = evento(app="brave.exe", title="Serie X - Brave", url="https://www.netflix.com/watch/1", start=T0 + MIN, end=T0 + 2 * MIN)
+    a.q.put(f"{DEVICE}_2", netflix)
+    fb.status_commit = 200
+    a.flush()
+    assert fb.eventos() == [f"{DEVICE}_1"] and a.q.size() == 0
+
+
+def test_exclusiones_de_mas_de_10_min_se_releen_antes_de_enviar(con_firebase):
+    fb, s, a = con_firebase
+    fb.params["excludedApps"] = ["whatsapp.exe"]
+    a.q.put(f"{DEVICE}_1", evento(app="WhatsApp.exe", title="Chat", start=T0))
+    a.params_leidos_en -= af.PARAMS_SECONDS
+    a.flush()
+    assert fb.eventos() == [] and a.q.size() == 0
+
+
+def test_sin_poder_releer_las_exclusiones_no_se_envia(con_firebase, monkeypatch):
+    fb, s, a = con_firebase
+    a.q.put(f"{DEVICE}_1", evento(start=T0))
+    a.online = False  # el envío anterior falló
+
+    def sin_red(*_a, **_k):
+        raise af.requests.ConnectionError("sin red")
+
+    monkeypatch.setattr(af.requests, "get", sin_red)
+    a.flush()
+    assert fb.eventos() == [] and a.q.size() == 1
+
+
 def test_flush_filtra_por_titulo_los_eventos_de_navegador_sin_url(con_firebase):
     fb, s, a = con_firebase
     fb.params["excludedDomains"] = ["facebook.com"]
@@ -927,10 +963,12 @@ def test_sesion_vencida_a_mitad_sigue_capturando_y_retoma_la_sesion_nueva(monkey
     # Otro proceso (--login o --configurar) guarda una sesión nueva en config.json.
     fb.refresh_validos = {"nuevo"}
     af.actualizar_config({"refreshToken": "nuevo"})
+    antes = a.params_leidos_en
     a.flush()
     assert not s.necesita_login
     assert a.q.size() == 0 and len(fb.eventos()) >= 1
-    assert a.revisar_ya  # se vuelve a revisar que el usuario siga activo
+    # Antes de enviar se volvió a revisar que el usuario siga activo y se releyeron las exclusiones.
+    assert a.params_leidos_en > antes and not a.revisar_ya
 
 
 def test_otra_cuenta_inicia_sesion_y_el_agente_se_detiene(con_firebase):

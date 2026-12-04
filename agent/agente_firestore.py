@@ -910,6 +910,7 @@ class Agent:
         # Mismos valores por defecto que la web (DEFAULT_PARAMS) mientras no llega trackerSettings/params.
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5}
         self.params_cargados = False  # RN-08: sin conocer las exclusiones no sale nada de la PC
+        self.params_leidos_en = -math.inf  # reloj monótono de la última lectura exitosa
         self.segment: dict | None = None
         # Tramos de ventana ya cerrados que terminan después de la última entrada de teclado o ratón.
         # Se retienen hasta saber si fueron trabajo (vuelve la entrada) o inactividad (se llega al
@@ -1006,26 +1007,50 @@ class Agent:
             self.revisar_ya = True  # con la sesión nueva se verifica otra vez que el usuario siga activo
         return not self.s.necesita_login and not self.inactivo
 
-    def load_params(self) -> None:
-        """Relee si el usuario sigue activo (RF-CAP-08) y los parámetros de captura (RF-ADM-05)."""
+    def load_params(self) -> bool:
+        """Relee si el usuario sigue activo (RF-CAP-08) y los parámetros de captura (RF-ADM-05).
+
+        True si se pudieron leer.
+        """
         if not self.puede_enviar():
-            return
+            return False
         try:
             user = self.s.get_doc(f"users/{self.s.uid}")
             if not user or not user.get("active"):
                 self.desactivar("tu usuario está inactivo o ya no existe")
-                return
+                return False
             self.user = user
             p = self.s.get_doc("trackerSettings/params")
             if p:
                 self.params = {**self.params, **p}  # se reemplaza entero: el muestreo lo lee desde otro hilo
             self.params_cargados = True
+            self.params_leidos_en = time.monotonic()
+            return True
         except SesionVencida:
             self.aviso_sesion()
         except UsuarioInactivo as e:
             self.desactivar(f"la cuenta está deshabilitada ({e})")
         except Exception as e:  # noqa: BLE001
             print("No se pudieron leer los parámetros:", e)
+        return False
+
+    def params_al_dia(self) -> bool:
+        """RN-08: antes de enviar, exclusiones vigentes.
+
+        Se releen si nunca se leyeron, si tienen más de PARAMS_SECONDS, si se retomó la sesión o
+        si el envío anterior falló (al volver la red, la cola acumulada no sale con exclusiones
+        de horas atrás). Si no se pueden leer, no se envía nada.
+        """
+        vencidos = (
+            not self.params_cargados
+            or self.revisar_ya
+            or not self.online
+            or time.monotonic() - self.params_leidos_en >= PARAMS_SECONDS
+        )
+        if not vencidos:
+            return True
+        self.revisar_ya = False
+        return self.load_params()
 
     def close_segment(self, end_ms: int) -> None:
         seg = self.segment
@@ -1168,10 +1193,8 @@ class Agent:
     def flush(self) -> None:
         if not self.puede_enviar():
             return  # sin sesión: los eventos esperan en la cola cifrada
-        if not self.params_cargados:
-            self.load_params()
-            if not self.params_cargados:
-                return  # RN-08: sin exclusiones conocidas no se envía nada
+        if not self.params_al_dia():
+            return  # RN-08: sin exclusiones vigentes no se envía nada
         pending = self.q.take()
         # Lo capturado antes de conocer las exclusiones (p. ej. con la sesión vencida) se filtra aquí.
         excluidos = [
