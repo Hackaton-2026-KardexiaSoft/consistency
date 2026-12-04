@@ -199,6 +199,7 @@ const approveBatch = (uid, blockId, ownerId, freeze = {}) => {
     frozenLevel: 2,
     frozenHourlyCost: 240,
     frozenCost: 120,
+    frozenCostId: 'n2',
     approvedBy: uid,
     approvedAt: Date.now(),
     returnComment: '',
@@ -233,6 +234,8 @@ before(async () => {
     await setDoc(doc(db, 'idlePeriods', idleId('op2')), idle('op2'))
     await setDoc(doc(db, 'devices', 'op1_pc-op1'), device('op1'))
     await setDoc(doc(db, 'levelCosts', 'n2'), { level: 2, hourlyCost: 240, validFrom: '2026-01-01' })
+    await setDoc(doc(db, 'levelCosts', 'n2-vieja'), { level: 2, hourlyCost: 200, validFrom: '2025-01-01', validTo: '2025-12-31' })
+    await setDoc(doc(db, 'levelCosts', 'n5'), { level: 5, hourlyCost: 550, validFrom: '2026-01-01', validTo: '' })
     await setDoc(doc(db, 'classificationRules', 'r1'), { kind: 'KEYWORD', pattern: 'acme', clientId: 'c1', process: '', learned: false, active: true, createdBy: 'admin' })
     await setDoc(doc(db, 'workOrders', 'o1'), order())
     await setDoc(doc(db, 'auditLog', 'a1'), entry('op1', { at: 1 }))
@@ -367,6 +370,13 @@ test('Bloques (trackerBlocks)', async (t) => {
     await assertFails(approveBatch('sup1', 'b-op1', 'op1', { frozenLevel: 3 }))
     await assertFails(approveBatch('sup1', 'b-op1', 'op1', { approvedBy: 'admin' }))
   })
+  await t.test('el costo congelado sale de la vigencia del nivel en la fecha del bloque (TT-12)', async () => {
+    await assertFails(approveBatch('sup1', 'b-op1', 'op1', { frozenHourlyCost: 1, frozenCost: 0.5 }))
+    await assertFails(approveBatch('sup1', 'b-op1', 'op1', { frozenCostId: 'n5', frozenHourlyCost: 550, frozenCost: 275 }))
+    await assertFails(approveBatch('sup1', 'b-op1', 'op1', { frozenCostId: 'n2-vieja', frozenHourlyCost: 200, frozenCost: 100 }))
+    await assertFails(approveBatch('sup1', 'b-op1', 'op1', { frozenCostId: 'no-existe' }))
+    await assertFails(approveBatch('sup1', 'b-op1', 'op1', { frozenCostId: null }))
+  })
   await t.test('solo el coordinador del equipo aprueba; nadie se aprueba a sí mismo', async () => {
     await assertFails(approveBatch('sup2', 'b-op1', 'op1'))
     await assertFails(approveBatch('op1', 'b-op1', 'op1'))
@@ -376,9 +386,12 @@ test('Bloques (trackerBlocks)', async (t) => {
   })
   await t.test('reabrir borra el costo congelado y abre la semana', async () => {
     const db = as('sup1')
+    const reopened = { status: 'CONFIRMED', frozenCost: null, frozenHourlyCost: null, frozenLevel: null, frozenCostId: null, approvedBy: '', approvedAt: null, updatedAt: Date.now() }
     await assertFails(updateDoc(doc(db, 'trackerBlocks', 'b-op1'), { status: 'CONFIRMED', approvedBy: '', approvedAt: null }))
+    // Sin borrar la semana en el mismo lote no se desaprueba un bloque suelto (TT-12).
+    await assertFails(updateDoc(doc(db, 'trackerBlocks', 'b-op1'), reopened))
     const batch = writeBatch(db)
-    batch.update(doc(db, 'trackerBlocks', 'b-op1'), { status: 'CONFIRMED', frozenCost: null, frozenHourlyCost: null, frozenLevel: null, approvedBy: '', approvedAt: null, updatedAt: Date.now() })
+    batch.update(doc(db, 'trackerBlocks', 'b-op1'), reopened)
     batch.delete(doc(db, 'weekApprovals', `op1_${OPEN_WEEK}`))
     await assertSucceeds(batch.commit())
     await assertSucceeds(updateDoc(doc(as('op1'), 'trackerBlocks', 'b-op1'), { note: 'corregido' }))
