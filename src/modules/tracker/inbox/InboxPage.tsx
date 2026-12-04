@@ -5,7 +5,7 @@ import { where } from 'firebase/firestore'
 import { useAuth } from '../../../hooks/useAuth'
 import type { ClassificationRule, IdlePeriod, TrackerBlock, TrackerEvent, WeekApproval, WorkOrder } from '../types'
 import { COL, processDay, useLive, useParams } from '../data'
-import { addDays, fmtDay, fmtHM, todayKey, weekKeyOf } from '../engine/dates'
+import { addDays, fmtClock, fmtDay, fmtHM, toDateKey, todayKey, weekKeyOf } from '../engine/dates'
 import { dayBlockers, planIdlePeriods, processMessage, validateDay } from '../engine/consolidate'
 import { isExcluded, suggestPattern } from '../engine/classify'
 import { ErrorNote, Stat, useClients } from '../ui'
@@ -207,7 +207,7 @@ export default function InboxPage() {
 
       {locked && (
         <div className="alert alert-info">
-          Semana aprobada por {approval?.approvedByName} el {new Date(approval!.approvedAt).toLocaleString('es-MX')}. Está cerrada para edición; si necesitas corregirla pide a tu coordinador que la reabra (RF-APR-03).
+          Semana aprobada por {approval?.approvedByName} el {fmtDay(toDateKey(approval!.approvedAt))} a las {fmtClock(approval!.approvedAt)}. Está cerrada para edición; si necesitas corregirla pide a tu coordinador que la reabra (RF-APR-03).
         </div>
       )}
       {msg && (
