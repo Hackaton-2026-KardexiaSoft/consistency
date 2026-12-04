@@ -84,7 +84,15 @@ Usuarios de prueba: `seed-admin@demo.test`, `seed-sup-1@demo.test`, `seed-sup-2@
 
 ## 6. Agente de captura
 
-El agente para Windows está en `agent/` (ver su README). Escribe en `trackerEvents` y manda un latido a `devices` con el usuario de la plataforma; respeta las exclusiones y el umbral de *Configuración del tracker*.
+El agente para Windows está en `agent/` (detalle en `agent/README.md`). Escribe en `trackerEvents` y manda un latido a `devices` con el usuario de la plataforma; respeta las exclusiones y el umbral de inactividad de *Configuración del tracker* (si nadie ha guardado los parámetros, el agente usa 1 min).
+
+En la PC de cada colaborador:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .gent\instalar.ps1
+```
+
+Para las URLs y títulos de pestaña, carga la extensión en `brave://extensions` → *Modo de desarrollador* → *Cargar descomprimida* → carpeta `agent\extension`. Si ya estaba cargada, pulsa ↻ en su tarjeta para pasar a la versión 1.2.
 
 ## 7. Fuera del alcance de esta versión
 
