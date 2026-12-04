@@ -679,9 +679,14 @@ class Queue:
         self.db = sqlite3.connect(path or QUEUE_FILE, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS cola (id TEXT PRIMARY KEY, payload BLOB)")
         for tabla in self.APARTADAS:
-            self.db.execute(f"CREATE TABLE IF NOT EXISTS {tabla} (id TEXT PRIMARY KEY, payload BLOB, apartado_en INTEGER)")
-            if "apartado_en" not in {c[1] for c in self.db.execute(f"PRAGMA table_info({tabla})")}:
-                self.db.execute(f"ALTER TABLE {tabla} ADD COLUMN apartado_en INTEGER")  # cola de una versión anterior
+            self.db.execute(
+                f"CREATE TABLE IF NOT EXISTS {tabla} "
+                "(id TEXT PRIMARY KEY, payload BLOB, apartado_en INTEGER, motivo TEXT)"
+            )
+            columnas = {c[1] for c in self.db.execute(f"PRAGMA table_info({tabla})")}
+            for columna, tipo in (("apartado_en", "INTEGER"), ("motivo", "TEXT")):
+                if columna not in columnas:
+                    self.db.execute(f"ALTER TABLE {tabla} ADD COLUMN {columna} {tipo}")  # cola de una versión anterior
         # Respaldo del tramo abierto (una sola fila): si Windows se apaga sin cerrar el agente.
         self.db.execute("CREATE TABLE IF NOT EXISTS abierto (id INTEGER PRIMARY KEY CHECK (id = 1), payload BLOB)")
         self.db.commit()
@@ -707,7 +712,8 @@ class Queue:
 
     def take(self, limit: int = 200) -> list[tuple[str, dict]]:
         with self.lock:
-            rows = self.db.execute("SELECT id, payload FROM cola LIMIT ?", (limit,)).fetchall()
+            # Por id ({deviceId}_{inicio en ms}) es orden cronológico: cada lote lleva lo más viejo de la cola.
+            rows = self.db.execute("SELECT id, payload FROM cola ORDER BY id LIMIT ?", (limit,)).fetchall()
         eventos, malos = [], []
         for i, p in rows:
             try:
@@ -718,7 +724,7 @@ class Queue:
             self._mover(malos, "ilegibles")
         return eventos
 
-    def _mover(self, ids: list[str], tabla: str, origen: str = "cola") -> None:
+    def _mover(self, ids: list[str], tabla: str, origen: str = "cola", motivo: str = "") -> None:
         ahora = int(time.time() * 1000)
         with self.lock:
             for i in ids:
@@ -726,8 +732,9 @@ class Queue:
                     self.db.execute(f"INSERT OR REPLACE INTO cola (id, payload) SELECT id, payload FROM {origen} WHERE id = ?", (i,))
                 else:
                     self.db.execute(
-                        f"INSERT OR REPLACE INTO {tabla} (id, payload, apartado_en) SELECT id, payload, ? FROM {origen} WHERE id = ?",
-                        (ahora, i),
+                        f"INSERT OR REPLACE INTO {tabla} (id, payload, apartado_en, motivo) "
+                        f"SELECT id, payload, ?, ? FROM {origen} WHERE id = ?",
+                        (ahora, motivo, i),
                     )
                 self.db.execute(f"DELETE FROM {origen} WHERE id = ?", (i,))
             self.db.commit()
@@ -736,13 +743,20 @@ class Queue:
         """Aparta eventos de otra cuenta: se envían si esa cuenta vuelve a iniciar sesión aquí."""
         self._mover(ids, "otra_cuenta")
 
-    def rechazar(self, ids: list[str]) -> None:
-        """Aparta eventos que Firestore rechazó (no cumplen las reglas): ya no detienen a los demás (C3)."""
-        self._mover(ids, "rechazados")
+    def rechazar(self, ids: list[str], motivo: str = "") -> None:
+        """Aparta eventos que Firestore rechazó (no cumplen las reglas): ya no detienen a los demás (C3).
+
+        motivo: lo que respondió Firestore, para revisar después por qué no salieron.
+        """
+        self._mover(ids, "rechazados", motivo=motivo)
 
     def apartadas(self, tabla: str) -> list[str]:
         with self.lock:
             return [i for (i,) in self.db.execute(f"SELECT id FROM {tabla} ORDER BY id")]
+
+    def contar(self, tabla: str) -> int:
+        with self.lock:
+            return self.db.execute(f"SELECT COUNT(*) FROM {tabla}").fetchone()[0]
 
     def descartar_ajenos(self, uid: str) -> int:
         """Tras un cambio de cuenta (C3): borra los eventos de otras cuentas, en la cola y apartados."""
@@ -1762,28 +1776,28 @@ class Agent:
             # C3: con el usuario activo, un lote rechazado trae alguna fila que no cumple las reglas.
             if not revisar_rechazos or e.status not in (400, 403) or not self.load_params():
                 raise
-            self.aislar_rechazados(pending)
+            self.aislar_rechazados(pending, e)
             return True
         self.q.drop([i for i, _ in pending])
         return True
 
-    def aislar_rechazados(self, pending: list[tuple[str, dict]]) -> None:
-        """C3: Firestore rechazó el lote y el usuario sigue activo. Se envía por mitades hasta dar con las
-        filas rechazadas, que se apartan; las demás salen. Lo que no alcance a revisarse en esta vuelta
-        (MAX_ENVIOS_AISLAR) se queda en la cola para la siguiente.
+    def aislar_rechazados(self, pending: list[tuple[str, dict]], error: ErrorFirestore) -> None:
+        """C3: Firestore rechazó el lote (error) y el usuario sigue activo. Se envía por mitades hasta dar con
+        las filas rechazadas, que se apartan con el motivo de su rechazo; las demás salen. Lo que no alcance a
+        revisarse en esta vuelta (MAX_ENVIOS_AISLAR) se queda en la cola para la siguiente.
         """
         rechazadas: list[str] = []
         por_revisar: list[list[tuple[str, dict]]] = []
 
-        def partir(lote: list[tuple[str, dict]]) -> None:
+        def partir(lote: list[tuple[str, dict]], rechazo: ErrorFirestore) -> None:
             if len(lote) == 1:
                 rechazadas.append(lote[0][0])
-                self.q.rechazar([lote[0][0]])
+                self.q.rechazar([lote[0][0]], str(rechazo)[:300])  # lo que respondió Firestore a esa fila sola
             else:
                 mitad = len(lote) // 2
                 por_revisar.extend([lote[mitad:], lote[:mitad]])  # pop() toma primero la primera mitad
 
-        partir(pending)
+        partir(pending, error)
         envios = 0
         try:
             while por_revisar and envios < MAX_ENVIOS_AISLAR:
@@ -1794,7 +1808,7 @@ class Agent:
                 except ErrorFirestore as e:
                     if e.status not in (400, 403):
                         raise
-                    partir(lote)
+                    partir(lote, e)
                     continue
                 self.q.drop([i for i, _ in lote])
         finally:
@@ -1934,7 +1948,12 @@ def estado_agente(agent: Agent) -> tuple[str, str]:
         return "en pausa privada", "pausa"
     if not agent.online:
         return f"sin conexión, {agent.q.size()} en cola", "aviso"
-    return ("capturando (inactivo)" if agent.current.get("idle") else "capturando"), "capturando"
+    texto = "capturando (inactivo)" if agent.current.get("idle") else "capturando"
+    # C3: lo rechazado ya no detiene la cola, pero no llega a la web. La bandeja pregunta cada 2 s: contar los
+    # rechazados (pocas filas, por índice) cuesta lo mismo que el size() de la cola sin conexión.
+    if n := agent.q.contar("rechazados"):
+        return f"{texto}; {n} eventos rechazados por Firestore (ver agente.log)", "aviso"
+    return texto, "capturando"
 
 
 def url_bandeja_web(cfg: dict, user: dict) -> str:

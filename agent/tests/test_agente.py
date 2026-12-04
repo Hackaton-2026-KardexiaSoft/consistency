@@ -1063,6 +1063,37 @@ def test_cola_de_una_version_anterior_recibe_la_fecha_de_apartado(tmp_path, monk
     q.db.close()
 
 
+def test_cola_de_una_version_anterior_recibe_la_columna_motivo(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(af, "win32crypt", None)
+    db = sqlite3.connect(tmp_path / "c.db")
+    db.execute("CREATE TABLE cola (id TEXT PRIMARY KEY, payload BLOB)")
+    db.execute("CREATE TABLE otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")  # antes de C3
+    db.execute("CREATE TABLE rechazados (id TEXT PRIMARY KEY, payload BLOB, apartado_en INTEGER)")  # C3 sin motivo
+    db.execute("INSERT INTO rechazados VALUES ('viejo', x'00', 1)")
+    db.execute("INSERT INTO cola VALUES ('nuevo', ?)", (base64.b64encode(b'{"userId": "u1"}'),))
+    db.commit()
+    db.close()
+    q = af.Queue(tmp_path / "c.db")
+    for tabla in af.Queue.APARTADAS:
+        assert {"apartado_en", "motivo"} <= {c[1] for c in q.db.execute(f"PRAGMA table_info({tabla})")}
+    q.rechazar(["nuevo"], "Firestore respondió 400: x")
+    filas = q.db.execute("SELECT id, motivo FROM rechazados ORDER BY id").fetchall()
+    assert filas == [("nuevo", "Firestore respondió 400: x"), ("viejo", None)] and q.contar("rechazados") == 2
+    q.db.close()
+
+
+def test_take_devuelve_la_cola_en_orden_cronologico(cola):
+    """El id es {deviceId}_{inicio en ms}: cada lote lleva lo más viejo, aunque se haya encolado después."""
+    inicios = [T0 + 2 * MIN, T0, T0 + 3 * MIN, T0 + MIN]
+    for s in inicios:
+        cola.put(f"{DEVICE}_{s}", evento(start=s))
+    cola.put(f"{DEVICE}_{T0}", evento(start=T0, title="Libro2"))  # reemplazarlo no lo manda al final
+    assert [d["start"] for _, d in cola.take()] == sorted(inicios)
+    assert [d["start"] for _, d in cola.take(limit=2)] == [T0, T0 + MIN]
+
+
 def test_cola_cifrada_con_dpapi(tmp_path, monkeypatch):
     win32crypt = pytest.importorskip("win32crypt")
     monkeypatch.setattr(af, "win32crypt", win32crypt)
@@ -1390,6 +1421,28 @@ def test_un_403_con_el_usuario_activo_aparta_solo_las_filas_rechazadas(con_fireb
     antes = fb.commits
     a.flush()
     assert fb.commits == antes + 1 and a.q.size() == 0  # lo siguiente ya sale en un solo envío
+
+
+def test_cada_evento_rechazado_guarda_el_motivo_de_firestore(con_firebase, monkeypatch):
+    """El motivo es lo que respondió Firestore al envío de esa fila sola, no al del lote."""
+    fb, _s, a = con_firebase
+    post = fb.post
+
+    def post_con_tamano_del_lote(url, json=None, **k):  # noqa: A002 - firma de requests
+        r = post(url, json=json, **k)
+        if r.status_code == 403:
+            r.text = f"PERMISSION_DENIED en un lote de {len(json['writes'])}"
+        return r
+
+    monkeypatch.setattr(af.requests, "post", post_con_tamano_del_lote)
+    ids = [f"{DEVICE}_{T0 + k * MIN}" for k in range(4)]
+    for k, i in enumerate(ids):
+        a.q.put(i, evento(start=T0 + k * MIN, end=T0 + (k + 1) * MIN))
+    fb.rechaza = {ids[1]}
+    a.flush()
+    motivo = "Firestore respondió 403: PERMISSION_DENIED en un lote de 1"
+    assert a.q.db.execute("SELECT id, motivo FROM rechazados").fetchall() == [(ids[1], motivo)]
+    assert a.q.contar("rechazados") == 1 and sorted(fb.eventos()) == [ids[0], ids[2], ids[3]]
 
 
 def test_un_403_con_el_usuario_inactivo_no_aparta_nada(con_firebase):
@@ -1948,6 +2001,23 @@ def test_estado_de_la_bandeja(agente):
     assert af.estado_agente(agente) == ("sin sesión, guardando en la cola", "aviso")
     agente.inactivo = True
     assert af.estado_agente(agente) == ("detenido (usuario inactivo)", "detenido")
+
+
+def test_la_bandeja_avisa_si_hay_eventos_rechazados(agente):
+    for i in ("a", "b", "c"):
+        agente.q.put(i, evento())
+    agente.q.rechazar(["a", "b"], "Firestore respondió 403: PERMISSION_DENIED")
+    aviso = "2 eventos rechazados por Firestore (ver agente.log)"
+    assert af.estado_agente(agente) == (f"capturando; {aviso}", "aviso")
+    agente.current = {**agente.current, "idle": True}
+    assert af.estado_agente(agente) == (f"capturando (inactivo); {aviso}", "aviso")
+    agente.online = False  # los demás estados conservan su prioridad
+    assert af.estado_agente(agente) == ("sin conexión, 1 en cola", "aviso")
+    agente.online, agente.paused = True, True
+    assert af.estado_agente(agente) == ("en pausa privada", "pausa")
+    agente.paused = False
+    agente.q.purgar_apartados(dias=0)  # a los 7 días se borran y el ícono vuelve a verde
+    assert af.estado_agente(agente) == ("capturando (inactivo)", "capturando")
 
 
 def test_url_de_la_bandeja_web(monkeypatch):

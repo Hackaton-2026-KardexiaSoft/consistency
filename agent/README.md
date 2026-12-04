@@ -175,7 +175,10 @@ funciona igual, sin ícono, y los avisos van a la consola o a la bitácora.
   `{deviceId}_{inicio}`, así que reenviar nunca duplica.
 - **Un evento rechazado no detiene la cola:** si Firestore rechaza un envío y el usuario sigue
   activo, el agente envía por mitades hasta dar con los eventos que no cumplen las reglas, los
-  aparta y manda los demás. Lo apartado (eventos rechazados, de otra cuenta o que ya no se
+  aparta y manda los demás. Cada evento rechazado se guarda con lo que respondió Firestore al
+  enviarlo solo (columna `motivo` de la tabla `rechazados` en `cola.db`) y, mientras haya
+  alguno, el ícono de la bandeja queda en ámbar: «capturando; 3 eventos rechazados por
+  Firestore (ver agente.log)». Lo apartado (eventos rechazados, de otra cuenta o que ya no se
   pueden descifrar) se borra a los 7 días.
 - **Apagado sin cerrar el agente:** después de cada muestra el tramo abierto se respalda
   cifrado en la cola. Si Windows se apaga, se cierra la sesión o el proceso muere, al volver a
