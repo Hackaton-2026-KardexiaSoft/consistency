@@ -8,7 +8,7 @@ propio, arma eventos (aplicación + título + URL + inicio + fin) y los escribe
 directo en Firestore con la sesión del colaborador, igual que la app web.
 
 - RF-CAP-01/02: eventos con app, título, URL, inicio y fin; usuario y equipo.
-- RF-CAP-03: la conexión de Escritorio Remoto (mstsc.exe) se marca como SERVER.
+- RF-CAP-03: la conexión de Escritorio Remoto (mstsc.exe o msrdc.exe) se marca como SERVER.
 - RF-CAP-04: cola local en SQLite, cifrada con DPAPI de Windows; reenvío sin
   duplicados (el id del evento es equipo + inicio).
 - RF-CAP-05 / RN-08: apps y dominios excluidos nunca salen de la PC.
@@ -67,7 +67,8 @@ HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
 PARAMS_SECONDS = 600  # relee exclusiones y umbral (RF-ADM-05: < 15 min)
 MAX_SEGMENT_SECONDS = 300  # un evento largo se corta cada 5 min para que llegue pronto (RNF-02)
 IDLE_MIN_SECONDS = 60  # umbral mínimo (y de respaldo) de inactividad: 1 min sin teclado ni ratón
-SERVER_APPS = {"mstsc.exe"}
+# Escritorio Remoto: el cliente clásico (mstsc) y el de la app nueva de Windows (msrdc). En minúsculas.
+SERVER_APPS = {"mstsc.exe", "msrdc.exe"}
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
 
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "TimeTrackerAgent"
