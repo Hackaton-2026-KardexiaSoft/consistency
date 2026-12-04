@@ -10,7 +10,7 @@ import { IDLE_REASON_LABEL, IDLE_RESOLUTION_LABEL, PROCESS_LABEL } from '../type
 import { audit, COL, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { addDays, fmtClock, fmtDay, fmtHM, fmtWeek, todayKey, weekDays, weekKeyOf } from '../engine/dates'
 import { freezeCost } from '../engine/costing'
-import { closedWeeksLabel } from '../engine/approval'
+import { closedWeeksLabel, unfinishedWeekWarning, weekEnd, weekInProgress } from '../engine/approval'
 import { ErrorNote, EvidenceView, money, Stat, StatusPill, useClients } from '../ui'
 
 // Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
@@ -104,6 +104,8 @@ export default function ApprovalPage() {
       if (person.pendingDays.length) throw new Error(`No se puede aprobar: faltan por conciliar ${person.pendingDays.map(fmtDay).join(', ')}.`)
       const target = personBlocks.filter((b) => b.status === 'CONFIRMED')
       if (!target.length) throw new Error('No hay bloques confirmados en esta semana.')
+      const warning = unfinishedWeekWarning(week, todayKey(), person.user.name)
+      if (warning && !window.confirm(warning)) return
       const batch = writeBatch(db)
       let totalCost = 0
       let missing = 0
@@ -258,6 +260,7 @@ export default function ApprovalPage() {
               <button className="btn" disabled={busy || !!person.pendingDays.length || !person.confirmed} onClick={approve} title={person.pendingDays.length ? 'Hay días sin conciliar' : ''}>
                 Aprobar semana
               </button>
+              {weekInProgress(week, todayKey()) && <span className="muted">Semana en curso: termina el {fmtDay(weekEnd(week))}.</span>}
               {person.pendingDays.length > 0 && <span className="overdue">No se puede aprobar: faltan {person.pendingDays.map(fmtDay).join(', ')}.</span>}
               <span className="push-right">
                 <input className="field" style={{ minWidth: 280 }} placeholder="Comentario para devolver (ej. Este tiempo es de Cliente B)" value={comment} onChange={(e) => setComment(e.target.value)} />
