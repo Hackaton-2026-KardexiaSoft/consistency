@@ -1,5 +1,6 @@
 // Monitor en vivo de los equipos con agente (sustituye al panel por WebSocket de Monitoreo-Contadores).
-// Solo muestra metadatos de ventana: no hay capturas de pantalla ni teclas (RN-01).
+// Solo muestra estado, aplicación activa y última sincronización: sin títulos, URLs, capturas ni teclas
+// (RN-01, PRIV-07; el agente ya no manda título ni URL en el latido).
 import React, { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../../hooks/useAuth'
 import { useUsers } from '../../users/useUsers'
@@ -32,7 +33,7 @@ export default function MonitorPage() {
   return (
     <div className="module-page">
       <h1>Monitor en vivo</h1>
-      <p className="page-subtitle">Equipos con el agente de captura. Se actualiza solo; un equipo sin sincronizar en 3 minutos aparece sin conexión.</p>
+      <p className="page-subtitle">Equipos con el agente de captura: estado, aplicación activa y eventos en cola, sin títulos ni URLs. Se actualiza solo; un equipo sin sincronizar en 3 minutos aparece sin conexión.</p>
       <ErrorNote text={devices.error} />
       <table className="data-table">
         <thead>
@@ -41,7 +42,6 @@ export default function MonitorPage() {
             <th>Colaborador</th>
             <th>Equipo</th>
             <th>Aplicación</th>
-            <th>Ventana</th>
             <th>Última sincronización</th>
             <th className="num">En cola</th>
           </tr>
@@ -65,11 +65,7 @@ export default function MonitorPage() {
                     {d.os} · agente {d.agentVersion}
                   </div>
                 </td>
-                <td>{d.status === 'PAUSED' ? '—' : d.currentApp}</td>
-                <td style={{ maxWidth: 380 }}>
-                  {d.status === 'PAUSED' ? <span className="muted">Oculto durante la pausa</span> : d.currentTitle}
-                  {d.status !== 'PAUSED' && d.currentUrl && <div className="muted">{d.currentUrl}</div>}
-                </td>
+                <td>{d.status === 'PAUSED' ? <span className="muted">Oculta durante la pausa</span> : d.currentApp || '—'}</td>
                 <td>{last ? timeAgo(last) : '—'}</td>
                 <td className="num" title="Eventos guardados en la PC que aún no suben (sin conexión o rechazados)">
                   {d.queued ? <span className={d.queued >= 200 ? 'tt-neg' : ''}>{d.queued}</span> : <span className="muted">0</span>}
@@ -79,7 +75,7 @@ export default function MonitorPage() {
           })}
           {!rows.length && (
             <tr>
-              <td colSpan={7} className="muted">
+              <td colSpan={6} className="muted">
                 Ningún equipo ha enviado datos todavía. Instala el agente (carpeta <code>agent/</code> del repositorio) en la PC del colaborador.
               </td>
             </tr>
