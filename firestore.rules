@@ -879,9 +879,25 @@ service cloud.firestore {
       allow update, delete: if isAdminRole();
     }
 
+    // RN-11: una orden solo se asigna a quien tenga el nivel requerido (canAssign: sin nivel = 1).
+    function levelOf(uid) {
+      let u = get(/databases/$(database)/documents/users/$(uid)).data;
+      return u.get('level', 1) == null ? 1 : u.get('level', 1);
+    }
+
+    function orderLevelOk(o) {
+      return o.assignedUserId == '' || levelOf(o.assignedUserId) >= o.requiredLevel;
+    }
+
     match /workOrders/{orderId} {
       allow read: if isSignedIn() && isActive();
-      allow write: if reviewer();
+      allow create: if isAdminRole() || (reviewer() && orderLevelOk(request.resource.data));
+      allow update: if isAdminRole()
+        || (reviewer()
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requiredLevel'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['assignedUserId'])
+            || orderLevelOk(request.resource.data)));
+      allow delete: if isAdminRole();
     }
 
     // Bitácora: solo inserción, nadie la edita ni la borra (RF-ADM-06).
