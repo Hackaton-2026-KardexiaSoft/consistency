@@ -140,7 +140,7 @@ export function classifyClient(
   }
 
   // 2. Encabezado: RFC o razón social visible en cualquier título o portal (RN-23).
-  const rfcs = haystack.match(RFC_RE) ?? []
+  const rfcs: string[] = haystack.match(RFC_RE) ?? []
   if (rfcs.length) {
     const hit = clients.find((c) => c.rfc && rfcs.includes(norm(c.rfc)))
     if (hit) return { clientId: hit.id, detection: 'HEADER' }

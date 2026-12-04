@@ -30,6 +30,7 @@ import NotificationsPage from './modules/notifications/NotificationsPage'
 import ReportsPage from './modules/reports/ReportsPage'
 import PanelUserPage from './modules/panel_user/PanelUser'
 import FiscalCalendarPage from './modules/calendar/FiscalCalendarPage'
+import InboxPage from './modules/tracker/inbox/InboxPage'
 
 function RootRedirect() {
   const { profile, loading } = useAuth()
@@ -60,6 +61,7 @@ export default function App() {
             }
           >
             <Route index element={<DashboardPage />} />
+            <Route path="inbox" element={<InboxPage />} />
             <Route path="tasks" element={<TasksPage onlyMine />} />
             <Route path="kanban" element={<KanbanPage onlyMine />} />
             <Route path="tasks/:taskId" element={<TaskDetailPage />} />
@@ -87,6 +89,7 @@ export default function App() {
             }
           >
             <Route index element={<DashboardPage />} />
+            <Route path="inbox" element={<InboxPage />} />
             <Route path="clients" element={<ClientsPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/:projectId" element={<ProjectDetailPage />} />
@@ -120,6 +123,7 @@ export default function App() {
             }
           >
             <Route index element={<DashboardPage />} />
+            <Route path="inbox" element={<InboxPage />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="rates" element={<RatesPage />} />
             <Route path="costs" element={<CostsPage />} />

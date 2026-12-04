@@ -1,0 +1,234 @@
+// Capa de datos del Time Tracker en Firestore.
+// Toda la lógica corre en el navegador (React + Firestore, sin backend propio):
+// el motor puro (engine/) decide y aquí solo se lee y escribe.
+import { useEffect, useState } from 'react'
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  QueryConstraint,
+  setDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore'
+import { db } from '../../firebase/config'
+import { createFirestoreService } from '../../services/firestoreService'
+import type { AppUser, Client } from '../../models'
+import type {
+  AuditEntry,
+  ClassificationRule,
+  Device,
+  IdlePeriod,
+  LevelCost,
+  TrackerBlock,
+  TrackerEvent,
+  TrackerParams,
+  WeekApproval,
+  WorkOrder,
+} from './types'
+import { DEFAULT_PARAMS } from './types'
+import { classifyEvents } from './engine/classify'
+import { consolidate, idlePeriodsFrom, mergeWithExisting } from './engine/consolidate'
+
+export const COL = {
+  events: 'trackerEvents',
+  blocks: 'trackerBlocks',
+  idle: 'idlePeriods',
+  weeks: 'weekApprovals',
+  levelCosts: 'levelCosts',
+  rules: 'classificationRules',
+  orders: 'workOrders',
+  audit: 'auditLog',
+  devices: 'devices',
+  settings: 'trackerSettings',
+} as const
+
+export const eventsService = createFirestoreService<TrackerEvent>(COL.events)
+export const blocksService = createFirestoreService<TrackerBlock>(COL.blocks)
+export const idleService = createFirestoreService<IdlePeriod>(COL.idle)
+export const weeksService = createFirestoreService<WeekApproval>(COL.weeks)
+export const levelCostsService = createFirestoreService<LevelCost>(COL.levelCosts)
+export const rulesService = createFirestoreService<ClassificationRule>(COL.rules)
+export const ordersService = createFirestoreService<WorkOrder>(COL.orders)
+export const auditService = createFirestoreService<AuditEntry>(COL.audit)
+export const devicesService = createFirestoreService<Device>(COL.devices)
+
+// ===== Suscripción genérica en tiempo real =====
+export function useLive<T extends { id: string }>(
+  collectionName: string,
+  constraints: QueryConstraint[] | null,
+  deps: unknown[]
+): { items: T[]; loading: boolean; error: string } {
+  const [items, setItems] = useState<T[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!constraints) {
+      setItems([])
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    const q = query(collection(db, collectionName), ...constraints)
+    return onSnapshot(
+      q,
+      (snap) => {
+        setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() }) as T))
+        setLoading(false)
+        setError('')
+      },
+      (err) => {
+        console.error(`Error al leer ${collectionName}:`, err)
+        setError(err.code === 'permission-denied' ? 'Sin permiso para leer estos datos (revisa las reglas de Firestore).' : 'No se pudieron cargar los datos.')
+        setLoading(false)
+      }
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps)
+  return { items, loading, error }
+}
+
+// ===== Parámetros (RF-ADM-05, RF-ADM-10) =====
+const paramsRef = () => doc(db, COL.settings, 'params')
+
+export function useParams(): TrackerParams {
+  const [params, setParams] = useState<TrackerParams>(DEFAULT_PARAMS)
+  useEffect(
+    () =>
+      onSnapshot(
+        paramsRef(),
+        (snap) => setParams({ ...DEFAULT_PARAMS, ...(snap.data() as Partial<TrackerParams>) }),
+        () => setParams(DEFAULT_PARAMS)
+      ),
+    []
+  )
+  return params
+}
+
+export async function getParams(): Promise<TrackerParams> {
+  try {
+    const snap = await getDoc(paramsRef())
+    return { ...DEFAULT_PARAMS, ...(snap.data() as Partial<TrackerParams>) }
+  } catch {
+    return DEFAULT_PARAMS
+  }
+}
+
+export function validateParams(p: Pick<TrackerParams, 'idleThresholdMin' | 'inheritWindowMin'>): string | null {
+  if (!Number.isInteger(p.idleThresholdMin) || p.idleThresholdMin < 3 || p.idleThresholdMin > 10)
+    return 'El umbral de inactividad debe estar entre 3 y 10 minutos.'
+  if (!Number.isInteger(p.inheritWindowMin) || p.inheritWindowMin < 1 || p.inheritWindowMin > 5)
+    return 'La ventana de herencia debe estar entre 1 y 5 minutos.'
+  return null
+}
+
+export async function saveParams(p: TrackerParams, actor: AppUser): Promise<void> {
+  const err = validateParams(p)
+  if (err) throw new Error(err)
+  const before = await getParams()
+  const data = { ...p, updatedAt: Date.now(), updatedBy: actor.id }
+  await setDoc(paramsRef(), data)
+  await audit(actor, 'parametros', 'params', 'editar', before, data)
+}
+
+// ===== Bitácora (RF-ADM-06): solo inserción =====
+const short = (v: unknown) => {
+  if (v === undefined || v === null || v === '') return ''
+  const s = JSON.stringify(v)
+  return s.length > 900 ? `${s.slice(0, 900)}…` : s
+}
+
+export async function audit(actor: AppUser, entity: string, entityId: string, action: string, before: unknown, after: unknown): Promise<void> {
+  try {
+    await auditService.create({
+      entity,
+      entityId,
+      action,
+      before: short(before),
+      after: short(after),
+      userId: actor.id,
+      userName: actor.name,
+      at: Date.now(),
+    })
+  } catch (err) {
+    console.warn('No se pudo registrar en bitácora:', err)
+  }
+}
+
+// ===== Procesar el día: clasificar, englobar y detectar inactividad (CU-02) =====
+export interface ProcessResult {
+  events: number
+  created: number
+  updated: number
+  idle: number
+}
+
+export async function processDay(
+  userId: string,
+  date: string,
+  ctx: { clients: Client[]; rules: ClassificationRule[]; orders: WorkOrder[]; params: TrackerParams }
+): Promise<ProcessResult> {
+  const [evSnap, blSnap, idSnap] = await Promise.all([
+    getDocs(query(collection(db, COL.events), where('userId', '==', userId), where('date', '==', date))),
+    getDocs(query(collection(db, COL.blocks), where('userId', '==', userId), where('date', '==', date))),
+    getDocs(query(collection(db, COL.idle), where('userId', '==', userId), where('date', '==', date))),
+  ])
+  const events = evSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as TrackerEvent)
+  const blocks = blSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as TrackerBlock)
+  const idleIds = new Set(idSnap.docs.map((d) => d.id))
+
+  const used = new Set(blocks.flatMap((b) => b.eventIds))
+  const fresh = events.filter((e) => !used.has(e.id))
+
+  const classified = classifyEvents(fresh, {
+    clients: ctx.clients,
+    rules: ctx.rules.filter((r) => r.active),
+    orders: ctx.orders.filter((o) => !o.assignedUserId || o.assignedUserId === userId),
+    inheritWindowMin: ctx.params.inheritWindowMin,
+    excludedApps: ctx.params.excludedApps,
+    excludedDomains: ctx.params.excludedDomains,
+  })
+  const plan = mergeWithExisting(consolidate(classified, userId), blocks)
+  const idle = idlePeriodsFrom(fresh, userId, ctx.params.idleThresholdMin).filter((p) => !idleIds.has(p.id))
+
+  const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = []
+  for (const nb of plan.create) {
+    const ref = doc(collection(db, COL.blocks))
+    ops.push((b) => b.set(ref, nb))
+  }
+  for (const up of plan.update) ops.push((b) => b.update(doc(db, COL.blocks, up.id), up.data))
+  for (const p of idle) {
+    const { id, ...data } = p
+    ops.push((b) => b.set(doc(db, COL.idle, id), data))
+  }
+  await commitInChunks(ops)
+  return { events: fresh.length, created: plan.create.length, updated: plan.update.length, idle: idle.length }
+}
+
+export async function commitInChunks(ops: ((b: ReturnType<typeof writeBatch>) => void)[], size = 400): Promise<void> {
+  for (let i = 0; i < ops.length; i += size) {
+    const batch = writeBatch(db)
+    ops.slice(i, i + size).forEach((op) => op(batch))
+    await batch.commit()
+  }
+}
+
+// Usuarios visibles para el coordinador: su equipo, o todos los contadores si no hay equipo definido.
+export function teamOf(users: AppUser[], me: AppUser): AppUser[] {
+  const active = users.filter((u) => u.active && u.id !== me.id)
+  if (me.role === 'ADMIN' || me.role === 'SUPERUSER') return active.filter((u) => u.role === 'OPERATOR' || u.role === 'SUPERVISOR')
+  const mine = active.filter((u) => u.coordinatorId === me.id)
+  return mine.length ? mine : active.filter((u) => u.role === 'OPERATOR')
+}
+
+export function useDoc<T>(collectionName: string, id: string | null): T | null {
+  const [item, setItem] = useState<T | null>(null)
+  useEffect(() => {
+    if (!id) return
+    return onSnapshot(doc(db, collectionName, id), (s) => setItem(s.exists() ? ({ id: s.id, ...s.data() } as T) : null), () => setItem(null))
+  }, [collectionName, id])
+  return item
+}

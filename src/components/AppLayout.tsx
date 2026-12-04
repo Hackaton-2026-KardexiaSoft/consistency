@@ -23,6 +23,7 @@ const nav = (
   withClients = true
 ): NavItem[] => [
   { label: 'Dashboard', to: base },
+  { label: 'Mi bandeja del día', to: `${base}/inbox`, section: 'Time Tracker' },
   ...(withClients
     ? [{ label: 'Dashboard del equipo', to: `${base}/team` }]
     : []),
