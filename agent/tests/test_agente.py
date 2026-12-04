@@ -533,6 +533,36 @@ def test_pausa_desde_la_bandeja_tampoco_cuenta_como_inactividad(agente, monkeypa
     assert all(d["end"] <= T0 + MIN + 5 * SEG or d["start"] >= reanuda for d in e.eventos())
 
 
+# ------------------------------------------------------------------ hilo de sincronización
+class DetenerTrasVueltas:
+    """Sustituye al Event: deja correr el ciclo de sincronizar() n vueltas sin esperar."""
+
+    def __init__(self, vueltas: int):
+        self.vueltas = vueltas
+
+    def is_set(self) -> bool:
+        return self.vueltas <= 0
+
+    def wait(self, _segundos=None) -> None:
+        self.vueltas -= 1
+
+    def set(self) -> None:
+        self.vueltas = 0
+
+
+def test_sincronizar_sigue_si_el_reloj_de_windows_se_atrasa(agente, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(agente, "flush", lambda: llamadas.append("flush"))
+    monkeypatch.setattr(agente, "heartbeat", lambda: llamadas.append("beat"))
+    monkeypatch.setattr(af, "FLUSH_SECONDS", 0)
+    monkeypatch.setattr(af, "HEARTBEAT_SECONDS", 0)
+    pared = iter(range(2_000_000_000, 0, -3600))  # cada lectura, una hora antes
+    monkeypatch.setattr(af.time, "time", lambda: next(pared))
+    agente.detener = DetenerTrasVueltas(3)
+    agente.sincronizar()
+    assert llamadas.count("flush") == 3 and llamadas.count("beat") == 3
+
+
 # ------------------------------------------------------------------ formato (contrato con la web)
 def test_formato_del_evento_e_id_deviceid_start(agente, monkeypatch):
     monkeypatch.setattr(af.socket, "gethostname", lambda: "PC-CONTA")

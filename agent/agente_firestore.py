@@ -1135,11 +1135,15 @@ class Agent:
             pass
 
     def sincronizar(self) -> None:
-        """Hilo aparte: cola, heartbeat y parámetros. Una red lenta (timeouts de 15-20 s) no frena el muestreo."""
-        last_flush = last_beat = 0.0
-        last_params = time.time()  # run() ya los leyó al arrancar
+        """Hilo aparte: cola, heartbeat y parámetros. Una red lenta (timeouts de 15-20 s) no frena el muestreo.
+
+        Los intervalos se miden con el reloj monótono: si el reloj de Windows se atrasa (ajuste
+        manual o de w32time), con time.time() las restas quedaban negativas y no se enviaba nada.
+        """
+        last_flush = last_beat = -math.inf
+        last_params = time.monotonic()  # run() ya los leyó al arrancar
         while not self.detener.is_set():
-            t = time.time()
+            t = time.monotonic()
             try:
                 if self.revisar_ya or t - last_params >= PARAMS_SECONDS:
                     self.revisar_ya = False
