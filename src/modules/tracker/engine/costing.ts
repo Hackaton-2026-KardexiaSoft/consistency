@@ -1,6 +1,8 @@
 // Costeo y margen (RF-COS-01 a 04, RF-COB-01 a 03, RN-05, RN-06, RN-12).
 import type { Client, ClientRate } from '../../../models'
-import type { LevelCost, ProcessKey, TrackerBlock, WorkOrder } from '../types'
+import type { ClientFee, ClientFeeHistory, LevelCost, ProcessKey, TrackerBlock, WorkOrder } from '../types'
+import { addDays, shiftMonth } from './dates'
+import { generateOrders } from './orders'
 
 const OPEN_END = '9999-12-31'
 
@@ -15,20 +17,66 @@ export function levelCostAt(costs: LevelCost[], level: number | undefined, dateK
   return levelCostDocAt(costs, level, dateKey)?.hourlyCost
 }
 
-// RF-ADM-03: vigencias del mismo nivel que no se traslapan.
-export function validateLevelCost(
-  existing: LevelCost[],
-  candidate: { level: number; hourlyCost: number; validFrom: string; validTo: string }
-): string | null {
+export interface LevelCostInput {
+  level: number
+  hourlyCost: number
+  validFrom: string
+  validTo: string // '' = sin fin
+}
+
+function levelCostShapeError(candidate: LevelCostInput): string | null {
   if (!(candidate.level >= 1 && candidate.level <= 6)) return 'El nivel debe estar entre 1 y 6.'
   if (!(candidate.hourlyCost > 0)) return 'El costo por hora debe ser mayor a 0.'
   if (!candidate.validFrom) return 'Indica desde cuándo aplica.'
   if (candidate.validTo && candidate.validTo < candidate.validFrom) return 'La fecha final no puede ser anterior a la inicial.'
+  return null
+}
+
+// Vigencias del mismo nivel que se traslapan con la candidata, de la más antigua a la más reciente.
+function levelCostClashes(existing: LevelCost[], candidate: LevelCostInput): LevelCost[] {
   const end = candidate.validTo || OPEN_END
-  const clash = existing.find(
-    (c) => c.level === candidate.level && candidate.validFrom <= (c.validTo || OPEN_END) && c.validFrom <= end
-  )
-  return clash ? `Se traslapa con la vigencia ${clash.validFrom} → ${clash.validTo || 'sin fin'} del nivel ${clash.level}.` : null
+  return existing
+    .filter((c) => c.level === candidate.level && candidate.validFrom <= (c.validTo || OPEN_END) && c.validFrom <= end)
+    .sort((a, b) => a.validFrom.localeCompare(b.validFrom))
+}
+
+const clashMessage = (c: LevelCost) => `Se traslapa con la vigencia ${c.validFrom} → ${c.validTo || 'sin fin'} del nivel ${c.level}.`
+
+// RF-ADM-03: vigencias del mismo nivel que no se traslapan.
+export function validateLevelCost(existing: LevelCost[], candidate: LevelCostInput): string | null {
+  const shape = levelCostShapeError(candidate)
+  if (shape) return shape
+  const [clash] = levelCostClashes(existing, candidate)
+  return clash ? clashMessage(clash) : null
+}
+
+export interface LevelCostPlan {
+  error: string | null
+  // Vigencia abierta del mismo nivel que se cierra el día anterior a la nueva, en el mismo lote.
+  close: { cost: LevelCost; validTo: string } | null
+  confirm: string // pregunta antes de cerrarla; '' si no hay que cerrar nada
+}
+
+// RF-ADM-03 al agregar una vigencia: para programar un costo futuro, una vigencia nueva sin fecha final
+// cierra la vigencia abierta del mismo nivel que empezó antes, si es su único traslape.
+// Cualquier otro traslape, incluida una vigencia nueva con fecha final, se rechaza.
+export function planLevelCost(existing: LevelCost[], candidate: LevelCostInput): LevelCostPlan {
+  const shape = levelCostShapeError(candidate)
+  if (shape) return { error: shape, close: null, confirm: '' }
+  const clashes = levelCostClashes(existing, candidate)
+  if (!clashes.length) return { error: null, close: null, confirm: '' }
+  const [open] = clashes
+  const closable = clashes.length === 1 && !open.validTo && open.validFrom < candidate.validFrom
+  if (closable && !candidate.validTo) {
+    const validTo = addDays(candidate.validFrom, -1)
+    return {
+      error: null,
+      close: { cost: open, validTo },
+      confirm: `La vigencia actual del nivel ${open.level} (desde ${open.validFrom}) se cerrará el ${validTo}. ¿Continuar?`,
+    }
+  }
+  const hint = closable ? ' Para cerrarla el día anterior, deja vacía la fecha final.' : ''
+  return { error: clashMessage(open) + hint, close: null, confirm: '' }
 }
 
 // RN-06: costo congelado al aprobar. frozenCostId dice qué vigencia de levelCosts se usó:
@@ -59,6 +107,34 @@ export interface ClientMarginRow {
   marginPct: number | null
   missingCostMinutes: number
   missingExtraRate: boolean
+}
+
+type FeeValues = Pick<ClientFee, 'monthlyFee' | 'extraHourlyRate'>
+
+// Iguala y tarifa de extras que rigieron en un mes (YYYY-MM): la primera entrada del historial, ordenado por
+// until, con until >= mes; si no hay, los valores actuales. Sin historial son siempre los actuales.
+export function feeForMonth(fee: FeeValues & Pick<ClientFee, 'history'>, month: string): FeeValues {
+  const past = [...(fee.history ?? [])].sort((a, b) => a.until.localeCompare(b.until)).find((h) => h.until >= month)
+  return past ? { monthlyFee: past.monthlyFee, extraHourlyRate: past.extraHourlyRate } : { monthlyFee: fee.monthlyFee, extraHourlyRate: fee.extraHourlyRate }
+}
+
+// Historial al guardar la iguala: si cambian la iguala o la tarifa de extras, los valores anteriores rigen hasta el
+// mes anterior al del cambio, así los meses cerrados no se recalculan con la iguala nueva (RN-12).
+// Si ya hay una entrada para ese mes (otro cambio en el mismo mes) se conserva: guarda lo que de verdad rigió.
+export function feeHistoryAfterSave(
+  prev: (FeeValues & Pick<ClientFee, 'history'>) | undefined,
+  next: FeeValues,
+  changeMonth: string,
+  changedBy: string,
+  changedAt: number
+): ClientFeeHistory[] {
+  const history = prev?.history ?? []
+  if (!prev) return history
+  const before = { monthlyFee: prev.monthlyFee ?? 0, extraHourlyRate: prev.extraHourlyRate ?? 0 }
+  if (before.monthlyFee === (next.monthlyFee ?? 0) && before.extraHourlyRate === (next.extraHourlyRate ?? 0)) return history
+  const until = shiftMonth(changeMonth, -1)
+  if (history.some((h) => h.until === until)) return history
+  return [...history, { until, ...before, changedAt, changedBy }].sort((a, b) => a.until.localeCompare(b.until))
 }
 
 function extraRate(client: Client | undefined, rates: ClientRate[], dateKey: string): number | undefined {
@@ -105,6 +181,18 @@ export function clientMargins(blocks: TrackerBlock[], clients: Client[], rates: 
   return rows.sort((a, b) => a.margin - b.margin)
 }
 
+// RF-COS-04: faltantes de cada cliente, para no ocultarlos en pantalla ni en los reportes.
+export function marginWarnings(r: ClientMarginRow): string[] {
+  return [r.fee === null ? 'Sin iguala' : '', r.missingCostMinutes ? 'Horas sin costo' : '', r.missingExtraRate ? 'Extras sin tarifa' : ''].filter(Boolean)
+}
+
+// RF-COS-06: las mismas columnas para CSV y Excel.
+export const MARGIN_EXPORT_HEADERS = ['Cliente', 'RFC', 'Iguala', 'Extras', 'Costo', 'Margen', 'Margen %', 'Horas aprobadas', 'Avisos']
+
+export function marginExportRows(rows: ClientMarginRow[], rfcOf: (clientId: string) => string): (string | number | null)[][] {
+  return rows.map((r) => [r.clientName, rfcOf(r.clientId), r.fee, r.extras, r.cost, r.margin, r.marginPct, Math.round((r.minutes / 60) * 100) / 100, marginWarnings(r).join('; ')])
+}
+
 export function processBreakdown(blocks: TrackerBlock[]): { process: ProcessKey; minutes: number; cost: number }[] {
   const acc = new Map<ProcessKey, { minutes: number; cost: number }>()
   for (const b of blocks.filter((x) => x.status === 'APPROVED')) {
@@ -131,10 +219,14 @@ export function orderProgress(orders: WorkOrder[], blocks: TrackerBlock[]): { or
 }
 
 // RF-COB-03: iguala sugerida = costo estándar mensual del paquete × (1 + margen objetivo).
-export function suggestedFee(clientOrders: WorkOrder[], costs: LevelCost[], dateKey: string, targetMargin = 0.35): number | null {
+// El paquete son las obligaciones que las plantillas generan para el cliente en el mes (generateOrders), no las
+// órdenes guardadas: no cuenta órdenes ad hoc ni extras, que se cobran aparte, y sirve para cualquier mes aunque
+// sus órdenes no se hayan generado. Cada obligación se costea con el costo de su nivel vigente en su vencimiento;
+// si falta alguno, no hay sugerencia.
+export function suggestedFee(client: Client, month: string, costs: LevelCost[], targetMargin = 0.35): number | null {
   let total = 0
-  for (const o of clientOrders) {
-    const hourly = levelCostAt(costs, Math.max(1, o.requiredLevel), dateKey)
+  for (const o of generateOrders([client], month)) {
+    const hourly = levelCostAt(costs, Math.max(1, o.requiredLevel), o.dueDate)
     if (hourly === undefined) return null
     total += o.standardHours * hourly
   }

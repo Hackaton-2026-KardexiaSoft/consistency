@@ -8,7 +8,7 @@ import type { LevelCost, TrackerBlock, WorkOrder } from '../types'
 import { PROCESS_LABEL } from '../types'
 import { COL, useClientFees, useLive, withFees } from '../data'
 import { fmtDay, fmtHM, fmtMonth, monthOf, shiftMonth, todayKey } from '../engine/dates'
-import { clientMargins, orderProgress, processBreakdown, suggestedFee } from '../engine/costing'
+import { clientMargins, MARGIN_EXPORT_HEADERS, marginExportRows, orderProgress, processBreakdown, suggestedFee } from '../engine/costing'
 import { ErrorNote, money, Stat, useClients } from '../ui'
 
 type Tab = 'clients' | 'process' | 'orders' | 'extras'
@@ -37,14 +37,16 @@ export default function MarginPage() {
   const ordersQ = useLive<WorkOrder>(COL.orders, allowed ? [] : null, [allowed])
   const costsQ = useLive<LevelCost>(COL.levelCosts, allowed ? [] : null, [allowed])
   const ratesQ = useLive<ClientRate>('clientRates', allowed ? [] : null, [allowed])
-  // PRIV-05: la iguala vive en clientFees, que solo lee la administradora.
+  // PRIV-05: la iguala vive en clientFees, que solo lee la administradora. Se usa la que rigió en el mes elegido.
   const { fees, error: feesError } = useClientFees(allowed)
-  const clients = useMemo(() => withFees(plainClients, fees), [plainClients, fees])
+  const clients = useMemo(() => withFees(plainClients, fees, month), [plainClients, fees, month])
 
   const rows = useMemo(() => clientMargins(blocksQ.items, clients, ratesQ.items), [blocksQ.items, clients, ratesQ.items])
   const monthOrders = useMemo(() => ordersQ.items.filter((o) => o.period.startsWith(month)), [ordersQ.items, month])
   const progress = useMemo(() => orderProgress(monthOrders, blocksQ.items), [monthOrders, blocksQ.items])
   const byProcess = useMemo(() => processBreakdown(blocksQ.items), [blocksQ.items])
+  // RF-COB-03: sale de las plantillas del paquete del cliente en el mes, no de las órdenes guardadas.
+  const suggested = useMemo(() => new Map(clients.map((c) => [c.id, suggestedFee(c, month, costsQ.items)])), [clients, month, costsQ.items])
 
   if (!profile) return null
   if (!allowed) return <div className="module-page"><h1>Margen por cliente</h1><p>Solo la administradora ve costos y márgenes (RN-13).</p></div>
@@ -57,42 +59,24 @@ export default function MarginPage() {
   const noFee = rows.filter((r) => r.fee === null && r.minutes > 0)
   const missingCost = rows.reduce((s, r) => s + r.missingCostMinutes, 0)
   const extras = approved.filter((b) => b.isExtra)
+  // Planeado vs real: órdenes asignadas o con horas, de mayor a menor desviación.
+  const planned = progress.filter((p) => p.realHours > 0 || p.order.status !== 'GENERATED').sort((a, b) => (b.deviationPct ?? -999) - (a.deviationPct ?? -999))
 
-  const exportCsv = () =>
-    download(
-      `margen-${month}.csv`,
-      csv([
-        ['Cliente', 'RFC', 'Iguala', 'Extras', 'Costo', 'Margen', 'Margen %', 'Horas aprobadas', 'Avisos'],
-        ...rows.map((r) => [
-          r.clientName,
-          byId.get(r.clientId)?.rfc ?? '',
-          r.fee,
-          r.extras,
-          r.cost,
-          r.margin,
-          r.marginPct,
-          (r.minutes / 60).toFixed(2),
-          [r.fee === null ? 'Sin iguala' : '', r.missingCostMinutes ? 'Horas sin costo' : '', r.missingExtraRate ? 'Extras sin tarifa' : ''].filter(Boolean).join('; '),
-        ]),
-      ])
-    )
+  // CSV y Excel con las mismas columnas, incluidos RFC y avisos (marginExportRows).
+  const exportRows = () => marginExportRows(rows, (id) => byId.get(id)?.rfc ?? '')
+
+  const exportCsv = () => download(`margen-${month}.csv`, csv([MARGIN_EXPORT_HEADERS, ...exportRows()]))
 
   const exportExcel = async () => {
     const ExcelJS = (await import('exceljs')).default
     const wb = new ExcelJS.Workbook()
     const ws = wb.addWorksheet(`Margen ${month}`)
-    ws.columns = [
-      { header: 'Cliente', key: 'c', width: 36 },
-      { header: 'Iguala', key: 'f', width: 14 },
-      { header: 'Extras', key: 'e', width: 14 },
-      { header: 'Costo', key: 'k', width: 14 },
-      { header: 'Margen', key: 'm', width: 14 },
-      { header: 'Margen %', key: 'p', width: 10 },
-      { header: 'Horas', key: 'h', width: 10 },
-    ]
-    rows.forEach((r) => ws.addRow({ c: r.clientName, f: r.fee ?? 0, e: r.extras, k: r.cost, m: r.margin, p: r.marginPct, h: Math.round((r.minutes / 60) * 100) / 100 }))
+    const widths = [36, 16, 14, 14, 14, 14, 10, 12, 40]
+    ws.columns = MARGIN_EXPORT_HEADERS.map((header, i) => ({ header, width: widths[i] }))
+    exportRows().forEach((r) => ws.addRow(r))
     ws.getRow(1).font = { bold: true }
-    ;['f', 'e', 'k', 'm'].forEach((k) => (ws.getColumn(k).numFmt = '"$"#,##0.00'))
+    ;[3, 4, 5, 6].forEach((c) => (ws.getColumn(c).numFmt = '"$"#,##0.00'))
+    ws.getColumn(8).numFmt = '0.00'
     const buf = await wb.xlsx.writeBuffer()
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
@@ -243,11 +227,7 @@ export default function MarginPage() {
           </thead>
           <tbody>
             {rows.map((r) => {
-              const sug = suggestedFee(
-                ordersQ.items.filter((o) => o.clientId === r.clientId && o.period.startsWith(month)),
-                costsQ.items,
-                `${month}-01`
-              )
+              const sug = suggested.get(r.clientId) ?? null
               return (
                 <tr key={r.clientId}>
                   <td>
@@ -263,7 +243,7 @@ export default function MarginPage() {
                   <td className={`num ${r.margin < 0 ? 'tt-neg' : 'tt-pos'}`}>{money(r.margin)}</td>
                   <td className="num">{r.marginPct === null ? '—' : `${r.marginPct}%`}</td>
                   <td className="num">{fmtHM(r.minutes)}</td>
-                  <td className="num" title="Costo estándar del paquete × (1 + 35%) (RF-COB-03)">
+                  <td className="num" title="Costo estándar de las obligaciones del paquete en el mes × (1 + 35%) (RF-COB-03). No incluye órdenes ad hoc ni extras.">
                     {sug === null ? '—' : <span className={r.fee !== null && sug > r.fee ? 'tt-neg' : ''}>{money(sug)}</span>}
                   </td>
                   <td>
@@ -325,19 +305,25 @@ export default function MarginPage() {
             </tr>
           </thead>
           <tbody>
-            {progress
-              .filter((p) => p.realHours > 0 || p.order.status !== 'GENERATED')
-              .sort((a, b) => (b.deviationPct ?? -999) - (a.deviationPct ?? -999))
-              .map(({ order, realHours, deviationPct }) => (
-                <tr key={order.id}>
-                  <td>{order.name}</td>
-                  <td>{byId.get(order.clientId)?.name}</td>
-                  <td>{users.find((u) => u.id === order.assignedUserId)?.name ?? '—'}</td>
-                  <td className="num">{order.standardHours} h</td>
-                  <td className="num">{realHours} h</td>
-                  <td className={`num ${deviationPct !== null && deviationPct > 0 ? 'tt-neg' : ''}`}>{deviationPct === null ? '—' : `${deviationPct > 0 ? '+' : ''}${deviationPct}%`}</td>
-                </tr>
-              ))}
+            {planned.map(({ order, realHours, deviationPct }) => (
+              <tr key={order.id}>
+                <td>{order.name}</td>
+                <td>{byId.get(order.clientId)?.name}</td>
+                <td>{users.find((u) => u.id === order.assignedUserId)?.name ?? '—'}</td>
+                <td className="num">{order.standardHours} h</td>
+                <td className="num">{realHours} h</td>
+                <td className={`num ${deviationPct !== null && deviationPct > 0 ? 'tt-neg' : ''}`}>{deviationPct === null ? '—' : `${deviationPct > 0 ? '+' : ''}${deviationPct}%`}</td>
+              </tr>
+            ))}
+            {!planned.length && (
+              <tr>
+                <td colSpan={6} className="muted">
+                  {monthOrders.length
+                    ? `Ninguna orden de ${fmtMonth(month)} está asignada ni tiene horas confirmadas o aprobadas.`
+                    : `No hay órdenes en ${fmtMonth(month)}. Se generan en Planeación con «Generar órdenes».`}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       )}

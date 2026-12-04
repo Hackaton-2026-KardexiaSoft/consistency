@@ -342,6 +342,16 @@ export interface ClientFee {
   annualAdjustment: string // YYYY-MM-DD o ''
   updatedAt: number
   updatedBy: string
+  history?: ClientFeeHistory[] // valores anteriores, para no recalcular meses cerrados (RN-12)
+}
+
+// Iguala y tarifa de extras que rigieron hasta el mes until (inclusive).
+export interface ClientFeeHistory {
+  until: string // YYYY-MM
+  monthlyFee: number
+  extraHourlyRate: number
+  changedAt: number
+  changedBy: string
 }
 
 // ===== Campos del usuario que usa el tracker =====

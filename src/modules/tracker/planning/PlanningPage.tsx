@@ -1,18 +1,28 @@
 // CU-08 Planear y asignar órdenes + CU-09 Generar órdenes del periodo (RF-PLA-01 a 08, HU-30, HU-31).
 import React, { useMemo, useState } from 'react'
-import { doc } from 'firebase/firestore'
+import { collection, doc, getDocsFromServer, query } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import { useAuth } from '../../../hooks/useAuth'
 import { useUsers } from '../../users/useUsers'
+import type { AppUser } from '../../../models'
 import type { TrackerBlock, WorkOrder } from '../types'
 import { ORDER_STATUS_LABEL, PROCESS_LABEL, type OrderStatus, type ProcessKey } from '../types'
 import { audit, COL, commitInChunks, ordersService, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { where } from 'firebase/firestore'
 import { addDays, fmtDay, fmtHM, fmtMonth, fmtWeek, lastDayOfMonth, monthOf, parseDateKey, shiftMonth, todayKey, weekKeyOf } from '../engine/dates'
+import { chunkByPerson } from '../engine/batches'
 import { canAssign, generateOrders, OBLIGATION_TEMPLATES, orderSemaphore, weeklyWorkload } from '../engine/orders'
 import { ClientSelect, ErrorNote, Modal, ProcessSelect, Stat, useClients } from '../ui'
 
 type Tab = 'orders' | 'agenda' | 'load'
+
+// Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
+// Las validaciones son Error con mensaje en español: solo se muestran en pantalla.
+const unexpected = (e: unknown) => !(e instanceof Error) || e.name !== 'Error' || 'code' in e
+
+// RN-11: aviso cuando el responsable no tiene el nivel que pide la orden.
+const levelError = (u: Pick<AppUser, 'name' | 'level'> | undefined, requiredLevel: number) =>
+  `${u?.name} es nivel ${u?.level ?? 1}; esta orden requiere nivel ${requiredLevel} (RN-11).`
 
 export default function PlanningPage() {
   const { profile } = useAuth()
@@ -53,23 +63,30 @@ export default function PlanningPage() {
     try {
       await fn()
     } catch (e) {
-      console.error(e)
-      setError((e as Error).message)
+      if (unexpected(e)) console.error(e)
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
   }
 
+  // Las órdenes que ya existen se leen del servidor, no de la lista en pantalla (que puede no haber cargado):
+  // solo se crean las que faltan y nunca se reemplaza una orden con su asignación, estado u horas (RN-09).
   const generate = () =>
     wrap(async () => {
-      const existing = new Set(ordersQ.items.map((o) => o.id))
+      const periods = [month, `${month}-Q1`, `${month}-Q2`]
+      const snap = await getDocsFromServer(query(collection(db, COL.orders), where('period', 'in', periods)))
+      const existing = new Set(snap.docs.map((d) => d.id))
       const fresh = generateOrders(clients, month, users).filter((o) => !existing.has(o.id))
-      await commitInChunks(
-        fresh.map((o) => (b) => {
-          const { id, ...data } = o
-          b.set(doc(db, COL.orders, id), data)
-        })
-      )
+      // Cada orden asignada hace que las reglas lean a la persona (RN-11): lotes con pocas personas (chunkByPerson).
+      for (const chunk of chunkByPerson(fresh, (o) => o.assignedUserId)) {
+        await commitInChunks(
+          chunk.map((o) => (b) => {
+            const { id, ...data } = o
+            b.set(doc(db, COL.orders, id), data)
+          })
+        )
+      }
       await audit(profile, 'ordenes', month, 'generar', null, { nuevas: fresh.length })
       setMsg(fresh.length ? `Se generaron ${fresh.length} órdenes de ${fmtMonth(month)}. Las que ya existían no se duplicaron (RN-09).` : `Las órdenes de ${fmtMonth(month)} ya estaban generadas.`)
     })
@@ -77,7 +94,7 @@ export default function PlanningPage() {
   const assign = (o: WorkOrder, userId: string) =>
     wrap(async () => {
       const u = userById.get(userId)
-      if (userId && !canAssign(u, o)) throw new Error(`${u?.name} es nivel ${u?.level ?? 1}; esta orden requiere nivel ${o.requiredLevel} (RN-11).`)
+      if (userId && !canAssign(u, o)) throw new Error(levelError(u, o.requiredLevel))
       const status: OrderStatus = userId ? (o.status === 'GENERATED' ? 'ASSIGNED' : o.status) : 'GENERATED'
       await ordersService.update(o.id, { assignedUserId: userId, status, updatedAt: Date.now() })
       await audit(profile, 'orden', o.id, 'asignar', { assignedUserId: o.assignedUserId }, { assignedUserId: userId })
@@ -95,6 +112,8 @@ export default function PlanningPage() {
       await ordersService.update(o.id, { standardHours: hours, updatedAt: Date.now() })
     })
 
+  // Generar espera a las órdenes, los clientes y el equipo: sin ellos no se sabe qué falta ni a quién asignar (RN-11).
+  const loadingData = ordersQ.loading || !clients.length || !users.length
   const overdue = monthOrders.filter((o) => o.status !== 'DONE' && o.dueDate < today)
   const red = monthOrders.filter((o) => o.status !== 'DONE' && o.dueDate >= today && orderSemaphore(o.dueDate, today) === 'red')
   const unassigned = monthOrders.filter((o) => !o.assignedUserId)
@@ -144,7 +163,12 @@ export default function PlanningPage() {
             <button className="btn btn-ghost btn-sm" onClick={() => setAdHoc(true)}>
               + Orden ad hoc
             </button>
-            <button className="btn btn-sm" disabled={busy} onClick={generate}>
+            <button
+              className="btn btn-sm"
+              disabled={busy || loadingData}
+              title={loadingData ? 'Espera a que carguen las órdenes, los clientes y el equipo.' : undefined}
+              onClick={generate}
+            >
               Generar órdenes de {fmtMonth(month)}
             </button>
           </div>
@@ -307,6 +331,7 @@ export default function PlanningPage() {
             const id = `${o.clientId}_ADHOC_${Date.now()}`
             await commitInChunks([(b) => b.set(doc(db, COL.orders, id), o)])
             await audit(profile, 'orden', id, 'crear ad hoc', null, o)
+            setError('')
             setMsg('Orden creada.')
           }}
         />
@@ -377,12 +402,17 @@ function AdHocModal({
   const [assignedUserId, setAssigned] = useState('')
   const [isExtra, setIsExtra] = useState(false)
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const required = Number(level)
   const save = async () => {
     setError('')
+    setSaving(true)
     try {
       if (!clientId || !name.trim()) throw new Error('Cliente y nombre son obligatorios.')
+      if (!dueDate) throw new Error('Indica cuándo vence la orden.')
+      if (!(Number(hours) > 0)) throw new Error('Las horas estándar deben ser mayores a 0.')
       const u = staff.find((s) => s.id === assignedUserId)
-      if (u && !canAssign(u, { requiredLevel: Number(level) })) throw new Error(`${u.name} no tiene el nivel requerido.`)
+      if (u && !canAssign(u, { requiredLevel: required })) throw new Error(levelError(u, required))
       await onSave({
         clientId,
         templateKey: 'ADHOC',
@@ -391,7 +421,7 @@ function AdHocModal({
         period: dueDate.slice(0, 7),
         dueDate,
         assignedUserId,
-        requiredLevel: Number(level),
+        requiredLevel: required,
         standardHours: Number(hours),
         status: assignedUserId ? 'ASSIGNED' : 'GENERATED',
         isExtra,
@@ -400,7 +430,9 @@ function AdHocModal({
       })
       onClose()
     } catch (e) {
-      setError((e as Error).message)
+      if (unexpected(e)) console.error(e)
+      setError(e instanceof Error ? e.message : String(e))
+      setSaving(false)
     }
   }
   return (
@@ -443,8 +475,8 @@ function AdHocModal({
           <select value={assignedUserId} onChange={(e) => setAssigned(e.target.value)}>
             <option value="">— Sin asignar —</option>
             {staff.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name} (N{u.level ?? 1})
+              <option key={u.id} value={u.id} disabled={!canAssign(u, { requiredLevel: required })}>
+                {u.name} (N{u.level ?? 1}){!canAssign(u, { requiredLevel: required }) ? ' · nivel insuficiente' : ''}
               </option>
             ))}
           </select>
@@ -455,7 +487,7 @@ function AdHocModal({
       </div>
       {error && <p className="overdue">{error}</p>}
       <div className="modal-actions">
-        <button className="btn" onClick={save}>
+        <button className="btn" disabled={saving} onClick={save}>
           Crear
         </button>
         <button className="btn btn-ghost" onClick={onClose}>

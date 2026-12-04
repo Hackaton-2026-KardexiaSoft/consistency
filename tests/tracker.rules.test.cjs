@@ -6,7 +6,7 @@ const fs = require('node:fs')
 
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing')
 
-const { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, where, writeBatch } = require('firebase/firestore')
+const { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, deleteField, runTransaction, where, writeBatch } = require('firebase/firestore')
 
 const projectId = 'demo-tracker-rules'
 let env
@@ -553,6 +553,22 @@ test('Costos, reglas, órdenes y parámetros', async (t) => {
     await assertFails(getDocs(collection(as('sup1'), 'clientFees')))
     await assertFails(setDoc(doc(as('sup1'), 'clientFees', 'c1'), { ...fee, monthlyFee: 1 }))
   })
+  await t.test('la iguala se guarda con su historial en una transacción, como saveClientFee (RN-12)', async () => {
+    // Lee la iguala y el cliente, guarda la iguala con la anterior en history y quita los campos de iguala del cliente.
+    const save = (uid) => {
+      const db = as(uid)
+      return runTransaction(db, async (tx) => {
+        const feeRef = doc(db, 'clientFees', 'c1')
+        const prev = (await tx.get(feeRef)).data()
+        await tx.get(doc(db, 'clients', 'c1'))
+        const history = [{ until: '2026-11', monthlyFee: prev.monthlyFee, extraHourlyRate: prev.extraHourlyRate, changedAt: Date.now(), changedBy: uid }]
+        tx.set(feeRef, { ...prev, monthlyFee: 7000, updatedAt: Date.now(), updatedBy: uid, history })
+        tx.update(doc(db, 'clients', 'c1'), { monthlyFee: deleteField(), feePackage: deleteField(), extraHourlyRate: deleteField(), annualAdjustment: deleteField() })
+      })
+    }
+    await assertFails(save('sup1'))
+    await assertSucceeds(save('admin'))
+  })
   await t.test('las órdenes se asignan a quien tiene el nivel requerido (RN-11)', async () => {
     const db = as('sup1')
     await assertSucceeds(getDoc(doc(as('op1'), 'workOrders', 'o1')))
@@ -566,6 +582,63 @@ test('Costos, reglas, órdenes y parámetros', async (t) => {
     await assertFails(setDoc(doc(db, 'workOrders', 'o-adhoc-2'), order({ templateKey: 'ADHOC', assignedUserId: 'op3', requiredLevel: 3 })))
     await assertFails(deleteDoc(doc(db, 'workOrders', 'o-adhoc')))
     await assertSucceeds(deleteDoc(doc(as('admin'), 'workOrders', 'o-adhoc')))
+  })
+  await t.test('la administradora también respeta RN-11 al crear y al reasignar; sin asignar siempre puede', async () => {
+    const db = as('admin')
+    await assertSucceeds(setDoc(doc(db, 'workOrders', 'o-n3'), order({ templateKey: 'PRIMA_RT', name: 'Prima de riesgo de trabajo', assignedUserId: '', requiredLevel: 3, status: 'GENERATED' })))
+    await assertFails(setDoc(doc(db, 'workOrders', 'o-n2-op3'), order({ assignedUserId: 'op3' })))
+    await assertFails(setDoc(doc(db, 'workOrders', 'o-n2-fantasma'), order({ assignedUserId: 'fantasma' })))
+    await assertSucceeds(setDoc(doc(db, 'workOrders', 'o-n2'), order()))
+    // Asignar, reasignar o cambiar el nivel requerido: quien queda asignado debe tener el nivel.
+    await assertFails(updateDoc(doc(db, 'workOrders', 'o-n3'), { assignedUserId: 'op1', status: 'ASSIGNED' }))
+    await assertFails(updateDoc(doc(db, 'workOrders', 'o-n2'), { assignedUserId: 'op3' }))
+    await assertFails(updateDoc(doc(db, 'workOrders', 'o-n2'), { requiredLevel: 3 }))
+    await assertSucceeds(updateDoc(doc(db, 'workOrders', 'o-n3'), { requiredLevel: 2, assignedUserId: 'op1', status: 'ASSIGNED' }))
+    await assertSucceeds(updateDoc(doc(db, 'workOrders', 'o-n2'), { requiredLevel: 1, assignedUserId: 'op3' }))
+    await assertSucceeds(updateDoc(doc(db, 'workOrders', 'o-n2'), { assignedUserId: '', status: 'GENERATED' }))
+    // El nivel requerido solo lo cambia la administradora.
+    await assertFails(updateDoc(doc(as('sup1'), 'workOrders', 'o-n2'), { requiredLevel: 2 }))
+  })
+  await t.test('una orden ya asignada cambia de estado u horas aunque su contador ya no tenga el nivel', async () => {
+    // Por ejemplo, si después le bajaron el nivel: RN-11 se revisa al asignar, no en cada cambio.
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'workOrders', 'o-previa'), order({ assignedUserId: 'op3' })))
+    await assertSucceeds(updateDoc(doc(as('admin'), 'workOrders', 'o-previa'), { status: 'IN_PROGRESS', standardHours: 2 }))
+    await assertSucceeds(updateDoc(doc(as('sup1'), 'workOrders', 'o-previa'), { status: 'DONE' }))
+    await assertFails(updateDoc(doc(as('admin'), 'workOrders', 'o-previa'), { requiredLevel: 3 }))
+    await assertSucceeds(updateDoc(doc(as('admin'), 'workOrders', 'o-previa'), { assignedUserId: '' }))
+  })
+  await t.test('generar: un lote con una orden que no cumple RN-11 se rechaza completo', async () => {
+    const db = as('admin')
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'workOrders', 'c1_IVA_2027-01'), order({ period: '2027-01', dueDate: '2027-01-17' }))
+    batch.set(doc(db, 'workOrders', 'c1_ISR_PROV_2027-01'), order({ templateKey: 'ISR_PROV', period: '2027-01', dueDate: '2027-01-17', assignedUserId: 'op3' }))
+    await assertFails(batch.commit())
+    await env.withSecurityRulesDisabled(async (c) => {
+      if ((await getDoc(doc(c.firestore(), 'workOrders', 'c1_IVA_2027-01'))).exists()) throw new Error('El lote rechazado no debe escribir ninguna orden.')
+    })
+  })
+  await t.test('generar: un lote con órdenes de 15 personas cabe en las reglas; con 20 se pasa del límite de lecturas', async () => {
+    // Cada orden asignada lee a su persona (RN-11) y un lote admite 20 lecturas de documentos distintos:
+    // por eso chunkByPerson (engine/batches.ts) arma lotes de hasta 15 personas.
+    const people = Array.from({ length: 20 }, (_, i) => `lote-${i}`)
+    await env.withSecurityRulesDisabled(async (c) => {
+      const db = c.firestore()
+      for (const id of people) await setDoc(doc(db, 'users', id), { role: 'OPERATOR', active: true, name: id, level: 2, email: `${id}@demo.test`, createdAt: 0 })
+    })
+    const batchOf = (n) => {
+      const db = as('admin')
+      const batch = writeBatch(db)
+      people.slice(0, n).forEach((p, i) => batch.set(doc(db, 'workOrders', `lote-${n}-${i}`), order({ period: '2027-01', assignedUserId: p })))
+      batch.set(doc(db, 'workOrders', `lote-${n}-libre`), order({ period: '2027-01', assignedUserId: '', requiredLevel: 4, status: 'GENERATED' }))
+      return batch.commit()
+    }
+    await assertSucceeds(batchOf(15))
+    await assertFails(batchOf(20))
+  })
+  await t.test('generar lee las órdenes que ya existen en el mes, por periodo (RN-09)', async () => {
+    const periods = where('period', 'in', ['2026-12', '2026-12-Q1', '2026-12-Q2'])
+    await assertSucceeds(getDocs(query(collection(as('admin'), 'workOrders'), periods)))
+    await assertSucceeds(getDocs(query(collection(as('sup1'), 'workOrders'), periods)))
   })
   await t.test('los parámetros los cambia solo la administradora', async () => {
     await assertSucceeds(getDoc(doc(as('op1'), 'trackerSettings', 'params')))
