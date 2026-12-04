@@ -1768,6 +1768,30 @@ def test_receptor_marca_las_pestanas_de_incognito_sin_guardar_su_url(monkeypatch
         servidor.server_close()
 
 
+def test_receptor_asocia_un_titulo_de_pestana_largo_con_su_ventana(monkeypatch, pestanas):
+    """Con el título recortado a 1000, una ventana leída completa no coincidía con su pestaña."""
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    monkeypatch.setattr(af, "url_actual", "")
+    servidor = af.abrir_receptor()
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    origen = {"Origin": "chrome-extension://abcdef"}
+    try:
+        url = f"http://127.0.0.1:{puerto}"
+        titulo = ("Declaración anual 2026 " + "x" * 1500)[:1500]
+        cuerpo = {"url": "https://sat.gob.mx/declaracion", "title": titulo}
+        r = requests.post(url, data=json.dumps(cuerpo), headers=origen, timeout=10)
+        assert r.status_code == 204
+        assert pestanas.url_para(titulo + " - Brave") == "https://sat.gob.mx/declaracion"  # título completo
+        assert pestanas.url_para((titulo + " - Brave")[:511]) == "https://sat.gob.mx/declaracion"  # GetWindowText
+        cuerpo = {"url": "https://a.mx/", "title": "y" * (af.MAX_TITULO_PESTANA + 10)}
+        r = requests.post(url, data=json.dumps(cuerpo), headers=origen, timeout=10)
+        assert r.status_code == 204 and len(pestanas.reportes[-1][0]) == af.MAX_TITULO_PESTANA
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
 def test_receptor_rechaza_sin_cortar_la_conexion(monkeypatch):
     """Responder 403 sin leer el cuerpo hacía que Windows cortara la conexión (error 10053)."""
     puerto = puerto_libre()

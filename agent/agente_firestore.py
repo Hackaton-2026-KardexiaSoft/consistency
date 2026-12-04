@@ -837,6 +837,7 @@ class Queue:
 # ---------------------------------------------------------------- sensores (del agente original)
 url_actual = ""  # extensión 1.1 (manda la URL sin el título de la pestaña): vale para cualquier ventana
 MAX_CUERPO = 16 * 1024  # la extensión manda {"url": ..., "title": ...}; nada legítimo pesa más
+MAX_TITULO_PESTANA = 4096  # Chromium no permite títulos de pestaña más largos
 
 
 class Pestanas:
@@ -1133,7 +1134,7 @@ class Receptor(BaseHTTPRequestHandler):
                         url_actual = limpiar_url(url)  # extensión 1.1
                 else:
                     # PRIV-10: de una pestaña de incógnito solo se guarda el título, para reconocer su ventana.
-                    pestanas.reportar(titulo[:1000], "" if privada else limpiar_url(url), privada)
+                    pestanas.reportar(titulo[:MAX_TITULO_PESTANA], "" if privada else limpiar_url(url), privada)
                 self.send_response(204)
             except (ValueError, KeyError, TypeError):
                 self.send_response(400)
