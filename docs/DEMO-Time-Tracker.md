@@ -9,7 +9,7 @@ Todo el tracker vive en `src/modules/tracker/` y usa Firebase (Auth + Firestore)
 |---|---|---|
 | Contador | `OPERATOR` | **Mi bandeja del día** (`/operator/inbox`) |
 | Coordinador | `SUPERVISOR` | Bandeja, **Aprobación semanal**, **Planeación y carga**, **Monitor en vivo** |
-| Administradora | `ADMIN` / `SUPERUSER` | Todo lo anterior + **Margen por cliente** y **Configuración del tracker** |
+| Administradora | `ADMIN` / `SUPERUSER` | Todo lo anterior + **Margen por cliente**, **Configuración del tracker** y **Sincronizar con el proveedor** |
 
 Flujo del ERS que cubre la demo: captura → clasificación y englobe → bandeja diaria (con motivo de inactividad) → aprobación semanal → margen por cliente.
 
@@ -38,7 +38,9 @@ La app abre en http://localhost:5173. La configuración de Firebase va en `.env`
 
 2. **Usuarios.** Cada persona necesita su perfil en `users/{uid}` con `role` y `active: true` (lo crea el alta de usuarios de la plataforma).
 
-3. **Datos de prueba** (entra como administradora → *Configuración del tracker*):
+3. **Catálogos del proveedor (opcional, RF-ADM-07).** Con el simulador corriendo (`npm run provider:mock`, en http://127.0.0.1:4010/v1), entra como administradora → *Sincronizar con el proveedor*: revisa la vista previa de **Clientes** y aplica, luego **Colaboradores** (actualiza nombre, teléfono, puesto, nivel y horas; no crea cuentas). Hazlo antes del paso 4, que solo llena lo vacío. Detalle en `provider-mock/README.md`.
+
+4. **Datos de prueba** (entra como administradora → *Configuración del tracker*):
    - **1. Completar datos de prueba**: llena solo lo vacío. RFC, alias, rutas, tipo de contribuyente y contador de cartera en clientes; iguala en `clientFees` (solo administración); nivel, coordinador y horas en colaboradores; costos por nivel y exclusiones de ejemplo.
    - Revisa después en *Colaboradores* el coordinador de cada contador: decide quién ve sus datos (sección 7).
    - **2. Simular mes aprobado**: elige el mes anterior. Crea bloques ya aprobados para que el margen tenga contenido (un cliente sale con margen negativo y otro sin iguala).
@@ -63,8 +65,9 @@ La app abre en http://localhost:5173. La configuración de Firebase va en `.env`
 1. Mes simulado: margen por cliente de menor a mayor, cliente con margen negativo, cliente sin iguala e iguala sugerida.
 2. Mes actual: solo aparecen las horas que el coordinador aprobó.
 3. Pestañas por servicio, planeado contra real y extras por cobrar; exportar a Excel o CSV y el reporte de evidencia por cliente.
-4. *Monitor en vivo*: los equipos con agente y su última sincronización (solo metadatos de ventana, sin capturas).
+4. *Monitor en vivo*: los equipos con agente, su última sincronización y los eventos que esperan en la cola de la PC (solo metadatos de ventana, sin capturas).
 5. Privacidad (RNF-10): en *Configuración del tracker* la tarjeta de retención muestra que los eventos crudos se borran a los 90 días y que los bloques aprobados se conservan.
+6. *Sincronizar con el proveedor* → **Horas aprobadas**: elige el mes simulado, revisa la vista previa y envía; el acuse del proveedor queda en la bitácora. Si reenvías, todo sale como duplicado.
 
 ## 5. Ensayo local con emuladores (sin tocar producción)
 
