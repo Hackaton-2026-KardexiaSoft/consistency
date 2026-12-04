@@ -1052,8 +1052,34 @@ def main() -> None:
         "--configurar", action="store_true", help="aceptar el aviso e iniciar sesión si hace falta; termina sin capturar"
     )
     parser.add_argument("--logout", action="store_true", help="olvidar la sesión guardada")
+    parser.add_argument("--pausar", action="store_true", help="esperar Enter antes de cerrar (acceso directo con consola)")
     args = parser.parse_args()
+    if not args.pausar:
+        ejecutar(args)
+        return
+    # El acceso «Time Tracker - iniciar sesión» abre una consola que se cierra al terminar: que se alcance a leer.
+    codigo = 0
+    try:
+        ejecutar(args)
+    except SystemExit as e:
+        if isinstance(e.code, str):
+            print(e.code)
+            codigo = 1
+        else:
+            codigo = e.code or 0
+    except Exception:  # noqa: BLE001
+        import traceback
 
+        traceback.print_exc()
+        codigo = 1
+    try:
+        input("\nPresiona Enter para cerrar esta ventana...")
+    except (EOFError, KeyboardInterrupt):
+        pass
+    sys.exit(codigo)
+
+
+def ejecutar(args: argparse.Namespace) -> None:
     preparar_salida()
     cfg = load_config()
     if args.logout:
@@ -1104,10 +1130,13 @@ def main() -> None:
             salir_con_aviso("Tu usuario del Time Tracker no existe o está inactivo: no se captura nada (RF-CAP-08).")
 
     if args.configurar:
-        print(
-            f"Listo: sesión de {cfg.get('email') or session.uid} guardada. El agente la usa al arrancar; "
-            "si ya está corriendo, la toma en menos de un minuto."
-        )
+        libre = abrir_receptor()
+        if libre is None:
+            siguiente = "El agente que ya está corriendo la toma en menos de un minuto."
+        else:
+            libre.server_close()
+            siguiente = "El agente arranca solo al entrar a Windows (o ábrelo con «Time Tracker - agente» del menú Inicio)."
+        print(f"Listo: sesión de {cfg.get('email') or session.uid} guardada. {siguiente}")
         return
 
     servidor = abrir_receptor()
