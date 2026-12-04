@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest'
+import type { Client } from '../../../models'
 import type { LevelCost } from '../types'
-import { planLevelCost, validateLevelCost } from './costing'
+import { planLevelCost, suggestedFee, validateLevelCost } from './costing'
+
+const client = (id: string, extra: Partial<Client> = {}): Client => ({
+  id,
+  name: `Cliente ${id}`,
+  type: 'PHYSICAL_PERSON',
+  status: 'ACTIVE',
+  email: '',
+  phone: '',
+  createdAt: 0,
+  ...extra,
+})
 
 const lc = (id: string, level: number, hourlyCost: number, validFrom: string, validTo = ''): LevelCost => ({
   id,
@@ -65,5 +77,38 @@ describe('vigencias del costo por nivel (RF-ADM-03)', () => {
   it('validateLevelCost sigue rechazando cualquier traslape', () => {
     expect(validateLevelCost(costs, { level: 6, hourlyCost: 800, validFrom: '2027-01-01', validTo: '' })).toMatch(/traslapa/)
     expect(validateLevelCost(costs, { level: 4, hourlyCost: 420, validFrom: '2027-01-01', validTo: '' })).toBeNull()
+  })
+})
+
+describe('iguala sugerida (RF-COB-03)', () => {
+  const costs = [lc('n1', 1, 180, '2025-01-01'), lc('n2', 2, 240, '2025-01-01'), lc('n3', 3, 320, '2025-01-01')]
+  // Persona física con actividad empresarial: ISR 2 h N2, IVA 1.5 h N2, DIOT 1 h N1, balanza 1 h N2 y contabilidad 6 h N1.
+  const hector = client('hector', { taxpayerTypes: ['PF_AE'] })
+
+  it('costea solo las obligaciones del paquete en el mes, sin órdenes ad hoc ni extras', () => {
+    // 4.5 h × 240 + 7 h × 180 = 2,340 × 1.35
+    expect(suggestedFee(hector, '2026-12', costs)).toBe(3159)
+    expect(suggestedFee(hector, '2026-12', costs, 0.5)).toBe(3510)
+  })
+
+  it('sirve para un mes sin órdenes generadas, como el mes simulado', () => {
+    expect(suggestedFee(hector, '2026-11', costs)).toBe(3159)
+  })
+
+  it('suma las obligaciones anuales en su mes', () => {
+    // Abril: declaración anual de la persona física, 4 h N3.
+    expect(suggestedFee(hector, '2027-04', costs)).toBe(4887)
+    expect(suggestedFee(hector, '2027-04', costs.filter((c) => c.level !== 3))).toBeNull()
+  })
+
+  it('usa el costo del nivel vigente en el vencimiento de cada obligación', () => {
+    const changing = [lc('n1', 1, 180, '2025-01-01'), lc('n2a', 2, 240, '2025-01-01', '2026-12-10'), lc('n2b', 2, 280, '2026-12-11')]
+    // Balanza (vence el 3) a 240; ISR e IVA (vencen el 17) a 280: 240 + 560 + 420 + 180 + 1,080 = 2,480 × 1.35
+    expect(suggestedFee(hector, '2026-12', changing)).toBe(3348)
+  })
+
+  it('sin costo para algún nivel o sin paquete no hay sugerencia', () => {
+    expect(suggestedFee(hector, '2026-12', costs.filter((c) => c.level !== 1))).toBeNull()
+    expect(suggestedFee(client('baja', { taxpayerTypes: ['PF_AE'], status: 'INACTIVE' }), '2026-12', costs)).toBeNull()
   })
 })

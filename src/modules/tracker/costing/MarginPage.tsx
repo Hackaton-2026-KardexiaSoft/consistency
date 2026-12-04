@@ -45,6 +45,8 @@ export default function MarginPage() {
   const monthOrders = useMemo(() => ordersQ.items.filter((o) => o.period.startsWith(month)), [ordersQ.items, month])
   const progress = useMemo(() => orderProgress(monthOrders, blocksQ.items), [monthOrders, blocksQ.items])
   const byProcess = useMemo(() => processBreakdown(blocksQ.items), [blocksQ.items])
+  // RF-COB-03: sale de las plantillas del paquete del cliente en el mes, no de las órdenes guardadas.
+  const suggested = useMemo(() => new Map(clients.map((c) => [c.id, suggestedFee(c, month, costsQ.items)])), [clients, month, costsQ.items])
 
   if (!profile) return null
   if (!allowed) return <div className="module-page"><h1>Margen por cliente</h1><p>Solo la administradora ve costos y márgenes (RN-13).</p></div>
@@ -243,11 +245,7 @@ export default function MarginPage() {
           </thead>
           <tbody>
             {rows.map((r) => {
-              const sug = suggestedFee(
-                ordersQ.items.filter((o) => o.clientId === r.clientId && o.period.startsWith(month)),
-                costsQ.items,
-                `${month}-01`
-              )
+              const sug = suggested.get(r.clientId) ?? null
               return (
                 <tr key={r.clientId}>
                   <td>
@@ -263,7 +261,7 @@ export default function MarginPage() {
                   <td className={`num ${r.margin < 0 ? 'tt-neg' : 'tt-pos'}`}>{money(r.margin)}</td>
                   <td className="num">{r.marginPct === null ? '—' : `${r.marginPct}%`}</td>
                   <td className="num">{fmtHM(r.minutes)}</td>
-                  <td className="num" title="Costo estándar del paquete × (1 + 35%) (RF-COB-03)">
+                  <td className="num" title="Costo estándar de las obligaciones del paquete en el mes × (1 + 35%) (RF-COB-03). No incluye órdenes ad hoc ni extras.">
                     {sug === null ? '—' : <span className={r.fee !== null && sug > r.fee ? 'tt-neg' : ''}>{money(sug)}</span>}
                   </td>
                   <td>

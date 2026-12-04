@@ -2,6 +2,7 @@
 import type { Client, ClientRate } from '../../../models'
 import type { LevelCost, ProcessKey, TrackerBlock, WorkOrder } from '../types'
 import { addDays } from './dates'
+import { generateOrders } from './orders'
 
 const OPEN_END = '9999-12-31'
 
@@ -178,10 +179,14 @@ export function orderProgress(orders: WorkOrder[], blocks: TrackerBlock[]): { or
 }
 
 // RF-COB-03: iguala sugerida = costo estándar mensual del paquete × (1 + margen objetivo).
-export function suggestedFee(clientOrders: WorkOrder[], costs: LevelCost[], dateKey: string, targetMargin = 0.35): number | null {
+// El paquete son las obligaciones que las plantillas generan para el cliente en el mes (generateOrders), no las
+// órdenes guardadas: no cuenta órdenes ad hoc ni extras, que se cobran aparte, y sirve para cualquier mes aunque
+// sus órdenes no se hayan generado. Cada obligación se costea con el costo de su nivel vigente en su vencimiento;
+// si falta alguno, no hay sugerencia.
+export function suggestedFee(client: Client, month: string, costs: LevelCost[], targetMargin = 0.35): number | null {
   let total = 0
-  for (const o of clientOrders) {
-    const hourly = levelCostAt(costs, Math.max(1, o.requiredLevel), dateKey)
+  for (const o of generateOrders([client], month)) {
+    const hourly = levelCostAt(costs, Math.max(1, o.requiredLevel), o.dueDate)
     if (hourly === undefined) return null
     total += o.standardHours * hourly
   }
