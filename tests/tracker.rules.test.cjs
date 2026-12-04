@@ -530,6 +530,15 @@ test('Costos, reglas, órdenes y parámetros', async (t) => {
     await assertFails(deleteDoc(doc(db, 'classificationRules', 'r1')))
     await assertSucceeds(updateDoc(doc(as('admin'), 'classificationRules', 'r-op1'), { active: false }))
   })
+  await t.test('la iguala del cliente solo la ve y edita la administradora (PRIV-05)', async () => {
+    const fee = { monthlyFee: 6500, feePackage: 'Contabilidad e impuestos', extraHourlyRate: 650, annualAdjustment: '', updatedAt: NOW, updatedBy: 'admin' }
+    await assertSucceeds(setDoc(doc(as('admin'), 'clientFees', 'c1'), fee))
+    await assertSucceeds(getDoc(doc(as('admin'), 'clientFees', 'c1')))
+    await assertFails(getDoc(doc(as('op1'), 'clientFees', 'c1')))
+    await assertFails(getDoc(doc(as('sup1'), 'clientFees', 'c1')))
+    await assertFails(getDocs(collection(as('sup1'), 'clientFees')))
+    await assertFails(setDoc(doc(as('sup1'), 'clientFees', 'c1'), { ...fee, monthlyFee: 1 }))
+  })
   await t.test('las órdenes se asignan a quien tiene el nivel requerido (RN-11)', async () => {
     const db = as('sup1')
     await assertSucceeds(getDoc(doc(as('op1'), 'workOrders', 'o1')))

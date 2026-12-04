@@ -875,6 +875,11 @@ service cloud.firestore {
       allow write: if isAdminRole();
     }
 
+    // PRIV-05: la iguala, el paquete y la tarifa de extras son confidenciales (clients lo leen todos).
+    match /clientFees/{clientId} {
+      allow read, write: if isAdminRole();
+    }
+
     // RF-CLA-07: la regla aprendida desde la bandeja solo asigna cliente (learnRule manda process '').
     match /classificationRules/{ruleId} {
       allow read: if isSignedIn() && isActive();
