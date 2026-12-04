@@ -421,6 +421,7 @@ class Agent:
         self.paused = False
         self.online = True
         self.current = {"app": "", "title": "", "url": "", "idle": False}
+        self.detener = threading.Event()
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -439,7 +440,7 @@ class Agent:
         try:
             p = self.s.get_doc("trackerSettings/params")
             if p:
-                self.params.update(p)
+                self.params = {**self.params, **p}  # se reemplaza entero: el muestreo lo lee desde otro hilo
         except Exception as e:  # noqa: BLE001
             print("No se pudieron leer los parámetros:", e)
 
@@ -595,28 +596,41 @@ class Agent:
         except Exception:  # noqa: BLE001
             pass
 
+    def sincronizar(self) -> None:
+        """Hilo aparte: cola, heartbeat y parámetros. Una red lenta (timeouts de 15-20 s) no frena el muestreo."""
+        last_flush = last_beat = 0.0
+        last_params = time.time()  # run() ya los leyó al arrancar
+        while not self.detener.is_set():
+            t = time.time()
+            try:
+                if t - last_params >= PARAMS_SECONDS:
+                    last_params = t
+                    self.load_params()
+                if t - last_flush >= FLUSH_SECONDS:
+                    last_flush = t
+                    self.flush()
+                if t - last_beat >= HEARTBEAT_SECONDS:
+                    last_beat = t
+                    self.heartbeat()
+            except Exception as e:  # noqa: BLE001 - el hilo no debe morir
+                print("Error al sincronizar:", str(e)[:200])
+            self.detener.wait(1)
+
     def run(self) -> None:
         self.ancla = int(time.time() * 1000)
         self.load_params()
-        last_flush = last_beat = last_params = 0.0
+        hilo = threading.Thread(target=self.sincronizar, name="sincronizar", daemon=True)
+        hilo.start()
         print(f"Agente activo para {self.user.get('name')} en {socket.gethostname()}. Ctrl+C para salir.")
         try:
-            while True:
+            while not self.detener.is_set():
                 self.sample()
-                t = time.time()
-                if t - last_flush >= FLUSH_SECONDS:
-                    self.flush()
-                    last_flush = t
-                if t - last_beat >= HEARTBEAT_SECONDS:
-                    self.heartbeat()
-                    last_beat = t
-                if t - last_params >= PARAMS_SECONDS:
-                    self.load_params()
-                    last_params = t
                 time.sleep(SAMPLE_SECONDS)
         except KeyboardInterrupt:
             pass
         finally:
+            self.detener.set()
+            hilo.join(timeout=45)
             self.close_segment(int(time.time() * 1000))
             self.liberar()
             self.flush()
