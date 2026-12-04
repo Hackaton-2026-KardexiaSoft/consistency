@@ -10,6 +10,7 @@ import { IDLE_REASON_LABEL, IDLE_RESOLUTION_LABEL, PROCESS_LABEL } from '../type
 import { audit, COL, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { addDays, fmtClock, fmtDay, fmtHM, fmtWeek, todayKey, weekDays, weekKeyOf } from '../engine/dates'
 import { freezeCost } from '../engine/costing'
+import { closedWeeksLabel } from '../engine/approval'
 import { ErrorNote, EvidenceView, money, Stat, StatusPill, useClients } from '../ui'
 
 // Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
@@ -190,7 +191,7 @@ export default function ApprovalPage() {
         <Stat label="Confirmadas" value={fmtHM(totals.confirmed)} sub="por aprobar" />
         <Stat label="Sin conciliar" value={fmtHM(totals.pending)} tone={totals.pending ? 'warn' : undefined} />
         <Stat label="Aprobadas" value={fmtHM(totals.approved)} tone="ok" />
-        <Stat label="Personas" value={rows.length} sub={`${rows.filter((r) => r.approval).length} semanas cerradas`} />
+        <Stat label="Personas" value={rows.length} sub={closedWeeksLabel(rows.filter((r) => r.approval).length)} />
       </div>
 
       <table className="data-table">
