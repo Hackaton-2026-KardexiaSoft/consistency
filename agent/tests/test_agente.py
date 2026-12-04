@@ -877,6 +877,44 @@ def test_receptor_solo_acepta_extensiones(monkeypatch):
         assert r.status_code == 403 and af.url_actual == "https://sat.gob.mx/"
         r = requests.post(url, data="no es json", headers={"Origin": "chrome-extension://abcdef"}, timeout=10)
         assert r.status_code == 400
+        r = requests.post(url, data=json.dumps({"url": 5}), headers={"Origin": "chrome-extension://abcdef"}, timeout=10)
+        assert r.status_code == 400 and af.url_actual == "https://sat.gob.mx/"
+        r = requests.post(url, data="x" * (af.MAX_CUERPO + 1), headers={"Origin": "chrome-extension://abcdef"}, timeout=10)
+        assert r.status_code == 413
+        # Una URL completa que no pasó por la extensión se guarda sin query ni fragmento.
+        cuerpo = json.dumps({"url": "https://portal.sat.gob.mx/factura?rfc=XAXX010101000#x"})
+        r = requests.post(url, data=cuerpo, headers={"Origin": "chrome-extension://abcdef"}, timeout=10)
+        assert r.status_code == 204 and af.url_actual == "https://portal.sat.gob.mx/factura"
     finally:
         servidor.shutdown()
         servidor.server_close()
+
+
+def test_receptor_rechaza_sin_cortar_la_conexion(monkeypatch):
+    """Responder 403 sin leer el cuerpo hacía que Windows cortara la conexión (error 10053)."""
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    servidor = af.abrir_receptor()
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+    try:
+        cuerpo = json.dumps({"url": "https://malo.com/" + "a" * 8000})
+        for _ in range(30):
+            r = requests.post(f"http://127.0.0.1:{puerto}", data=cuerpo, headers={"Origin": "https://malo.com"}, timeout=10)
+            assert r.status_code == 403
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
+@pytest.mark.parametrize("entrada, esperado", [
+    ("https://sat.gob.mx", "https://sat.gob.mx/"),
+    ("https://Usuario:Clave@Portal.SAT.gob.mx:8443/a/b?token=1#f", "https://portal.sat.gob.mx:8443/a/b"),
+    ("http://127.0.0.1:3000/app?x=1", "http://127.0.0.1:3000/app"),
+    ("chrome://settings/", "chrome:"),
+    ("file:///C:/Clientes/ACME/balanza.xlsx", "file:"),
+    ("", ""),
+    ("no es url", ""),
+    ("http://[::1", ""),
+])
+def test_limpiar_url(entrada, esperado):
+    assert af.limpiar_url(entrada) == esperado

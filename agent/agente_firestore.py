@@ -48,7 +48,7 @@ import time
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import psutil
 import requests
@@ -590,6 +590,23 @@ class Queue:
 
 # ---------------------------------------------------------------- sensores (del agente original)
 url_actual = ""
+MAX_CUERPO = 16 * 1024  # la extensión manda {"url": ...}; nada legítimo pesa más
+
+
+def limpiar_url(valor: str) -> str:
+    """Sitio y ruta, sin usuario, query ni fragmento: pueden traer tokens o datos de clientes.
+
+    La extensión ya los quita; se repite aquí por si llega una versión vieja o un cliente
+    distinto, porque el contrato con la web es que trackerEvents.url nunca los lleve.
+    """
+    try:
+        u = urlsplit(valor.strip())
+    except ValueError:
+        return ""
+    if u.scheme in ("http", "https") and u.netloc:
+        sitio = u.netloc.rsplit("@", 1)[-1].lower()
+        return f"{u.scheme}://{sitio}{u.path or '/'}"[:1000]
+    return f"{u.scheme}:" if u.scheme else ""
 
 
 class LASTINPUTINFO(ctypes.Structure):
@@ -646,12 +663,25 @@ class Receptor(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global url_actual
+        try:
+            largo = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            largo = -1
+        if not 0 <= largo <= MAX_CUERPO:
+            self.send_response(413)
+            self.end_headers()
+            return
+        # El cuerpo se lee aunque se vaya a rechazar: si se responde y se cierra con datos sin
+        # leer, Windows corta la conexión (error 10053) en lugar de cerrarla limpio.
+        cuerpo = self.rfile.read(largo)
         if not self.headers.get("Origin", "").startswith("chrome-extension://"):
             self.send_response(403)
         else:
             try:
-                largo = int(self.headers.get("Content-Length", 0))
-                url_actual = json.loads(self.rfile.read(largo))["url"]
+                url = json.loads(cuerpo)["url"]
+                if not isinstance(url, str):
+                    raise TypeError("url no es texto")
+                url_actual = limpiar_url(url)
                 self.send_response(204)
             except (ValueError, KeyError, TypeError):
                 self.send_response(400)
