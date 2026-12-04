@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   AlertCircle, CalendarDays, CheckCircle2,
-  Clock3, Plus, X
+  ChevronRight, Clock3, Plus, Search, X
 } from 'lucide-react'
 import { tasksService } from './tasksService'
 import { projectsService } from '../projects/projectsService'
@@ -14,13 +14,16 @@ import { can } from '../../services/permissions'
 import {
   Task, TaskStatus, TaskPriority, Project, Client
 } from '../../models'
-import { taskCard, taskCardTitle, taskCardMeta, taskFeedback, taskDeadline, taskDeadlineTone } from './taskStyles'
+import { taskFeedback, taskDeadline, taskDeadlineTone } from './taskStyles'
+import { PageHeader } from '../../components/PageHeader'
+import { TaskViewLinks } from './TaskViewLinks'
 
 const taskPanel = 'mt-5 mb-7 rounded-[14px] border border-solid border-slate-200 bg-white p-[30px] shadow-[0_8px_28px_rgba(15,23,42,0.055)] max-[700px]:px-4 max-[700px]:py-5'
 const taskHeading = 'mb-[26px] flex items-center justify-between gap-4 border-0 border-b border-solid border-slate-200 pb-5 [&_h2]:mx-0 [&_h2]:mt-0 [&_h2]:mb-[5px] [&_h2]:text-[22px] [&_h2]:font-bold [&_h2]:tracking-[-0.4px] [&_h2]:text-[#172b4d] [&_p]:m-0 [&_p]:text-[13px] [&_p]:leading-[1.6] [&_p]:text-slate-500'
 const taskField = 'flex min-w-0 flex-col gap-[7px] [&>label]:mb-0.5 [&>label]:text-[13px] [&>label]:font-[650] [&>label]:text-slate-700'
 const taskControl = 'w-full min-w-0 rounded-[9px] border border-solid border-slate-300 bg-white px-3.5 py-3 text-[14px] text-slate-800 transition-[border-color,box-shadow] duration-[180ms] focus:border-slate-500 focus:ring-[3px] focus:ring-slate-500/15 aria-invalid:border-danger aria-invalid:focus:border-danger'
 const taskInput = `${taskControl} min-h-11`
+const taskColumns = 'xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)_1rem]'
 const priorityChoice = 'inline-flex min-h-[44px] min-w-[105px] flex-1 cursor-pointer items-center justify-center gap-[9px] rounded-[9px] border border-solid border-slate-200 bg-white px-3.5 py-2.5 text-[13px] font-semibold text-slate-700 transition-[background-color,border-color,transform] duration-[180ms] hover:-translate-y-px aria-pressed:border-2 max-[700px]:w-full'
 const priorityChoiceTone = {
   LOW: 'aria-pressed:border-green-600 aria-pressed:bg-green-50',
@@ -264,24 +267,14 @@ export default function TasksPage({
 
   return (
     <div className="min-w-0">
-      <div>
-        <div>
-          <h1>Tablero de tareas</h1>
-          <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">
-            {onlyMine
-              ? 'Las tareas que tienes asignadas'
-              : 'Gestiona y supervisa las tareas del despacho'}
-          </p>
-        </div>
-      </div>
+      <PageHeader title="Tareas" description={onlyMine ? 'Tus tareas asignadas' : 'Consulta responsables, prioridades y fechas de entrega.'}
+        actions={<TaskViewLinks base={base} />} />
 
       <div className="toolbar">
-        <input
-          aria-label="Buscar tareas"
-          placeholder="Buscar tarea…"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-        />
+        <label className="relative min-w-0 grow sm:max-w-72">
+          <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+          <input type="search" className="w-full pl-9" aria-label="Buscar tareas" placeholder="Buscar tarea…" value={search} onChange={e => setSearch(e.target.value)} />
+        </label>
 
         <select aria-label="Filtrar por estado de la tarea" value={statusFilter} onChange={e => {
           const next = new URLSearchParams(params)
@@ -479,58 +472,50 @@ export default function TasksPage({
 
 
       {loading ? (
-        <p>Cargando tareas…</p>
+        <p role="status" className="text-muted">Cargando tareas…</p>
       ) : (
-        <div className={taskPanel}>
-          <div className={taskHeading}>
-            <div>
-              <h2>Listado de tareas</h2>
-              <p>Consulta las tareas registradas y abre una para ver sus detalles.</p>
-            </div>
-            <span>{visible.length} tareas</span>
+        <section className="rounded-xl border border-solid border-border bg-surface" aria-labelledby="task-results">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+            <h2 id="task-results" className="m-0">Listado de tareas</h2>
+            <span className="text-sm text-muted tabular-nums" role="status">{visible.length} {visible.length === 1 ? 'tarea' : 'tareas'}</span>
           </div>
-
-          <div className="grid gap-3 mt-5">
+          {visible.length > 0 && <div aria-hidden="true" className={`hidden ${taskColumns} gap-4 border-0 border-t border-solid border-border bg-brand-soft/50 px-5 py-2 text-xs font-semibold text-muted xl:grid`}>
+            <span>Tarea y proyecto</span><span>Responsable</span><span>Prioridad y estado</span><span>Fecha límite</span>
+          </div>}
+          <ul className="m-0 list-none p-0">
             {visible.map(t => {
               const traffic = getTrafficLight(t)
 
               return (
-                <Link
-                  key={t.id}
-                  to={`${base}/tasks/${t.id}`}
-                  className={taskCard}
-                >
-                  <div className={taskCardTitle}>
-                    <span>{t.title}</span>
-                    <span className={`priority-pill priority-${(t.priority ?? 'MEDIUM').toLowerCase()}`}>
-                      {PRIORITY_LABEL[t.priority ?? 'MEDIUM']}
+                <li key={t.id} className="border-0 border-t border-solid border-border">
+                  <Link to={`${base}/tasks/${t.id}`} className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] ${taskColumns} items-center gap-x-4 gap-y-2 px-4 py-3 text-foreground no-underline hover:bg-accent-soft/50 focus-visible:-outline-offset-2 sm:px-5`}>
+                    <div className="min-w-0 break-words">
+                      <strong className="block text-sm">{t.title}</strong>
+                      <span className="block text-xs text-muted">{clientNameOfProject(t.projectId)} · {projectOf(t.projectId)?.name ?? '—'}</span>
+                    </div>
+                    <span className="col-start-1 min-w-0 break-words text-sm text-muted xl:col-start-auto">
+                      <span className="sr-only">Responsable: </span>{userName(t.assignedUserId)}
                     </span>
-                  </div>
-
-                  <div className={taskCardMeta}>
-                    <span>{clientNameOfProject(t.projectId)} · {projectOf(t.projectId)?.name ?? '—'}</span>
-                    <span>Responsable: {userName(t.assignedUserId)}</span>
-                    <span><CalendarDays size={13} /> Vence {t.dueDate || '—'}</span>
-                    <span>Estado: {STATUS_LABEL[t.status]}</span>
-                  </div>
-
-                  <div className={`${taskDeadline} ${taskDeadlineTone[traffic.level]}`}>
-                    {traffic.level === 'overdue' || traffic.level === 'danger'
-                      ? <AlertCircle size={14} />
-                      : traffic.level === 'completed'
-                        ? <CheckCircle2 size={14} />
-                        : <Clock3 size={14} />}
-                    <span>{traffic.label}</span>
-                  </div>
-                </Link>
+                    <div className="col-start-1 flex flex-wrap items-center gap-1.5 xl:col-start-auto">
+                      <span className={`priority-pill priority-${(t.priority ?? 'MEDIUM').toLowerCase()}`}><span className="sr-only">Prioridad </span>{PRIORITY_LABEL[t.priority ?? 'MEDIUM']}</span>
+                      <span className="text-xs text-muted">{STATUS_LABEL[t.status]}</span>
+                    </div>
+                    <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 xl:col-start-auto">
+                      {t.dueDate && <time dateTime={t.dueDate} className="inline-flex items-center gap-1 text-xs text-muted tabular-nums"><CalendarDays size={13} aria-hidden="true" />{t.dueDate}</time>}
+                      {traffic.level !== 'completed' && <span className={`${taskDeadline} ${taskDeadlineTone[traffic.level]} mt-0`}>
+                        {traffic.level === 'overdue' || traffic.level === 'danger' ? <AlertCircle size={14} aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
+                        {traffic.label}
+                      </span>}
+                    </div>
+                    <ChevronRight size={16} className="col-start-2 row-start-1 text-muted xl:col-start-5" aria-hidden="true" />
+                  </Link>
+                </li>
               )
             })}
 
-            {visible.length === 0 && (
-              <p className="text-[0.85rem] text-muted">No hay tareas que coincidan con los filtros.</p>
-            )}
-          </div>
-        </div>
+          </ul>
+          {visible.length === 0 && <p className="m-0 border-0 border-t border-solid border-border px-5 py-8 text-sm text-muted">No hay tareas que coincidan con los filtros.</p>}
+        </section>
       )}
 
     </div>

@@ -10,6 +10,9 @@ import { Task, TaskStatus, Project, Client } from '../../models'
 import { STATUS_LABEL, PRIORITY_LABEL, isOverdue } from './TasksPage'
 import { buildStatusPatch } from './statusHistory'
 import { taskCard, taskCardTitle, taskCardMeta, taskFeedback, taskDeadline, taskDeadlineTone } from './taskStyles'
+import { PageHeader } from '../../components/PageHeader'
+import { TaskViewLinks } from './TaskViewLinks'
+import { can } from '../../services/permissions'
 
 const COLUMNS: TaskStatus[] = ['PENDING', 'IN_PROGRESS', 'COMPLETED']
 
@@ -88,14 +91,7 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
 
   return (
     <div className="min-w-0">
-      <div>
-        <div>
-          <h1>Tablero Kanban</h1>
-          <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">
-            Organiza y consulta el avance de las tareas del despacho.
-          </p>
-        </div>
-      </div>
+      <PageHeader title="Tablero Kanban" description="Consulta el avance de las tareas por estado." actions={<TaskViewLinks base={base} />} />
 
       <div className="toolbar">
         <input
@@ -118,9 +114,9 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
           </select>
         )}
 
-        <Link className="btn ml-auto inline-flex items-center justify-center gap-2" to={`${base}/tasks?new=1`}>
+        {can(profile.role, 'tasks.create') && <Link className="btn ml-auto inline-flex items-center justify-center gap-2 no-underline" to={`${base}/tasks?new=1`}>
           + Nueva tarea
-        </Link>
+        </Link>}
       </div>
 
       {error && (
@@ -139,13 +135,13 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
       {loading ? (
         <p>Cargando tareas…</p>
       ) : (
-        <div className="grid grid-cols-[repeat(3,minmax(220px,1fr))] items-start gap-4 max-[860px]:grid-cols-1">
+        <div className="grid items-start gap-4 md:grid-cols-3">
           {COLUMNS.map(column => {
             const columnTasks = visible.filter(t => t.status === column)
 
             return (
               <div
-                className="min-h-[120px] rounded-xl bg-[#eef1f7] p-[0.8rem] [&>h3]:mx-0 [&>h3]:mt-0 [&>h3]:mb-[0.7rem] [&>h3]:flex [&>h3]:justify-between [&>h3]:text-[0.8rem] [&>h3]:tracking-[0.06em] [&>h3]:text-muted [&>h3]:uppercase"
+                className="min-w-0 rounded-xl border border-solid border-border bg-brand-soft/60 p-3"
                 key={column}
                 onDragOver={e => e.preventDefault()}
                 onDrop={e => {
@@ -154,28 +150,29 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
                   setDraggedId(null)
                 }}
               >
-                <h3>
+                <h2 className="mt-0 mb-3 flex justify-between gap-2 text-sm">
                   <span>{STATUS_LABEL[column]}</span>
-                  <span>{columnTasks.length}</span>
-                </h3>
+                  <span className="rounded-md bg-surface px-2 text-muted tabular-nums">{columnTasks.length}</span>
+                </h2>
 
                 {columnTasks.map(task => {
                   const overdue = isOverdue(task)
                   const completed = task.status === 'COMPLETED'
+                  const canMove = !isOperator || task.assignedUserId === profile.id
 
                   return (
                     <div
                       key={task.id}
-                      draggable={!busy}
+                      draggable={canMove && !busy}
                       onDragStart={e => {
                         e.dataTransfer.effectAllowed = 'move'
                         setDraggedId(task.id)
                       }}
                       onDragEnd={() => setDraggedId(null)}
-                      className={`${busy ? 'cursor-wait' : 'cursor-grab'} ${draggedId === task.id ? 'opacity-50' : ''}`}
+                      className={`mb-3 rounded-xl border border-solid border-border bg-surface last:mb-0 ${draggedId === task.id ? 'opacity-50' : ''}`}
                     >
                       <Link
-                        className={taskCard}
+                        className={`${taskCard} mb-0 border-0 shadow-none`}
                         to={`${base}/tasks/${task.id}`}
                       >
                         <div className={taskCardTitle}>
@@ -223,6 +220,12 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
                           </span>
                         </div>
                       </Link>
+                      {canMove && <div className="px-3 pb-3">
+                        <select className="field w-full" aria-label={`Cambiar estado de ${task.title}`} value={task.status} disabled={busy}
+                          onChange={event => void moveTask(task.id, event.target.value as TaskStatus)}>
+                          {COLUMNS.map(status => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
+                        </select>
+                      </div>}
                     </div>
                   )
                 })}
