@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useState } from 'react'
 import { userCostsService } from './ratesService'
 import { useUsers } from '../users/useUsers'
@@ -49,8 +50,7 @@ export default function CostsPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Costo por hora</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Lo que le cuesta a la empresa cada hora de un colaborador. Solo visible para Administrador y Superusuario.</p>
+      <PageHeader title="Costo por hora" description="Lo que le cuesta a la empresa cada hora de un colaborador. Solo visible para Administrador y Superusuario." />
       {error && <p role="alert" className="overdue">{error}</p>}
 
       <div className="min-w-0 overflow-x-auto print:overflow-visible">

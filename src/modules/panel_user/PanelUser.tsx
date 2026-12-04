@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import { useState } from "react";
 import { getAuth, updatePassword, signInWithEmailAndPassword } from "firebase/auth";
 import { getFirestore, doc, updateDoc } from "firebase/firestore";
@@ -68,8 +69,7 @@ export default function PanelUser({ isForced, onSuccessChange }: PanelUserProps)
 if (!isForced) {
     return (
       <div className="min-w-0 max-w-[700px] my-0 mx-auto">
-        <h1>Mi Perfil</h1>
-        <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Información general de tu cuenta y configuración de seguridad</p>
+        <PageHeader title="Mi perfil" description="Información general de tu cuenta y configuración de seguridad" />
 
         {/* Tarjeta con los datos del usuario */}
         <div className="card p-8 flex flex-col gap-6 mt-4">

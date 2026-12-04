@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -198,12 +199,7 @@ export default function ObligationsPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Obligaciones fiscales</h1>
-
-      <p className="text-[0.85rem] text-muted">
-        Control de obligaciones fiscales por cliente,
-        responsable y fecha límite.
-      </p>
+      <PageHeader title="Obligaciones fiscales" description="Control de obligaciones fiscales por cliente, responsable y fecha límite." />
 
       {error && (
         <p role="alert" className="text-red-700">
