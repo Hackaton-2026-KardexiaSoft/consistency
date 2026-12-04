@@ -295,7 +295,7 @@ export default function InboxPage() {
       )}
 
       {modal?.kind === 'adjust' && <AdjustModal block={modal.block} onClose={() => setModal(null)} onSave={(m, r) => act.adjustMinutes(profile, modal.block, m, r)} />}
-      {modal?.kind === 'split' && <SplitModal block={modal.block} clients={clients} onClose={() => setModal(null)} onSave={(part, c, p) => act.split(profile, modal.block, part, c, p)} />}
+      {modal?.kind === 'split' && <SplitModal block={modal.block} clients={clients} onClose={() => setModal(null)} onSave={(part, c, p) => act.split(profile, modal.block, part, c, p, idle)} />}
       {modal?.kind === 'flags' && <FlagsModal block={modal.block} onClose={() => setModal(null)} onSave={(d) => act.updateBlock(profile, modal.block, d, 'marcar')} />}
       {modal?.kind === 'rule' && (
         <RuleModal

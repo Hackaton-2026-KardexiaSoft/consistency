@@ -2,7 +2,7 @@
 // y detección de periodos inactivos (RF-CAP-07).
 import type { BlockTool, DetectionLevel, IdlePeriod, IdleReason, IdleResolution, ProcessKey, TrackerBlock, TrackerEvent } from '../types'
 import type { ClassifiedEvent } from './classify'
-import { monthOf, weekKeyOf } from './dates'
+import { fmtClock, fmtHM, monthOf, weekKeyOf } from './dates'
 
 export type NewBlock = Omit<TrackerBlock, 'id'>
 
@@ -253,6 +253,56 @@ export function idlePeriodsFrom(events: TrackerEvent[], userId: string, threshol
 export function splitMinutes(total: number, part: number): { keep: number; moved: number } {
   if (!(part > 0) || part >= total) throw new Error('La parte a separar debe ser mayor a 0 y menor al total del bloque.')
   return { keep: total - part, moved: part }
+}
+
+// Una inactividad mantenida en la actividad anterior (KEEP) o registrada como actividad (ACTIVITY)
+// vive en el bloque al que apunta su blockId, aunque ese bloque se haya fusionado después.
+type HeldIdle = Pick<IdlePeriod, 'blockId' | 'resolution' | 'minutes' | 'start' | 'end'>
+
+function idleIn<T extends HeldIdle>(blockId: string, dayIdle: T[], kinds: IdleResolution[]): T[] {
+  return blockId ? dayIdle.filter((p) => p.blockId === blockId && kinds.includes(p.resolution)) : []
+}
+
+const sumMinutes = (items: { minutes: number }[]) => items.reduce((s, p) => s + p.minutes, 0)
+
+// «la inactividad de 14:01–15:16» o «las inactividades de 12:00–13:02 y 14:01–15:16».
+function idleRanges(periods: HeldIdle[]): string {
+  const r = [...periods].sort((a, b) => a.start - b.start).map((p) => `${fmtClock(p.start)}–${fmtClock(p.end)}`)
+  return r.length === 1 ? `la inactividad de ${r[0]}` : `las inactividades de ${r.slice(0, -1).join(', ')} y ${r[r.length - 1]}`
+}
+
+// Minutos de inactividad que contiene el bloque: mantenidos en la actividad o registrados como actividad.
+export function heldIdleMinutes(blockId: string, dayIdle: HeldIdle[]): number {
+  return sumMinutes(idleIn(blockId, dayIdle, ['KEEP', 'ACTIVITY']))
+}
+
+// Solo los mantenidos en la actividad anterior (KEEP).
+export function keptIdleMinutes(blockId: string, dayIdle: HeldIdle[]): number {
+  return sumMinutes(idleIn(blockId, dayIdle, ['KEEP']))
+}
+
+export interface SplitPlan {
+  keep: number
+  moved: number
+  keepMeasured: number
+  movedMeasured: number
+}
+
+// RF-CON-10: dividir un bloque. La inactividad que contiene se queda en el original, que debe conservar
+// más minutos que ella (para repartirla se cambia la inactividad); lo medido se reparte según el tiempo
+// de pantalla (minutos menos la inactividad), no según el total.
+export function planSplit(block: Pick<TrackerBlock, 'id' | 'minutes' | 'minutesMeasured'>, part: number, dayIdle: HeldIdle[] = []): SplitPlan {
+  const { keep, moved } = splitMinutes(block.minutes, part)
+  const idle = idleIn(block.id, dayIdle, ['KEEP', 'ACTIVITY'])
+  const held = sumMinutes(idle)
+  if (keep <= held) {
+    const max = block.minutes - held - 1
+    throw new Error(
+      `${max > 0 ? `Puedes separar como máximo ${max} min` : 'No hay tiempo que separar'}: el bloque incluye ${fmtHM(held)} de ${idleRanges(idle)}. Para repartir ese tiempo, cambia la inactividad.`
+    )
+  }
+  const keepMeasured = Math.round((block.minutesMeasured * (keep - held)) / (block.minutes - held))
+  return { keep, moved, keepMeasured, movedMeasured: block.minutesMeasured - keepMeasured }
 }
 
 // Fusiona dos o más bloques en el primero; conserva la suma.

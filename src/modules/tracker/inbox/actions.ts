@@ -8,7 +8,7 @@ import { OUTSIDE_REASONS } from '../types'
 import { audit, COL, rulesService } from '../data'
 import { isGenericPattern } from '../engine/classify'
 import type { IdleChoice } from '../engine/consolidate'
-import { emptyBlock, mergeBlocks, planIdleResolution, splitMinutes } from '../engine/consolidate'
+import { emptyBlock, mergeBlocks, planIdleResolution, planSplit } from '../engine/consolidate'
 
 const now = () => Date.now()
 
@@ -57,14 +57,14 @@ export async function adjustMinutes(actor: AppUser, block: TrackerBlock, minutes
   await updateBlock(actor, block, { minutes: Math.round(minutes), origin: 'ADJUSTED', adjustReason: reason.trim(), status: block.clientId ? 'PENDING' : 'UNCLASSIFIED' }, 'ajustar')
 }
 
-export async function split(actor: AppUser, block: TrackerBlock, part: number, clientId: string, process: ProcessKey): Promise<void> {
-  const { keep, moved } = splitMinutes(block.minutes, Math.round(part))
-  const ratio = keep / block.minutes
+// RF-CON-10: la inactividad del día dice cuántos minutos del bloque no se pueden separar (planSplit).
+export async function split(actor: AppUser, block: TrackerBlock, part: number, clientId: string, process: ProcessKey, dayIdle: IdlePeriod[]): Promise<void> {
+  const { keep, moved, keepMeasured, movedMeasured } = planSplit(block, Math.round(part), dayIdle)
   const batch = writeBatch(db)
   const ref = doc(collection(db, COL.blocks))
   batch.update(doc(db, COL.blocks, block.id), {
     minutes: keep,
-    minutesMeasured: Math.round(block.minutesMeasured * ratio),
+    minutesMeasured: keepMeasured,
     origin: 'ADJUSTED',
     adjustReason: block.adjustReason || 'División de bloque',
     updatedAt: now(),
@@ -76,7 +76,7 @@ export async function split(actor: AppUser, block: TrackerBlock, part: number, c
     start: block.start,
     end: block.end,
     minutes: moved,
-    minutesMeasured: block.minutesMeasured - Math.round(block.minutesMeasured * ratio),
+    minutesMeasured: movedMeasured,
     origin: 'ADJUSTED',
     adjustReason: 'División de bloque',
     status: clientId ? 'PENDING' : 'UNCLASSIFIED',

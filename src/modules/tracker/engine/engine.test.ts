@@ -3,7 +3,20 @@ import type { Client } from '../../../models'
 import type { ClassificationRule, IdlePeriod, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
 import { classifyClient, classifyEvents, classifyProcess, isExcluded, isGenericPattern, plannedOrderFor, suggestPattern } from './classify'
 import type { IdleChoice } from './consolidate'
-import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, planIdlePeriods, planIdleResolution, splitMinutes } from './consolidate'
+import {
+  consolidate,
+  dayBlockers,
+  emptyBlock,
+  heldIdleMinutes,
+  idlePeriodsFrom,
+  keptIdleMinutes,
+  mergeBlocks,
+  mergeWithExisting,
+  planIdlePeriods,
+  planIdleResolution,
+  planSplit,
+  splitMinutes,
+} from './consolidate'
 import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
 import { fmtHM, weekKeyOf } from './dates'
@@ -285,6 +298,29 @@ describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
     expect(plan.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad' } }])
     expect(planIdleResolution(idle({ resolution: 'KEEP', blockId: 'A' }), choice('KEEP'), [{ ...A, minutes: 85 }])).toEqual({ update: [], remove: null, create: null, blockId: 'A' })
     expect(planIdleResolution(activity, choice('ACTIVITY', { clientId: 'C' }), [A, M, B]).update).toEqual([])
+  })
+
+  it('dividir deja en el bloque la inactividad que contiene y reparte lo medido por tiempo de pantalla (#9)', () => {
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    const activity = idle({ id: 'u1_tramite', reason: 'TRAMITE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    expect(heldIdleMinutes('A', [kept, activity])).toBe(75)
+    expect(keptIdleMinutes('A', [kept, activity])).toBe(75)
+    expect(heldIdleMinutes('M', [kept, activity])).toBe(75)
+    expect(keptIdleMinutes('M', [kept, activity])).toBe(0)
+    expect(heldIdleMinutes('B', [kept, activity])).toBe(0)
+    expect(heldIdleMinutes('', [idle()])).toBe(0)
+    // A: 10 min de pantalla + 75 mantenidos. Separar 75 se llevaría la inactividad.
+    const A85 = { ...A, minutes: 85, origin: 'ADJUSTED' as const }
+    expect(() => planSplit(A85, 75, [kept])).toThrow(
+      'Puedes separar como máximo 9 min: el bloque incluye 1:15 de la inactividad de 14:01–15:16. Para repartir ese tiempo, cambia la inactividad.'
+    )
+    expect(() => planSplit(A85, 10, [kept])).toThrow(/como máximo 9 min/)
+    expect(planSplit(A85, 9, [kept])).toEqual({ keep: 76, moved: 9, keepMeasured: 1, movedMeasured: 9 })
+    expect(planSplit(A85, 4, [kept])).toEqual({ keep: 81, moved: 4, keepMeasured: 6, movedMeasured: 4 })
+    // La salida registrada como actividad no tiene otro tiempo que separar.
+    expect(() => planSplit(M, 30, [activity])).toThrow(/^No hay tiempo que separar: el bloque incluye 1:15 de la inactividad de 14:01–15:16/)
+    // Sin inactividad se reparte como siempre.
+    expect(planSplit({ ...B, minutesMeasured: 40 }, 21, [kept])).toEqual({ keep: 21, moved: 21, keepMeasured: 20, movedMeasured: 20 })
   })
 })
 
