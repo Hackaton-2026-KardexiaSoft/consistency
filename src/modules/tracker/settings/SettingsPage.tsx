@@ -14,7 +14,7 @@ import { planLevelCost } from '../engine/costing'
 import { ClientSelect, ErrorNote, money, ProcessSelect } from '../ui'
 import { useClients } from '../ui'
 import { seedDemoData, simulateApprovedMonth } from './demoData'
-import { fmtDay, monthOf, shiftMonth, todayKey } from '../engine/dates'
+import { fmtDay, fmtMonth, monthOf, shiftMonth, todayKey } from '../engine/dates'
 import { RAW_EVENT_RETENTION_DAYS, retentionCutoff } from '../engine/retention'
 
 type Tab = 'params' | 'clients' | 'people' | 'costs' | 'rules' | 'audit'
@@ -291,9 +291,12 @@ function ClientsTab({ actor }: { actor: AppUser }) {
               const { monthlyFee, feePackage, extraHourlyRate, annualAdjustment, ...rest } = data
               await clientsService.update(editing.id, { ...rest, updatedAt: Date.now() })
               await saveClientFee(actor, editing.id, { monthlyFee: monthlyFee ?? 0, feePackage: feePackage ?? '', extraHourlyRate: extraHourlyRate ?? 0, annualAdjustment: annualAdjustment ?? '' })
-              await audit(actor, 'cliente', editing.id, 'editar clasificación/iguala', { rfc: editing.rfc, aliases: editing.aliases, paths: editing.paths, monthlyFee: editing.monthlyFee }, data)
+              const before = { rfc: editing.rfc, aliases: editing.aliases, paths: editing.paths, accountantId: editing.accountantId, monthlyFee: editing.monthlyFee, feePackage: editing.feePackage, extraHourlyRate: editing.extraHourlyRate, annualAdjustment: editing.annualAdjustment }
+              await audit(actor, 'cliente', editing.id, 'editar clasificación/iguala', before, data)
               setEditing(null)
-              return `Cliente ${editing.name} actualizado. Los cambios se usan en la siguiente clasificación.`
+              // Los meses anteriores conservan la iguala que tenían (historial en clientFees, RN-12).
+              const feeChanged = (editing.monthlyFee ?? 0) !== (monthlyFee ?? 0) || (editing.extraHourlyRate ?? 0) !== (extraHourlyRate ?? 0)
+              return `Cliente ${editing.name} actualizado. Los cambios se usan en la siguiente clasificación.${feeChanged ? ` Los cambios de iguala y tarifa de extras rigen desde ${fmtMonth(monthOf(todayKey()))}; los meses anteriores conservan sus valores.` : ''}`
             })
           }
         />

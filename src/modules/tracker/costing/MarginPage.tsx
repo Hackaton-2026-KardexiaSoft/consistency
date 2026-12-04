@@ -37,9 +37,9 @@ export default function MarginPage() {
   const ordersQ = useLive<WorkOrder>(COL.orders, allowed ? [] : null, [allowed])
   const costsQ = useLive<LevelCost>(COL.levelCosts, allowed ? [] : null, [allowed])
   const ratesQ = useLive<ClientRate>('clientRates', allowed ? [] : null, [allowed])
-  // PRIV-05: la iguala vive en clientFees, que solo lee la administradora.
+  // PRIV-05: la iguala vive en clientFees, que solo lee la administradora. Se usa la que rigió en el mes elegido.
   const { fees, error: feesError } = useClientFees(allowed)
-  const clients = useMemo(() => withFees(plainClients, fees), [plainClients, fees])
+  const clients = useMemo(() => withFees(plainClients, fees, month), [plainClients, fees, month])
 
   const rows = useMemo(() => clientMargins(blocksQ.items, clients, ratesQ.items), [blocksQ.items, clients, ratesQ.items])
   const monthOrders = useMemo(() => ordersQ.items.filter((o) => o.period.startsWith(month)), [ordersQ.items, month])

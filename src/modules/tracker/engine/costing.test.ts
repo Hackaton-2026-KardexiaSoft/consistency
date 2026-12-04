@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
-import type { LevelCost } from '../types'
-import { planLevelCost, suggestedFee, validateLevelCost } from './costing'
+import type { ClientFeeHistory, LevelCost } from '../types'
+import { feeForMonth, feeHistoryAfterSave, planLevelCost, suggestedFee, validateLevelCost } from './costing'
 
 const client = (id: string, extra: Partial<Client> = {}): Client => ({
   id,
@@ -110,5 +110,53 @@ describe('iguala sugerida (RF-COB-03)', () => {
   it('sin costo para algún nivel o sin paquete no hay sugerencia', () => {
     expect(suggestedFee(hector, '2026-12', costs.filter((c) => c.level !== 1))).toBeNull()
     expect(suggestedFee(client('baja', { taxpayerTypes: ['PF_AE'], status: 'INACTIVE' }), '2026-12', costs)).toBeNull()
+  })
+})
+
+describe('iguala de cada mes (RN-12)', () => {
+  const h = (until: string, monthlyFee: number, extraHourlyRate = 650): ClientFeeHistory => ({ until, monthlyFee, extraHourlyRate, changedAt: 0, changedBy: 'admin' })
+
+  it('sin historial usa siempre los valores actuales', () => {
+    expect(feeForMonth({ monthlyFee: 3900, extraHourlyRate: 650 }, '2026-11')).toEqual({ monthlyFee: 3900, extraHourlyRate: 650 })
+    expect(feeForMonth({ monthlyFee: 3900, extraHourlyRate: 650, history: [] }, '2020-01')).toEqual({ monthlyFee: 3900, extraHourlyRate: 650 })
+  })
+
+  it('un mes cerrado usa la primera entrada que todavía lo cubre', () => {
+    const fee = { monthlyFee: 5000, extraHourlyRate: 800, history: [h('2026-12', 4200, 700), h('2026-10', 3900)] }
+    expect(feeForMonth(fee, '2026-09')).toEqual({ monthlyFee: 3900, extraHourlyRate: 650 })
+    expect(feeForMonth(fee, '2026-10')).toEqual({ monthlyFee: 3900, extraHourlyRate: 650 })
+    expect(feeForMonth(fee, '2026-11')).toEqual({ monthlyFee: 4200, extraHourlyRate: 700 })
+    expect(feeForMonth(fee, '2026-12')).toEqual({ monthlyFee: 4200, extraHourlyRate: 700 })
+    expect(feeForMonth(fee, '2027-01')).toEqual({ monthlyFee: 5000, extraHourlyRate: 800 })
+  })
+
+  it('cambiar la iguala deja la anterior hasta el mes pasado', () => {
+    const history = feeHistoryAfterSave({ monthlyFee: 3900, extraHourlyRate: 650 }, { monthlyFee: 0, extraHourlyRate: 650 }, '2026-12', 'admin', 1)
+    expect(history).toEqual([{ until: '2026-11', monthlyFee: 3900, extraHourlyRate: 650, changedAt: 1, changedBy: 'admin' }])
+    expect(feeForMonth({ monthlyFee: 0, extraHourlyRate: 650, history }, '2026-11').monthlyFee).toBe(3900)
+    expect(feeForMonth({ monthlyFee: 0, extraHourlyRate: 650, history }, '2026-12').monthlyFee).toBe(0)
+    // En enero el mes pasado es diciembre del año anterior.
+    expect(feeHistoryAfterSave({ monthlyFee: 3900, extraHourlyRate: 650 }, { monthlyFee: 3900, extraHourlyRate: 700 }, '2027-01', 'admin', 2)[0].until).toBe('2026-12')
+  })
+
+  it('vaciar la iguala y regresarla en el mismo mes no cambia el mes cerrado', () => {
+    const first = feeHistoryAfterSave({ monthlyFee: 3900, extraHourlyRate: 650 }, { monthlyFee: 0, extraHourlyRate: 650 }, '2026-12', 'admin', 1)
+    const second = feeHistoryAfterSave({ monthlyFee: 0, extraHourlyRate: 650, history: first }, { monthlyFee: 3900, extraHourlyRate: 650 }, '2026-12', 'admin', 2)
+    expect(second).toEqual(first)
+    expect(feeForMonth({ monthlyFee: 3900, extraHourlyRate: 650, history: second }, '2026-11').monthlyFee).toBe(3900)
+  })
+
+  it('si no cambian la iguala ni la tarifa de extras, el historial queda igual', () => {
+    const history = [h('2026-10', 3000)]
+    expect(feeHistoryAfterSave({ monthlyFee: 3900, extraHourlyRate: 650, history }, { monthlyFee: 3900, extraHourlyRate: 650 }, '2026-12', 'admin', 1)).toBe(history)
+    expect(feeHistoryAfterSave(undefined, { monthlyFee: 3900, extraHourlyRate: 650 }, '2026-12', 'admin', 1)).toEqual([])
+  })
+
+  it('agrega la entrada nueva después de las anteriores', () => {
+    const history = feeHistoryAfterSave({ monthlyFee: 4200, extraHourlyRate: 650, history: [h('2026-10', 3900)] }, { monthlyFee: 5000, extraHourlyRate: 650 }, '2027-02', 'admin', 3)
+    expect(history.map((x) => [x.until, x.monthlyFee])).toEqual([
+      ['2026-10', 3900],
+      ['2027-01', 4200],
+    ])
   })
 })

@@ -6,7 +6,7 @@ const fs = require('node:fs')
 
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing')
 
-const { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where, writeBatch } = require('firebase/firestore')
+const { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, deleteField, runTransaction, where, writeBatch } = require('firebase/firestore')
 
 const projectId = 'demo-tracker-rules'
 let env
@@ -538,6 +538,22 @@ test('Costos, reglas, órdenes y parámetros', async (t) => {
     await assertFails(getDoc(doc(as('sup1'), 'clientFees', 'c1')))
     await assertFails(getDocs(collection(as('sup1'), 'clientFees')))
     await assertFails(setDoc(doc(as('sup1'), 'clientFees', 'c1'), { ...fee, monthlyFee: 1 }))
+  })
+  await t.test('la iguala se guarda con su historial en una transacción, como saveClientFee (RN-12)', async () => {
+    // Lee la iguala y el cliente, guarda la iguala con la anterior en history y quita los campos de iguala del cliente.
+    const save = (uid) => {
+      const db = as(uid)
+      return runTransaction(db, async (tx) => {
+        const feeRef = doc(db, 'clientFees', 'c1')
+        const prev = (await tx.get(feeRef)).data()
+        await tx.get(doc(db, 'clients', 'c1'))
+        const history = [{ until: '2026-11', monthlyFee: prev.monthlyFee, extraHourlyRate: prev.extraHourlyRate, changedAt: Date.now(), changedBy: uid }]
+        tx.set(feeRef, { ...prev, monthlyFee: 7000, updatedAt: Date.now(), updatedBy: uid, history })
+        tx.update(doc(db, 'clients', 'c1'), { monthlyFee: deleteField(), feePackage: deleteField(), extraHourlyRate: deleteField(), annualAdjustment: deleteField() })
+      })
+    }
+    await assertFails(save('sup1'))
+    await assertSucceeds(save('admin'))
   })
   await t.test('las órdenes se asignan a quien tiene el nivel requerido (RN-11)', async () => {
     const db = as('sup1')

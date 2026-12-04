@@ -13,6 +13,7 @@ import {
   onSnapshot,
   query,
   QueryConstraint,
+  runTransaction,
   setDoc,
   where,
   writeBatch,
@@ -36,7 +37,8 @@ import type {
 import { DEFAULT_PARAMS } from './types'
 import { classifyEvents } from './engine/classify'
 import { consolidate, mergeWithExisting, planIdlePeriods } from './engine/consolidate'
-import { todayKey } from './engine/dates'
+import { feeForMonth, feeHistoryAfterSave } from './engine/costing'
+import { monthOf, todayKey } from './engine/dates'
 import { retentionCutoff, retentionDue } from './engine/retention'
 
 export const COL = {
@@ -301,12 +303,15 @@ export function useClientFees(enabled: boolean): { fees: Map<string, ClientFee>;
   return { fees, error: q.error }
 }
 
-// El cliente con su iguala, para el margen y la configuración. Sin documento en clientFees se usa lo que
-// tenga el cliente (datos anteriores a esta separación, que migrateClientFees mueve).
-export function withFees(clients: Client[], fees: Map<string, ClientFee>): Client[] {
+// El cliente con su iguala, para el margen y la configuración. Con mes (YYYY-MM), la iguala y la tarifa de extras
+// que rigieron ese mes según el historial (feeForMonth); sin mes, las vigentes. Sin documento en clientFees se usa
+// lo que tenga el cliente (datos anteriores a esta separación, que migrateClientFees mueve).
+export function withFees(clients: Client[], fees: Map<string, ClientFee>, month?: string): Client[] {
   return clients.map((c) => {
     const f = fees.get(c.id)
-    return f ? { ...c, monthlyFee: f.monthlyFee, feePackage: f.feePackage, extraHourlyRate: f.extraHourlyRate, annualAdjustment: f.annualAdjustment } : c
+    if (!f) return c
+    const { monthlyFee, extraHourlyRate } = month ? feeForMonth(f, month) : f
+    return { ...c, monthlyFee, feePackage: f.feePackage, extraHourlyRate, annualAdjustment: f.annualAdjustment }
   })
 }
 
@@ -324,12 +329,23 @@ export function feeDoc(data: Partial<FeeData>, actor: AppUser): Omit<ClientFee, 
 // Quita del cliente los campos de iguala (los lee cualquier contador).
 export const clearClientFeeFields = () => Object.fromEntries(FEE_FIELDS.map((k) => [k, deleteField()]))
 
-// Guarda la iguala aparte y la borra del cliente en el mismo lote.
+// Guarda la iguala aparte y la borra del cliente en la misma transacción. Si cambian la iguala o la tarifa de
+// extras, los valores anteriores pasan al historial (feeHistoryAfterSave) para que los meses cerrados no cambien.
+// Sin documento en clientFees, los anteriores son los que tenga el cliente (datos viejos) o 0: sin iguala.
 export async function saveClientFee(actor: AppUser, clientId: string, data: FeeData): Promise<void> {
-  const batch = writeBatch(db)
-  batch.set(doc(db, COL.fees, clientId), feeDoc(data, actor))
-  batch.update(doc(db, 'clients', clientId), clearClientFeeFields())
-  await batch.commit()
+  const feeRef = doc(db, COL.fees, clientId)
+  const clientRef = doc(db, 'clients', clientId)
+  await runTransaction(db, async (tx) => {
+    const feeSnap = await tx.get(feeRef)
+    const clientSnap = await tx.get(clientRef)
+    const legacy = (clientSnap.data() ?? {}) as Partial<FeeData>
+    const prev = feeSnap.exists()
+      ? (feeSnap.data() as Omit<ClientFee, 'id'>)
+      : { monthlyFee: legacy.monthlyFee ?? 0, extraHourlyRate: legacy.extraHourlyRate ?? 0 }
+    const history = feeHistoryAfterSave(prev, data, monthOf(todayKey()), actor.id, Date.now())
+    tx.set(feeRef, history.length ? { ...feeDoc(data, actor), history } : feeDoc(data, actor))
+    tx.update(clientRef, clearClientFeeFields())
+  })
 }
 
 // Mueve a clientFees las igualas que quedaron guardadas en clients (datos de prueba anteriores).

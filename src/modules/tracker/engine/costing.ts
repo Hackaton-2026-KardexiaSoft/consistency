@@ -1,7 +1,7 @@
 // Costeo y margen (RF-COS-01 a 04, RF-COB-01 a 03, RN-05, RN-06, RN-12).
 import type { Client, ClientRate } from '../../../models'
-import type { LevelCost, ProcessKey, TrackerBlock, WorkOrder } from '../types'
-import { addDays } from './dates'
+import type { ClientFee, ClientFeeHistory, LevelCost, ProcessKey, TrackerBlock, WorkOrder } from '../types'
+import { addDays, shiftMonth } from './dates'
 import { generateOrders } from './orders'
 
 const OPEN_END = '9999-12-31'
@@ -107,6 +107,34 @@ export interface ClientMarginRow {
   marginPct: number | null
   missingCostMinutes: number
   missingExtraRate: boolean
+}
+
+type FeeValues = Pick<ClientFee, 'monthlyFee' | 'extraHourlyRate'>
+
+// Iguala y tarifa de extras que rigieron en un mes (YYYY-MM): la primera entrada del historial, ordenado por
+// until, con until >= mes; si no hay, los valores actuales. Sin historial son siempre los actuales.
+export function feeForMonth(fee: FeeValues & Pick<ClientFee, 'history'>, month: string): FeeValues {
+  const past = [...(fee.history ?? [])].sort((a, b) => a.until.localeCompare(b.until)).find((h) => h.until >= month)
+  return past ? { monthlyFee: past.monthlyFee, extraHourlyRate: past.extraHourlyRate } : { monthlyFee: fee.monthlyFee, extraHourlyRate: fee.extraHourlyRate }
+}
+
+// Historial al guardar la iguala: si cambian la iguala o la tarifa de extras, los valores anteriores rigen hasta el
+// mes anterior al del cambio, así los meses cerrados no se recalculan con la iguala nueva (RN-12).
+// Si ya hay una entrada para ese mes (otro cambio en el mismo mes) se conserva: guarda lo que de verdad rigió.
+export function feeHistoryAfterSave(
+  prev: (FeeValues & Pick<ClientFee, 'history'>) | undefined,
+  next: FeeValues,
+  changeMonth: string,
+  changedBy: string,
+  changedAt: number
+): ClientFeeHistory[] {
+  const history = prev?.history ?? []
+  if (!prev) return history
+  const before = { monthlyFee: prev.monthlyFee ?? 0, extraHourlyRate: prev.extraHourlyRate ?? 0 }
+  if (before.monthlyFee === (next.monthlyFee ?? 0) && before.extraHourlyRate === (next.extraHourlyRate ?? 0)) return history
+  const until = shiftMonth(changeMonth, -1)
+  if (history.some((h) => h.until === until)) return history
+  return [...history, { until, ...before, changedAt, changedBy }].sort((a, b) => a.until.localeCompare(b.until))
 }
 
 function extraRate(client: Client | undefined, rates: ClientRate[], dateKey: string): number | undefined {
