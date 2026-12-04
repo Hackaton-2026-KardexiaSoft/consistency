@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useState } from 'react'
 import { sendPasswordResetEmail } from 'firebase/auth'
 import { auth } from '../../firebase/config'
@@ -109,8 +110,7 @@ export default function UsersPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Usuarios</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Da de alta a tu equipo y define qué puede ver y hacer cada rol</p>
+      <PageHeader title="Usuarios" description="Da de alta a tu equipo y define qué puede ver y hacer cada rol" />
 
       {notice && <div className="alert alert-success">{notice}</div>}
       {error && !showForm && <div className="alert alert-error">{error}</div>}

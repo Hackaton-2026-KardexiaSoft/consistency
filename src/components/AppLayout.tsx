@@ -1,6 +1,6 @@
 
 import { useEffect, useRef, useState } from 'react'
-import { Bell, LogOut, Menu, Plus, X } from 'lucide-react'
+import { Bell, LogOut, Menu, Plus, TriangleAlert, X } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { where, getFirestore, doc, getDoc } from 'firebase/firestore'
 import { useAuth, homeRouteForRole } from '../hooks/useAuth'
@@ -139,12 +139,13 @@ export default function AppLayout() {
         className="main-content max-w-[700px] my-10 mx-auto p-5"
       >
         <div
-          className="alert alert-error mb-5 p-[15px] bg-[#fff3cd] text-[#856404] rounded-[6px]"
+          className="alert alert-warning mb-5 flex items-start gap-2"
         >
-          ⚠️ <strong>Cambio de contraseña obligatorio:</strong>{' '}
+          <TriangleAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span><strong>Cambio de contraseña obligatorio:</strong>{' '}
           Esta es una cuenta nueva. Por seguridad, debes
           cambiar tu contraseña temporal para poder utilizar
-          el sistema.
+          el sistema.</span>
         </div>
 
         <PanelUser
@@ -165,11 +166,11 @@ export default function AppLayout() {
 
   return (
     <div className="flex min-h-screen bg-canvas print:block">
-      <a href="#contenido-principal" className="fixed top-3 left-3 z-50 -translate-y-[200%] rounded-lg bg-brand px-4 py-2 font-semibold text-white no-underline focus:translate-y-0 print:hidden">
+      <a href="#contenido-principal" className="fixed top-3 left-3 z-50 -translate-y-[200%] rounded-lg bg-action px-4 py-2 font-semibold text-white no-underline focus:translate-y-0 print:hidden">
         Saltar al contenido
       </a>
-      <aside className="sticky top-0 hidden h-dvh w-[248px] shrink-0 flex-col overflow-y-auto bg-brand text-white lg:flex print:hidden">
-        <div className="px-5 pt-5 pb-4">
+      <aside className="sticky top-0 hidden h-dvh w-[256px] shrink-0 flex-col overflow-y-auto bg-ink text-white lg:flex print:hidden">
+        <div className="px-5 pt-5 pb-6">
           <WorkspaceBrand to={base} />
         </div>
         <AppNavigation base={base} role={profile.role} />
@@ -195,14 +196,14 @@ export default function AppLayout() {
               <WorkspaceBrand to={base} />
             </div>
 
-            <span className="hidden rounded-full bg-brand-soft px-3 py-1.5 text-xs font-semibold text-brand lg:inline">
+            <span className="hidden rounded-full border border-solid border-border bg-subtle px-3 py-1 text-xs font-semibold tracking-wide text-muted lg:inline">
               {ROLE_LABEL[profile.role]}
             </span>
 
             <div className="order-last flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-border pt-2 lg:order-none lg:ml-auto lg:w-auto lg:justify-start lg:border-t-0 lg:pt-0">
               <QuickTimer />
               {canCreateTask && (
-                <Link to={`${base}/tasks?new=1`} className="btn btn-ghost inline-flex min-h-10 items-center gap-1.5 px-3 no-underline">
+                <Link to={`${base}/tasks?new=1`} className="btn min-h-10 px-4 no-underline">
                   <Plus size={16} aria-hidden="true" />
                   Nueva tarea
                 </Link>
@@ -212,22 +213,22 @@ export default function AppLayout() {
             <div className="flex items-center gap-1 sm:gap-2">
               <Link
                 to={`${base}/notifications`}
-                className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-brand hover:bg-brand-soft"
+                className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-lg border border-solid border-border bg-surface text-ink hover:bg-subtle"
                 aria-label={unread > 0 ? `Notificaciones, ${unread} sin leer` : 'Notificaciones'}
               >
-                <Bell size={19} aria-hidden="true" />
+                <Bell size={18} strokeWidth={1.75} aria-hidden="true" />
                 {unread > 0 && (
-                  <span aria-hidden="true" className="absolute top-0.5 right-0.5 grid h-[17px] min-w-[17px] place-items-center rounded-full bg-danger px-0.5 text-[0.65rem] font-bold text-white">
+                  <span aria-hidden="true" className="absolute -top-1 -right-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-danger px-1 font-mono text-[0.65rem] font-semibold text-white">
                     {unread > 9 ? '9+' : unread}
                   </span>
                 )}
               </Link>
-              <Link to={`${base}/panel-user`} aria-label="Mi perfil" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-1 text-brand no-underline hover:bg-brand-soft sm:px-2">
+              <Link to={`${base}/panel-user`} aria-label="Mi perfil" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-1 text-ink no-underline hover:bg-subtle sm:px-2">
                 <span className="avatar" aria-hidden="true">{initials(profile.name)}</span>
                 <span className="hidden max-w-36 truncate text-sm font-semibold xl:inline">{profile.name}</span>
               </Link>
-              <button type="button" aria-label="Salir" onClick={handleLogout} className="inline-flex min-h-11 min-w-10 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-transparent px-2 text-brand hover:bg-brand-soft">
-                <LogOut size={17} aria-hidden="true" />
+              <button type="button" aria-label="Salir" onClick={handleLogout} className="inline-flex min-h-11 min-w-10 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-transparent px-2 text-muted hover:bg-subtle hover:text-ink">
+                <LogOut size={17} strokeWidth={1.75} aria-hidden="true" />
                 <span className="hidden text-sm lg:inline">Salir</span>
               </button>
             </div>
@@ -246,7 +247,7 @@ export default function AppLayout() {
         onCancel={() => setMenuOpen(false)}
         onClose={() => setMenuOpen(false)}
         onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close() }}
-        className="inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-[min(20rem,calc(100%-1rem))] max-w-none border-0 bg-brand p-0 text-white backdrop:bg-brand/55"
+        className="inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-[min(20rem,calc(100%-1rem))] max-w-none border-0 bg-ink p-0 text-white backdrop:bg-ink/55"
       >
         <div className="flex min-h-full flex-col">
           <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3">
@@ -255,7 +256,7 @@ export default function AppLayout() {
               <X size={20} aria-hidden="true" />
             </button>
           </div>
-          <p className="mx-6 mt-0 mb-4 text-sm text-[#c7cfec]">{ROLE_LABEL[profile.role]}</p>
+          <p className="mx-6 mt-0 mb-4 text-sm text-nav-text">{ROLE_LABEL[profile.role]}</p>
           <AppNavigation base={base} role={profile.role} onNavigate={() => menu.current?.close()} />
         </div>
       </dialog>

@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useState } from 'react'
 import { trackedAppsService } from './trackedAppsService'
 import { useAuth } from '../../hooks/useAuth'
@@ -52,8 +53,7 @@ export default function TrackedAppsPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Aplicaciones a registrar</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Lea Memory solo registra la actividad de tu equipo cuando entra a las aplicaciones de esta lista</p>
+      <PageHeader title="Aplicaciones a registrar" description="Lea Memory solo registra la actividad de tu equipo cuando entra a las aplicaciones de esta lista" />
 
       <div className="alert alert-info">
         Es una lista de <strong>sitios web</strong>: un dominio cubre también sus subdominios (<code>sat.gob.mx</code> incluye <code>portal.sat.gob.mx</code>).

@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useState } from 'react'
 import { tasksService } from '../tasks/tasksService'
 import { isOverdue } from '../tasks/TasksPage'
@@ -50,8 +51,7 @@ export default function TeamDashboardPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Dashboard del equipo</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">Horas y avance de {members.length} colaboradores activos</p>
+      <PageHeader title="Panel del equipo" description={<>Horas y avance de {members.length} colaboradores activos</>} />
 
       <div className="toolbar">
         <select value={period} onChange={(e) => setPeriod(e.target.value)}>

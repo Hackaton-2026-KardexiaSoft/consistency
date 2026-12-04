@@ -1,3 +1,4 @@
+import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useState } from 'react'
 import { where } from 'firebase/firestore'
 import { clientsService } from '../clients/clientsService'
@@ -51,10 +52,7 @@ export default function RatesPage() {
 
   return (
     <div className="min-w-0">
-      <h1>Tarifas por cliente</h1>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">
-        Precio por hora que se cobra a cada cliente. El cobro estimado usa la tarifa vigente en la fecha en que se trabajó.
-      </p>
+      <PageHeader title="Tarifas por cliente" description="Precio por hora que se cobra a cada cliente. El cobro estimado usa la tarifa vigente en la fecha en que se trabajó." />
 
       <div className="toolbar">
         <select value={clientId} onChange={(e) => { setClientId(e.target.value); setError('') }}>
