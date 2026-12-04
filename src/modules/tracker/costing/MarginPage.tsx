@@ -8,7 +8,7 @@ import type { LevelCost, TrackerBlock, WorkOrder } from '../types'
 import { PROCESS_LABEL } from '../types'
 import { COL, useClientFees, useLive, withFees } from '../data'
 import { fmtDay, fmtHM, fmtMonth, monthOf, shiftMonth, todayKey } from '../engine/dates'
-import { clientMargins, orderProgress, processBreakdown, suggestedFee } from '../engine/costing'
+import { clientMargins, MARGIN_EXPORT_HEADERS, marginExportRows, orderProgress, processBreakdown, suggestedFee } from '../engine/costing'
 import { ErrorNote, money, Stat, useClients } from '../ui'
 
 type Tab = 'clients' | 'process' | 'orders' | 'extras'
@@ -62,41 +62,21 @@ export default function MarginPage() {
   // Planeado vs real: órdenes asignadas o con horas, de mayor a menor desviación.
   const planned = progress.filter((p) => p.realHours > 0 || p.order.status !== 'GENERATED').sort((a, b) => (b.deviationPct ?? -999) - (a.deviationPct ?? -999))
 
-  const exportCsv = () =>
-    download(
-      `margen-${month}.csv`,
-      csv([
-        ['Cliente', 'RFC', 'Iguala', 'Extras', 'Costo', 'Margen', 'Margen %', 'Horas aprobadas', 'Avisos'],
-        ...rows.map((r) => [
-          r.clientName,
-          byId.get(r.clientId)?.rfc ?? '',
-          r.fee,
-          r.extras,
-          r.cost,
-          r.margin,
-          r.marginPct,
-          (r.minutes / 60).toFixed(2),
-          [r.fee === null ? 'Sin iguala' : '', r.missingCostMinutes ? 'Horas sin costo' : '', r.missingExtraRate ? 'Extras sin tarifa' : ''].filter(Boolean).join('; '),
-        ]),
-      ])
-    )
+  // CSV y Excel con las mismas columnas, incluidos RFC y avisos (marginExportRows).
+  const exportRows = () => marginExportRows(rows, (id) => byId.get(id)?.rfc ?? '')
+
+  const exportCsv = () => download(`margen-${month}.csv`, csv([MARGIN_EXPORT_HEADERS, ...exportRows()]))
 
   const exportExcel = async () => {
     const ExcelJS = (await import('exceljs')).default
     const wb = new ExcelJS.Workbook()
     const ws = wb.addWorksheet(`Margen ${month}`)
-    ws.columns = [
-      { header: 'Cliente', key: 'c', width: 36 },
-      { header: 'Iguala', key: 'f', width: 14 },
-      { header: 'Extras', key: 'e', width: 14 },
-      { header: 'Costo', key: 'k', width: 14 },
-      { header: 'Margen', key: 'm', width: 14 },
-      { header: 'Margen %', key: 'p', width: 10 },
-      { header: 'Horas', key: 'h', width: 10 },
-    ]
-    rows.forEach((r) => ws.addRow({ c: r.clientName, f: r.fee ?? 0, e: r.extras, k: r.cost, m: r.margin, p: r.marginPct, h: Math.round((r.minutes / 60) * 100) / 100 }))
+    const widths = [36, 16, 14, 14, 14, 14, 10, 12, 40]
+    ws.columns = MARGIN_EXPORT_HEADERS.map((header, i) => ({ header, width: widths[i] }))
+    exportRows().forEach((r) => ws.addRow(r))
     ws.getRow(1).font = { bold: true }
-    ;['f', 'e', 'k', 'm'].forEach((k) => (ws.getColumn(k).numFmt = '"$"#,##0.00'))
+    ;[3, 4, 5, 6].forEach((c) => (ws.getColumn(c).numFmt = '"$"#,##0.00'))
+    ws.getColumn(8).numFmt = '0.00'
     const buf = await wb.xlsx.writeBuffer()
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))

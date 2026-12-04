@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
 import type { ClientFeeHistory, LevelCost } from '../types'
-import { feeForMonth, feeHistoryAfterSave, planLevelCost, suggestedFee, validateLevelCost } from './costing'
+import type { ClientMarginRow } from './costing'
+import { feeForMonth, feeHistoryAfterSave, MARGIN_EXPORT_HEADERS, marginExportRows, marginWarnings, planLevelCost, suggestedFee, validateLevelCost } from './costing'
 
 const client = (id: string, extra: Partial<Client> = {}): Client => ({
   id,
@@ -158,5 +159,45 @@ describe('iguala de cada mes (RN-12)', () => {
       ['2026-10', 3900],
       ['2027-01', 4200],
     ])
+  })
+})
+
+describe('exportación del margen (RF-COS-04, RF-COS-06)', () => {
+  const row = (extra: Partial<ClientMarginRow> = {}): ClientMarginRow => ({
+    clientId: 'c1',
+    clientName: 'Cliente c1',
+    fee: 3900,
+    extras: 0,
+    cost: 1200,
+    minutes: 90,
+    margin: 2700,
+    marginPct: 69.2,
+    missingCostMinutes: 0,
+    missingExtraRate: false,
+    ...extra,
+  })
+  const rfc = (id: string) => (id === 'c1' ? 'AAA010101AAA' : '')
+
+  it('cada fila trae las mismas columnas que el encabezado, con RFC y avisos', () => {
+    expect(MARGIN_EXPORT_HEADERS).toEqual(['Cliente', 'RFC', 'Iguala', 'Extras', 'Costo', 'Margen', 'Margen %', 'Horas aprobadas', 'Avisos'])
+    const out = marginExportRows([row(), row({ clientId: 'c2', clientName: 'Cliente c2' })], rfc)
+    expect(out.every((r) => r.length === MARGIN_EXPORT_HEADERS.length)).toBe(true)
+    expect(out[0]).toEqual(['Cliente c1', 'AAA010101AAA', 3900, 0, 1200, 2700, 69.2, 1.5, ''])
+    expect(out[1][1]).toBe('')
+  })
+
+  it('los faltantes van en la columna de avisos en lugar de ocultarse', () => {
+    const r = row({ fee: null, missingCostMinutes: 30, missingExtraRate: true, marginPct: null })
+    expect(marginWarnings(r)).toEqual(['Sin iguala', 'Horas sin costo', 'Extras sin tarifa'])
+    const [out] = marginExportRows([r], rfc)
+    // Sin iguala la celda queda vacía, no en 0.
+    expect(out[2]).toBeNull()
+    expect(out[6]).toBeNull()
+    expect(out[8]).toBe('Sin iguala; Horas sin costo; Extras sin tarifa')
+  })
+
+  it('las horas aprobadas se redondean a dos decimales', () => {
+    expect(marginExportRows([row({ minutes: 100 })], rfc)[0][7]).toBe(1.67)
+    expect(marginWarnings(row())).toEqual([])
   })
 })

@@ -181,6 +181,18 @@ export function clientMargins(blocks: TrackerBlock[], clients: Client[], rates: 
   return rows.sort((a, b) => a.margin - b.margin)
 }
 
+// RF-COS-04: faltantes de cada cliente, para no ocultarlos en pantalla ni en los reportes.
+export function marginWarnings(r: ClientMarginRow): string[] {
+  return [r.fee === null ? 'Sin iguala' : '', r.missingCostMinutes ? 'Horas sin costo' : '', r.missingExtraRate ? 'Extras sin tarifa' : ''].filter(Boolean)
+}
+
+// RF-COS-06: las mismas columnas para CSV y Excel.
+export const MARGIN_EXPORT_HEADERS = ['Cliente', 'RFC', 'Iguala', 'Extras', 'Costo', 'Margen', 'Margen %', 'Horas aprobadas', 'Avisos']
+
+export function marginExportRows(rows: ClientMarginRow[], rfcOf: (clientId: string) => string): (string | number | null)[][] {
+  return rows.map((r) => [r.clientName, rfcOf(r.clientId), r.fee, r.extras, r.cost, r.margin, r.marginPct, Math.round((r.minutes / 60) * 100) / 100, marginWarnings(r).join('; ')])
+}
+
 export function processBreakdown(blocks: TrackerBlock[]): { process: ProcessKey; minutes: number; cost: number }[] {
   const acc = new Map<ProcessKey, { minutes: number; cost: number }>()
   for (const b of blocks.filter((x) => x.status === 'APPROVED')) {
