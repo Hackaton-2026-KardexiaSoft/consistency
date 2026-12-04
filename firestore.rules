@@ -795,23 +795,41 @@ service cloud.firestore {
           && weekOpen(request.auth.uid, resource.data.weekKey));
     }
 
-    function evidenceOk(d) {
-      return d.evidence == null || (d.evidence.dataUrl is string && d.evidence.dataUrl.size() <= 1000000);
+    // Evidencia: solo JPEG o PDF como data URL en base64 (fileToEvidence); nunca javascript: ni HTML.
+    function validEvidence(e) {
+      return e == null
+        || (e.keys().hasOnly(['name', 'mime', 'dataUrl', 'uploadedAt'])
+          && e.mime in ['image/jpeg', 'application/pdf']
+          && e.name is string && e.name.size() <= 255
+          && e.dataUrl is string && e.dataUrl.size() <= 1000000
+          && e.dataUrl.matches('^data:' + e.mime + ';base64,[A-Za-z0-9+/=]*$'));
     }
 
-    // Inactividad con motivo y evidencia: solo la ven el colaborador, su coordinador y la administradora (RF-INA-03).
-    // Al editar, el periodo guardado también debe ser suyo y de una semana abierta.
+    function validIdle(p) {
+      return p.start is int && p.end is int && p.end >= p.start
+        && p.minutes == math.round((p.end - p.start) / 60000.0)
+        && p.reason in ['', 'COMIDA', 'SALIDA_CLIENTE', 'TRAMITE', 'LLAMADA', 'JUNTA', 'PERSONAL', 'OTRO']
+        && p.resolution in ['PENDING', 'DISCARD', 'KEEP', 'ACTIVITY']
+        // RN-20: una salida sin evidencia queda marcada para el coordinador.
+        && p.needsReview == (p.reason in ['SALIDA_CLIENTE', 'TRAMITE'] && p.evidence == null)
+        && validEvidence(p.evidence);
+    }
+
+    // Inactividad con motivo y evidencia: la escribe solo el colaborador (RF-INA-01 a 05).
     match /idlePeriods/{periodId} {
       allow read: if reviewer() || isMine(resource.data);
-      allow create: if reviewer()
-        || (isMine(request.resource.data)
-          && weekOpen(request.auth.uid, request.resource.data.weekKey)
-          && evidenceOk(request.resource.data));
-      allow update: if reviewer()
-        || (isMine(resource.data) && isMine(request.resource.data)
-          && weekOpen(request.auth.uid, resource.data.weekKey)
-          && weekOpen(request.auth.uid, request.resource.data.weekKey)
-          && evidenceOk(request.resource.data));
+      allow create: if isMine(request.resource.data)
+        && periodId == request.auth.uid + '_' + string(request.resource.data.start)
+        && datesOk(request.resource.data)
+        && validIdle(request.resource.data)
+        && weekOpen(request.auth.uid, request.resource.data.weekKey);
+      allow update: if isMine(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'end', 'minutes', 'reason', 'reasonNote', 'evidence', 'resolution', 'clientId', 'process', 'blockId', 'needsReview', 'createdAt', 'updatedAt'])
+        && (request.resource.data.end == resource.data.end
+          || (resource.data.resolution == 'PENDING' && request.resource.data.end > resource.data.end))
+        && validIdle(request.resource.data)
+        && weekOpen(request.auth.uid, resource.data.weekKey);
       allow delete: if isAdminRole();
     }
 
