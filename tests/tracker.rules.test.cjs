@@ -38,14 +38,16 @@ const USERS = {
   admin: { role: 'ADMIN', active: true, name: 'Administradora' },
 }
 
-// Evento como lo manda el agente (agente_firestore.py).
+// Evento como lo manda el agente (agente_firestore.py): exactamente estas 14 claves.
 const event = (userId, extra = {}) => ({
   userId,
   deviceId: `pc-${userId}`,
+  deviceName: `PC-${userId}`,
   kind: 'WINDOW',
   app: 'excel.exe',
   title: 'Balanza ACME',
   url: '',
+  path: 'C:/Clientes/ACME/Balanza.xlsx',
   start: T0,
   end: T0 + 60000,
   durationSec: 60,
@@ -272,6 +274,18 @@ test('Eventos crudos (trackerEvents)', async (t) => {
     await assertFails(setDoc(doc(db, 'trackerEvents', 'malo-5'), event('op1', { durationSec: 1.5 })))
     await assertFails(setDoc(doc(db, 'trackerEvents', 'malo-6'), event('op1', { start: T0 + 3 * DAY_MS, end: T0 + 3 * DAY_MS + 60000 })))
     await assertFails(setDoc(doc(db, 'trackerEvents', 'malo-7'), event('op1', { date: '2026-13-01' })))
+  })
+  await t.test('solo las claves del agente, con tipo y tamaño acotados', async () => {
+    const db = as('op1')
+    const { deviceName, path, ...minimo } = event('op1', { start: T0 + 240000, end: T0 + 300000 })
+    await assertSucceeds(setDoc(doc(db, 'trackerEvents', 'sin-opcionales'), minimo))
+    await assertSucceeds(setDoc(doc(db, 'trackerEvents', 'simulador'), event('op1', { source: 'SIMULATOR', deviceId: 'sim-op1', start: T0 + 300000, end: T0 + 360000 })))
+    await assertFails(setDoc(doc(db, 'trackerEvents', 'extra-1'), event('op1', { screenshot: 'data:image/png;base64,AAAA' })))
+    await assertFails(setDoc(doc(db, 'trackerEvents', 'extra-2'), event('op1', { source: 'DEMO' })))
+    await assertFails(setDoc(doc(db, 'trackerEvents', 'extra-3'), event('op1', { deviceName: 'x'.repeat(201) })))
+    await assertFails(setDoc(doc(db, 'trackerEvents', 'extra-4'), event('op1', { path: 'x'.repeat(2001) })))
+    await assertFails(setDoc(doc(db, 'trackerEvents', 'extra-5'), event('op1', { createdAt: String(T0) })))
+    await assertFails(setDoc(doc(db, 'trackerEvents', 'extra-6'), event('op1', { deviceId: 12 })))
   })
   await t.test('reenviar es idempotente y reescribir no cambia dueño, equipo, inicio, fecha ni origen', async () => {
     const db = as('op1')

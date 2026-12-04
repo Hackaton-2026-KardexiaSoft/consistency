@@ -700,11 +700,18 @@ service cloud.firestore {
     }
 
     // Eventos crudos: los escribe el agente (o el simulador) con la sesión del propio colaborador.
+    // Solo las 14 claves que mandan agente_firestore.py y simulator.ts, con tipo y tamaño acotados.
     function validEvent(e) {
-      return e.kind in ['WINDOW', 'IDLE', 'SERVER']
+      return e.keys().hasOnly(['userId', 'deviceId', 'deviceName', 'app', 'title', 'url', 'path', 'start', 'end', 'durationSec', 'kind', 'date', 'source', 'createdAt'])
+        && e.kind in ['WINDOW', 'IDLE', 'SERVER']
+        && e.source in ['AGENT', 'SIMULATOR']
+        && e.deviceId is string && e.deviceId.size() <= 200
+        && e.get('deviceName', '') is string && e.get('deviceName', '').size() <= 200
         && e.app is string && e.app.size() <= 300
         && e.title is string && e.title.size() <= 2000
         && e.url is string && e.url.size() <= 2000
+        && e.get('path', '') is string && e.get('path', '').size() <= 2000
+        && e.createdAt is int
         && e.start is int && e.end is int && e.end >= e.start
         && e.durationSec is int && e.durationSec >= 0
         && e.durationSec * 1000 <= e.end - e.start
