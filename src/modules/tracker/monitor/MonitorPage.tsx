@@ -10,6 +10,9 @@ import { timeAgo } from '../../../services/period'
 
 const STALE_MS = 3 * 60 * 1000
 
+// La hora del servidor no depende del reloj de la PC; los agentes viejos solo mandan lastSync.
+const syncedAt = (d: Device) => d.serverSync?.toMillis?.() ?? d.lastSync
+
 export default function MonitorPage() {
   const { profile } = useAuth()
   const users = useUsers()
@@ -25,7 +28,7 @@ export default function MonitorPage() {
   if (!profile) return null
   if (!ok) return <div className="module-page"><h1>Monitor en vivo</h1><p>No tienes permiso para ver esta sección.</p></div>
 
-  const rows = [...devices.items].sort((a, b) => b.lastSync - a.lastSync)
+  const rows = [...devices.items].sort((a, b) => syncedAt(b) - syncedAt(a))
   return (
     <div className="module-page">
       <h1>Monitor en vivo</h1>
@@ -45,7 +48,8 @@ export default function MonitorPage() {
         </thead>
         <tbody>
           {rows.map((d) => {
-            const offline = Date.now() - d.lastSync > STALE_MS
+            const last = syncedAt(d)
+            const offline = Date.now() - last > STALE_MS
             const label = offline ? 'Sin conexión' : d.status === 'PAUSED' ? 'En pausa privada' : d.idle ? 'Inactivo' : 'Capturando'
             const dot = offline || d.status === 'PAUSED' ? 'tt-off-dot' : d.idle ? 'tt-idle-dot' : ''
             return (
@@ -66,7 +70,7 @@ export default function MonitorPage() {
                   {d.status === 'PAUSED' ? <span className="muted">Oculto durante la pausa</span> : d.currentTitle}
                   {d.status !== 'PAUSED' && d.currentUrl && <div className="muted">{d.currentUrl}</div>}
                 </td>
-                <td>{d.lastSync ? timeAgo(d.lastSync) : '—'}</td>
+                <td>{last ? timeAgo(last) : '—'}</td>
                 <td className="num" title="Eventos guardados en la PC que aún no suben (sin conexión o rechazados)">
                   {d.queued ? <span className={d.queued >= 200 ? 'tt-neg' : ''}>{d.queued}</span> : <span className="muted">0</span>}
                 </td>

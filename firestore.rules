@@ -945,13 +945,16 @@ service cloud.firestore {
     }
 
     // Equipo del agente (RF-CAP-08): solo el dueño lo crea o actualiza, con hora real.
+    // serverSync lo pone el servidor (REQUEST_TIME); con él, la hora de la PC (lastSync) puede venir desviada.
     function validDevice(d) {
-      return d.keys().hasOnly(['userId', 'userName', 'name', 'os', 'agentVersion', 'lastSync', 'status', 'currentApp', 'currentTitle', 'currentUrl', 'idle', 'consentAt', 'queued'])
+      return d.keys().hasOnly(['userId', 'userName', 'name', 'os', 'agentVersion', 'lastSync', 'serverSync', 'status', 'currentApp', 'currentTitle', 'currentUrl', 'idle', 'consentAt', 'queued'])
         && d.userName is string && d.userName.size() <= 200
         && d.status in ['CAPTURING', 'PAUSED', 'OFFLINE']
         && d.lastSync is int
-        && d.lastSync > request.time.toMillis() - 600000
-        && d.lastSync < request.time.toMillis() + 600000;
+        && (d.get('serverSync', null) == request.time
+          || (!('serverSync' in d)
+            && d.lastSync > request.time.toMillis() - 600000
+            && d.lastSync < request.time.toMillis() + 600000));
     }
 
     match /devices/{deviceId} {

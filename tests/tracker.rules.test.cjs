@@ -6,7 +6,7 @@ const fs = require('node:fs')
 
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing')
 
-const { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where, writeBatch } = require('firebase/firestore')
+const { collection, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, where, writeBatch } = require('firebase/firestore')
 
 const projectId = 'demo-tracker-rules'
 let env
@@ -607,6 +607,13 @@ test('Bitácora y equipos', async (t) => {
     await assertFails(setDoc(doc(db, 'devices', 'op2_pc-estado'), device('op2', { status: 'HACKED' })))
     await assertFails(setDoc(doc(db, 'devices', 'op2_pc-captura'), device('op2', { screenshot: 'data:image/png;base64,AAAA' })))
     await assertFails(setDoc(doc(db, 'devices', 'op2_pc-nombre'), device('op2', { userName: 'x'.repeat(201) })))
+  })
+  await t.test('con serverSync del servidor, la hora de la PC puede venir desviada', async () => {
+    const db = as('op2')
+    await assertSucceeds(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { lastSync: Date.now() - 3600000, serverSync: serverTimestamp() })))
+    await assertSucceeds(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { lastSync: Date.now() + 3600000, serverSync: serverTimestamp() })))
+    await assertFails(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { serverSync: Timestamp.fromMillis(Date.now()) })))
+    await assertFails(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { lastSync: Date.now() - 3600000, serverSync: Timestamp.fromMillis(Date.now() - 3600000) })))
   })
   await t.test('nadie se apropia del equipo de otra persona', async () => {
     await assertFails(setDoc(doc(as('op2'), 'devices', 'op1_pc-op1'), device('op2')))

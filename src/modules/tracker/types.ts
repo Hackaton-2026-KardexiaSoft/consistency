@@ -253,7 +253,8 @@ export interface Device {
   name: string
   os: string
   agentVersion: string
-  lastSync: number
+  lastSync: number // hora de la PC
+  serverSync?: { toMillis(): number } | null // hora del servidor al recibir el latido (Timestamp)
   status: 'CAPTURING' | 'PAUSED' | 'OFFLINE'
   currentApp: string
   currentTitle: string
