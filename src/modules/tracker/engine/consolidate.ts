@@ -57,6 +57,7 @@ export function emptyBlock(userId: string, date: string, now = Date.now()): NewB
     frozenLevel: null,
     frozenHourlyCost: null,
     frozenCost: null,
+    frozenCostId: null,
     approvedBy: '',
     approvedAt: null,
     createdAt: now,

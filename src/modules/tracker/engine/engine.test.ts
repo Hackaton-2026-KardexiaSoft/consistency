@@ -186,6 +186,13 @@ describe('costeo', () => {
     expect(freezeCost({ minutes: 90, date: '2026-12-03' }, 2, costs).frozenCost).toBe(375)
   })
 
+  it('guarda qué vigencia se usó al congelar (TT-12)', () => {
+    expect(freezeCost({ minutes: 60, date: '2026-11-15' }, 2, costs)).toEqual({ frozenLevel: 2, frozenHourlyCost: 200, frozenCost: 200, frozenCostId: '1' })
+    expect(freezeCost({ minutes: 60, date: '2026-12-03' }, 2, costs).frozenCostId).toBe('2')
+    expect(freezeCost({ minutes: 60, date: '2026-12-03' }, 3, costs)).toEqual({ frozenLevel: 3, frozenHourlyCost: null, frozenCost: null, frozenCostId: null })
+    expect(freezeCost({ minutes: 60, date: '2026-12-03' }, undefined, costs).frozenLevel).toBeNull()
+  })
+
   it('rechaza vigencias traslapadas (RF-ADM-03)', () => {
     expect(validateLevelCost(costs, { level: 2, hourlyCost: 300, validFrom: '2026-12-15', validTo: '' })).toMatch(/traslapa/)
     expect(validateLevelCost(costs, { level: 3, hourlyCost: 300, validFrom: '2026-12-15', validTo: '' })).toBeNull()

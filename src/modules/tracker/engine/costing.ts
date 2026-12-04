@@ -4,10 +4,15 @@ import type { LevelCost, ProcessKey, TrackerBlock, WorkOrder } from '../types'
 
 const OPEN_END = '9999-12-31'
 
+// Vigencia del costo del nivel en la fecha (la usa freezeCost para guardar de dónde salió el costo).
+export function levelCostDocAt(costs: LevelCost[], level: number | undefined | null, dateKey: string): LevelCost | undefined {
+  if (!level) return undefined
+  return costs.find((c) => c.level === level && c.validFrom <= dateKey && dateKey <= (c.validTo || OPEN_END))
+}
+
 // Costo por hora del nivel vigente en la fecha.
 export function levelCostAt(costs: LevelCost[], level: number | undefined, dateKey: string): number | undefined {
-  if (!level) return undefined
-  return costs.find((c) => c.level === level && c.validFrom <= dateKey && dateKey <= (c.validTo || OPEN_END))?.hourlyCost
+  return levelCostDocAt(costs, level, dateKey)?.hourlyCost
 }
 
 // RF-ADM-03: vigencias del mismo nivel que no se traslapan.
@@ -26,18 +31,20 @@ export function validateLevelCost(
   return clash ? `Se traslapa con la vigencia ${clash.validFrom} → ${clash.validTo || 'sin fin'} del nivel ${clash.level}.` : null
 }
 
-// RN-06: costo congelado al aprobar.
+// RN-06: costo congelado al aprobar. frozenCostId dice qué vigencia de levelCosts se usó:
+// las reglas comprueban que nivel, costo por hora y fechas coincidan con ese documento (TT-12).
 export function freezeCost(
   block: Pick<TrackerBlock, 'minutes' | 'date'>,
-  level: number | undefined,
+  level: number | undefined | null,
   costs: LevelCost[]
-): { frozenLevel: number | null; frozenHourlyCost: number | null; frozenCost: number | null } {
-  const hourly = levelCostAt(costs, level, block.date)
-  if (hourly === undefined) return { frozenLevel: level ?? null, frozenHourlyCost: null, frozenCost: null }
+): { frozenLevel: number | null; frozenHourlyCost: number | null; frozenCost: number | null; frozenCostId: string | null } {
+  const cost = levelCostDocAt(costs, level, block.date)
+  if (!cost) return { frozenLevel: level ?? null, frozenHourlyCost: null, frozenCost: null, frozenCostId: null }
   return {
     frozenLevel: level ?? null,
-    frozenHourlyCost: hourly,
-    frozenCost: Math.round((block.minutes / 60) * hourly * 100) / 100,
+    frozenHourlyCost: cost.hourlyCost,
+    frozenCost: Math.round((block.minutes / 60) * cost.hourlyCost * 100) / 100,
+    frozenCostId: cost.id,
   }
 }
 

@@ -1,6 +1,6 @@
 // CU-07 Aprobar semana del equipo (RF-APR-01 a 04, HU-27, HU-28, RF-INA-05).
 import React, { useMemo, useState } from 'react'
-import { deleteDoc, doc, where, writeBatch } from 'firebase/firestore'
+import { doc, where, writeBatch } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import { useAuth } from '../../../hooks/useAuth'
 import { useUsers } from '../../users/useUsers'
@@ -143,11 +143,12 @@ export default function ApprovalPage() {
     wrap(async () => {
       if (!person?.approval) return
       if (!window.confirm(`¿Reabrir la semana de ${person.user.name}? Sus bloques vuelven a Confirmado y se borra el costo congelado.`)) return
+      // Bloques y semana en el mismo lote: las reglas no dejan desaprobar un bloque si la semana sigue aprobada (TT-12).
       const batch = writeBatch(db)
       for (const b of personBlocks.filter((x) => x.status === 'APPROVED'))
-        batch.update(doc(db, COL.blocks, b.id), { status: 'CONFIRMED', frozenCost: null, frozenHourlyCost: null, frozenLevel: null, approvedBy: '', approvedAt: null, updatedAt: Date.now() })
+        batch.update(doc(db, COL.blocks, b.id), { status: 'CONFIRMED', frozenCost: null, frozenHourlyCost: null, frozenLevel: null, frozenCostId: null, approvedBy: '', approvedAt: null, updatedAt: Date.now() })
+      batch.delete(doc(db, COL.weeks, `${person.user.id}_${week}`))
       await batch.commit()
-      await deleteDoc(doc(db, COL.weeks, `${person.user.id}_${week}`))
       await audit(profile, 'semana', `${person.user.id}_${week}`, 'reabrir', person.approval, null)
       setMsg('Semana reabierta para corrección.')
     })

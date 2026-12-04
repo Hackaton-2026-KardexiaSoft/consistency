@@ -120,6 +120,7 @@ export interface TrackerBlock {
   frozenLevel: number | null
   frozenHourlyCost: number | null
   frozenCost: number | null
+  frozenCostId?: string | null // levelCosts usado al congelar (TT-12); las reglas lo comprueban
   approvedBy: string
   approvedAt: number | null
   createdAt: number
