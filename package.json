@@ -1,7 +1,7 @@
 {
   "name": "proyecto-contable",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,9 @@
     "seed": "node scripts/seed.mjs",
     "test": "vitest run src",
     "test:rules": "node --test tests/firestore.rules.test.cjs tests/tasks.rules.test.cjs tests/reportDetails.mjs tests/sprint3.mjs",
-    "test:e2e": "playwright test"
+    "test:rules:tracker": "node --test tests/tracker.rules.test.cjs",
+    "test:e2e": "playwright test",
+    "provider:mock": "node provider-mock/server.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.2",

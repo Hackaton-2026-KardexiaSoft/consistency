@@ -1,11 +1,12 @@
 import {
-  Activity, BarChart3, Briefcase, CalendarDays, ClipboardList, Clock3, FileText,
-  FolderOpen, History, LayoutDashboard, ListChecks, Monitor, ReceiptText, Settings2,
-  SlidersHorizontal, UsersRound, Wallet, type LucideIcon,
+  Activity, BarChart3, Briefcase, CalendarDays, CalendarRange, CheckCheck, ClipboardList, Clock3, FileText,
+  FolderOpen, History, Inbox, LayoutDashboard, ListChecks, Monitor, PiggyBank, RadioTower, ReceiptText,
+  RefreshCw, Settings2, SlidersHorizontal, UsersRound, Wallet, type LucideIcon,
 } from 'lucide-react'
 import type { Role } from '../models'
 
-export type NavItem = { label: string; path: string; icon: LucideIcon; manage?: boolean; also?: string[] }
+/** manage: no lo ve el contador (OPERATOR); admin: solo Administrador y Superusuario. */
+export type NavItem = { label: string; path: string; icon: LucideIcon; manage?: boolean; admin?: boolean; also?: string[] }
 export type NavSection = { label: string; items: NavItem[]; adminOnly?: boolean }
 
 /** Submenú de Configuración (solo Administrador y Superusuario). */
@@ -19,6 +20,16 @@ export const SETTINGS_ITEMS: NavItem[] = [
 export const HOME_ITEM: NavItem = { label: 'Inicio', path: '', icon: LayoutDashboard }
 
 export const NAV_SECTIONS: NavSection[] = [
+  // Time Tracker (ERS v0.3): primero, porque es el flujo principal de la demo.
+  { label: 'Time Tracker', items: [
+    { label: 'Mi bandeja del día', path: '/inbox', icon: Inbox },
+    { label: 'Aprobación semanal', path: '/approval', icon: CheckCheck, manage: true },
+    { label: 'Planeación y carga', path: '/planning', icon: CalendarRange, manage: true },
+    { label: 'Monitor en vivo', path: '/monitor', icon: RadioTower, manage: true },
+    { label: 'Margen por cliente', path: '/margin', icon: PiggyBank, admin: true },
+    { label: 'Configuración del tracker', path: '/tracker-settings', icon: SlidersHorizontal, admin: true },
+    { label: 'Sincronizar con el proveedor', path: '/provider-sync', icon: RefreshCw, admin: true },
+  ] },
   { label: 'Trabajo', items: [
     { label: 'Tareas', path: '/tasks', icon: ClipboardList, also: ['/kanban'] },
     { label: 'Registro de tiempos', path: '/time-tracker', icon: Clock3 },
@@ -54,7 +65,7 @@ export const isAdminRole = (role?: Role) => role === 'ADMIN' || role === 'SUPERU
 export function sectionsFor(role: Role): NavSection[] {
   return NAV_SECTIONS
     .filter(s => !s.adminOnly || isAdminRole(role))
-    .map(s => ({ ...s, items: s.items.filter(i => !i.manage || role !== 'OPERATOR') }))
+    .map(s => ({ ...s, items: s.items.filter(i => (!i.manage || role !== 'OPERATOR') && (!i.admin || isAdminRole(role))) }))
     .filter(s => s.items.length > 0)
 }
 

@@ -1,0 +1,106 @@
+/* Time Tracker (ERS v0.3) */
+.pill.tt-info { background: #dbeafe; color: #1d4ed8; }
+.pill.tt-warn { background: #fef3c7; color: #b45309; }
+.pill.tt-ok { background: #d1fae5; color: var(--ok); }
+.pill.tt-approved { background: var(--primary); color: #fff; }
+.pill.tt-off { background: #fee2e2; color: var(--danger); }
+.pill.tt-neutral { background: #eef0f6; color: var(--muted); }
+
+.tt-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .8rem; margin-bottom: 1.1rem; }
+/* Tarjeta de indicador: misma tarjeta que el resto de Siscount (.card), que el rediseño ya no define como .stat-card. */
+.stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: .9rem 1.1rem; display: grid; gap: .3rem; align-content: start; min-width: 0; }
+.stat-value { font-family: var(--font-numeric); font-size: 1.45rem; font-weight: 600; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.tt-stat .stat-value { font-size: 1.45rem; }
+.tt-stat.tt-ok { border-color: #a7f3d0; }
+.tt-stat.tt-warn { border-color: #fcd34d; background: #fffbeb; }
+.tt-stat.tt-bad { border-color: #fca5a5; background: #fef2f2; }
+
+.tt-toolbar { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: 1rem; }
+.tt-toolbar .push-right { margin-left: auto; display: flex; gap: .5rem; flex-wrap: wrap; }
+.tt-date { display: flex; align-items: center; gap: .35rem; }
+.tt-date strong { min-width: 150px; text-align: center; text-transform: capitalize; }
+
+.tt-section { margin: 1.2rem 0 .6rem; display: flex; align-items: baseline; gap: .6rem; }
+.tt-section h2 { margin: 0; }
+
+.tt-block { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: .8rem 1rem; margin-bottom: .6rem; }
+.tt-block.tt-unclassified { border-left: 4px solid #f59e0b; background: #fffbeb; }
+.tt-block.tt-confirmed { border-left: 4px solid var(--ok); }
+.tt-block.tt-approved { border-left: 4px solid var(--primary); opacity: .92; }
+.tt-block.tt-discarded { opacity: .55; }
+.tt-block.tt-returned { border-left: 4px solid var(--danger); }
+.tt-block-head { display: grid; grid-template-columns: 24px 92px minmax(180px, 1.3fr) minmax(140px, 1fr) minmax(140px, 1fr) 90px auto; gap: .6rem; align-items: center; }
+.tt-block-head .field { width: 100%; }
+.tt-time { font-family: Consolas, monospace; font-size: .82rem; color: var(--muted); }
+.tt-minutes { font-family: Consolas, monospace; font-weight: 700; font-size: 1.05rem; text-align: right; }
+.tt-minutes small { display: block; font-weight: 400; font-size: .7rem; color: var(--muted); }
+.tt-block-meta { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin-top: .45rem; font-size: .8rem; color: var(--muted); }
+.tt-block-actions { display: flex; gap: .3rem; flex-wrap: wrap; justify-content: flex-end; }
+.tt-tools { margin-top: .5rem; border-top: 1px dashed var(--border); padding-top: .5rem; }
+.tt-tools table { width: 100%; border-collapse: collapse; font-size: .8rem; }
+.tt-tools td { padding: .2rem .4rem; border-bottom: 1px solid #f1f3f9; }
+.tt-tools td:last-child { text-align: right; font-family: Consolas, monospace; }
+.tt-return { margin-top: .45rem; padding: .45rem .7rem; background: #fef2f2; color: var(--danger); border-radius: 8px; font-size: .82rem; }
+.tt-missing { border-color: #f59e0b !important; background: #fffbeb !important; }
+
+.tt-idle { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; padding: .8rem 1rem; margin-bottom: .6rem; }
+.tt-idle.tt-done { background: var(--card); border-color: var(--border); }
+.tt-idle-grid { display: grid; grid-template-columns: 140px minmax(160px, 1fr) minmax(200px, 1.2fr) minmax(160px, 1fr) auto; gap: .6rem; align-items: center; }
+.tt-evidence-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+
+.tt-modal-wide { max-width: 640px !important; }
+.tt-form { display: grid; gap: .65rem; }
+.tt-form label { display: grid; gap: .25rem; font-size: .78rem; color: var(--muted); }
+.tt-form .field, .tt-form input, .tt-form select, .tt-form textarea { width: 100%; padding: .5rem .6rem; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.tt-form .tt-row { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+
+.tt-bar { height: 10px; background: #eef0f6; border-radius: 999px; overflow: hidden; position: relative; }
+.tt-bar > span { display: block; height: 100%; background: var(--accent); }
+.tt-bar.tt-over > span { background: var(--danger); }
+.tt-neg { color: var(--danger); font-weight: 700; }
+.tt-pos { color: var(--ok); font-weight: 700; }
+.tt-person { cursor: pointer; }
+.tt-person:hover td { background: var(--primary-soft); }
+.tt-person.tt-selected td { background: var(--accent-soft); }
+
+.tt-live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); margin-right: .35rem; }
+.tt-live-dot.tt-idle-dot { background: var(--warn); }
+.tt-live-dot.tt-off-dot { background: #9ca3af; }
+.tt-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+.tt-chip { display: inline-flex; align-items: center; gap: .3rem; background: #eef0f6; border-radius: 999px; padding: .15rem .55rem; font-size: .78rem; }
+.tt-chip button { border: none; background: none; cursor: pointer; color: var(--muted); padding: 0; }
+.tt-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
+
+@media (max-width: 900px) {
+  /* Fila 1: casilla · hora · minutos; luego cada selector a todo lo ancho; al final las acciones. */
+  .tt-block-head { grid-template-columns: 24px 1fr auto; }
+  .tt-block-head > select, .tt-block-head > .field { grid-column: 1 / -1; }
+  .tt-block-head > .tt-minutes { grid-row: 1; grid-column: 3; }
+  .tt-block-head > .tt-block-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .tt-date { flex-wrap: wrap; min-width: 0; }
+  .tt-date strong { min-width: 0; flex: 1 1 auto; }
+  .tt-date input[type=date].field { flex: 1 1 140px; min-width: 0; max-width: 100%; }
+  .tt-idle-grid { grid-template-columns: 1fr; }
+}
+
+/* Avisos de la bandeja (RF-CON-07): los colores los pone el tema de Siscount (.alert-warning en styles.css). */
+.module-page .alert-warning { line-height: 1.5; }
+.alert-warning .chip-btn { margin: 0 .1rem; }
+
+/* ===== Clases que el rediseño (Tailwind, Siscount 0.5.0) ya no define y que usan las pantallas del tracker ===== */
+.module-page > h1 { margin: 0 0 .3rem; } /* tamaño, fuente y color: el h1 global de Siscount */
+.module-page h2 { font-size: 1.1rem; font-weight: 600; margin: 0 0 .5rem; }
+.module-page h3 { font-size: .98rem; font-weight: 600; margin: 0 0 .4rem; }
+.module-page ul.tt-list, .module-page .card ul { list-style: disc; padding-left: 1.2rem; }
+.muted { color: var(--muted); }
+.page-subtitle { color: var(--muted); font-size: .88rem; margin: 0 0 1.1rem; }
+.tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+.tab { font-family: inherit; padding: .5rem 1rem; border: 1px solid var(--border); background: var(--card); border-radius: 8px; cursor: pointer; font-size: .85rem; color: var(--text); }
+.tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+.empty-state { color: var(--muted); padding: 1.5rem; text-align: center; background: var(--card); border: 1px dashed var(--border); border-radius: 12px; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(20, 28, 46, .45); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 1rem; }
+.modal { background: var(--card); border-radius: 14px; padding: 1.4rem; width: 100%; max-width: 420px; max-height: 90vh; overflow-y: auto; box-shadow: 0 20px 50px rgba(20, 28, 46, .35); }
+.modal h2 { margin: 0 0 .3rem; }
+.modal-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.stat-label { display: block; font-size: .68rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.stat-sub { font-size: .76rem; color: var(--muted); }

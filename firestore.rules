@@ -639,5 +639,337 @@ service cloud.firestore {
         && request.resource.data.active is bool;
       allow delete: if hasAnyRole(['ADMIN','SUPERUSER']);
     }
+
+    // ==========================================
+    // TIME TRACKER (ERS v0.3)
+    // ==========================================
+
+    function isAdminRole() {
+      return hasAnyRole(['ADMIN', 'SUPERUSER']);
+    }
+
+    function isMine(data) {
+      return isSignedIn() && isActive() && data.userId == request.auth.uid;
+    }
+
+    // RF-APR-03: una semana aprobada queda cerrada para el colaborador.
+    function weekOpen(userId, weekKey) {
+      return !exists(/databases/$(database)/documents/weekApprovals/$(userId + '_' + weekKey));
+    }
+
+    function isDateKey(key) {
+      return key is string && key.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    // 'YYYY-MM-DD' -> medianoche UTC de ese día (solo aritmética de calendario).
+    function dayOf(key) {
+      return timestamp.date(int(key[0:4]), int(key[5:7]), int(key[8:10]));
+    }
+
+    // Lunes (YYYY-MM-DD) de la semana de una fecha, igual que engine/dates.ts weekKeyOf.
+    function weekKeyOfDate(key) {
+      let m = dayOf(key) - duration.value(dayOf(key).dayOfWeek() - 1, 'd');
+      return string(m.year()) + '-' + (m.month() < 10 ? '0' : '') + string(m.month())
+        + '-' + (m.day() < 10 ? '0' : '') + string(m.day());
+    }
+
+    // weekKey = lunes de la semana de date (engine/dates.ts weekKeyOf), sin fechas futuras (RN-04).
+    function datesOk(d) {
+      return isDateKey(d.date) && isDateKey(d.weekKey)
+        && dayOf(d.weekKey).dayOfWeek() == 1
+        && dayOf(d.date) >= dayOf(d.weekKey)
+        && dayOf(d.date) < dayOf(d.weekKey) + duration.value(7, 'd')
+        && dayOf(d.date) <= request.time + duration.value(1, 'd');
+    }
+
+    // RN-13: el coordinador revisa a quien tiene asignado (o a contadores sin coordinador);
+    // la administradora revisa a cualquiera. Nadie se revisa a sí mismo.
+    function canReview(userId) {
+      let owner = get(/databases/$(database)/documents/users/$(userId)).data;
+      return userId != request.auth.uid
+        && (isAdminRole()
+          || (hasAnyRole(['SUPERVISOR'])
+            && (owner.get('coordinatorId', '') == request.auth.uid
+              || (owner.role == 'OPERATOR' && owner.get('coordinatorId', '') in ['', null]))));
+    }
+
+    // TT-14: cada quien lee lo suyo; el coordinador, a su equipo (canReview); la administradora, a todos.
+    // En consultas de lista la app filtra por userId (useLiveFor) para que la regla se pueda evaluar.
+    function canSee(userId) {
+      return isSignedIn() && isActive() && (userId == request.auth.uid || isAdminRole() || canReview(userId));
+    }
+
+    // Eventos crudos: los escribe el agente (o el simulador) con la sesión del propio colaborador.
+    // Solo las 14 claves que mandan agente_firestore.py y simulator.ts, con tipo y tamaño acotados.
+    function validEvent(e) {
+      return e.keys().hasOnly(['userId', 'deviceId', 'deviceName', 'app', 'title', 'url', 'path', 'start', 'end', 'durationSec', 'kind', 'date', 'source', 'createdAt'])
+        && e.kind in ['WINDOW', 'IDLE', 'SERVER']
+        && e.source in ['AGENT', 'SIMULATOR']
+        && e.deviceId is string && e.deviceId.size() <= 200
+        && e.get('deviceName', '') is string && e.get('deviceName', '').size() <= 200
+        && e.app is string && e.app.size() <= 300
+        && e.title is string && e.title.size() <= 2000
+        && e.url is string && e.url.size() <= 2000
+        && e.get('path', '') is string && e.get('path', '').size() <= 2000
+        && e.createdAt is int
+        && e.start is int && e.end is int && e.end >= e.start
+        && e.durationSec is int && e.durationSec >= 0
+        && e.durationSec * 1000 <= e.end - e.start
+        && isDateKey(e.date)
+        && e.start >= dayOf(e.date).toMillis() - 14 * 3600000
+        && e.start < dayOf(e.date).toMillis() + 36 * 3600000;
+    }
+
+    match /trackerEvents/{eventId} {
+      allow read: if canSee(resource.data.userId);
+      allow create: if isMine(request.resource.data) && validEvent(request.resource.data);
+      // Reenvío idempotente siempre. Con la semana abierta, el agente (tramo recuperado tras un cierre
+      // brusco) o el simulador pueden reescribir el mismo evento sin cambiar dueño, equipo, inicio, fecha ni origen.
+      allow update: if isMine(resource.data) && isMine(request.resource.data)
+        && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['createdAt'])
+          || (validEvent(request.resource.data)
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'deviceId', 'start', 'date', 'source'])
+            && weekOpen(request.auth.uid, weekKeyOfDate(resource.data.date))));
+      allow delete: if isAdminRole();
+    }
+
+    function validMinutes(d) {
+      return d.minutes is int && d.minutes > 0 && d.minutes <= 1440;
+    }
+
+    function blockShape(d) {
+      return datesOk(d)
+        && d.month == d.date[0:7]
+        && validMinutes(d)
+        && (d.status != 'CONFIRMED' || d.clientId != '');
+    }
+
+    function ownerBlockUpdate() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let keys = after.diff(before).affectedKeys();
+      return isMine(before)
+        && before.status != 'APPROVED'
+        && after.status in ['SUGGESTED', 'UNCLASSIFIED', 'PENDING', 'CONFIRMED', 'DISCARDED']
+        && !keys.hasAny(['frozenCost', 'frozenHourlyCost', 'frozenLevel', 'frozenCostId', 'approvedBy', 'approvedAt', 'userId', 'date', 'weekKey', 'month', 'createdAt'])
+        && (!keys.hasAny(['returnComment']) || after.returnComment == '')
+        && (before.status != 'DISCARDED' || after.status == 'DISCARDED')
+        // processDay toma como nuevos los eventos que ningún bloque referencia: la lista solo crece (RN-18).
+        && after.get('eventIds', []).hasAll(before.get('eventIds', []))
+        // RF-CON-08: el rastro del ajuste no se borra.
+        && (before.origin == 'AUTO' || after.origin != 'AUTO')
+        && (!keys.hasAny(['adjustReason']) || after.adjustReason.size() >= 3)
+        && validMinutes(after)
+        && (after.status != 'CONFIRMED' || after.clientId != '')
+        && weekOpen(request.auth.uid, before.weekKey);
+    }
+
+    // RN-06 / TT-12: costo = minutos / 60 x costo por hora del nivel vigente en la fecha del bloque.
+    // frozenCostId apunta a la vigencia de levelCosts usada (freezeCost en engine/costing.ts).
+    function frozenFromCost(before, after, lc) {
+      return lc.level == after.frozenLevel && lc.hourlyCost == after.frozenHourlyCost
+        && lc.validFrom <= before.date && (lc.get('validTo', '') == '' || before.date <= lc.get('validTo', ''))
+        && after.frozenCost is number
+        && math.abs(after.frozenCost - before.minutes / 60.0 * lc.hourlyCost) < 0.01;
+    }
+
+    function frozenOk(before, after) {
+      return (after.frozenHourlyCost == null && after.frozenCost == null)
+        || frozenFromCost(before, after, get(/databases/$(database)/documents/levelCosts/$(after.frozenCostId)).data);
+    }
+
+    // CU-07: aprobar, devolver o reabrir. Solo esos campos; nunca minutos, cliente, dueño ni fecha.
+    function reviewerBlockUpdate() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let keys = after.diff(before).affectedKeys();
+      return canReview(before.userId)
+        && keys.hasOnly(['status', 'frozenLevel', 'frozenHourlyCost', 'frozenCost', 'frozenCostId', 'approvedBy', 'approvedAt', 'returnComment', 'updatedAt'])
+        && (
+          (before.status == 'CONFIRMED' && after.status == 'APPROVED'
+            && after.approvedBy == request.auth.uid && after.approvedAt is int
+            && after.returnComment == ''
+            && after.frozenLevel == get(/databases/$(database)/documents/users/$(before.userId)).data.get('level', null)
+            && frozenOk(before, after)
+            && existsAfter(/databases/$(database)/documents/weekApprovals/$(before.userId + '_' + before.weekKey)))
+          || (before.status == 'CONFIRMED' && after.status == 'PENDING'
+            && keys.hasOnly(['status', 'returnComment', 'updatedAt'])
+            && after.returnComment is string && after.returnComment.size() >= 3)
+          // Reabrir: la semana se borra en el mismo lote; no se desaprueba un bloque suelto de una semana aprobada.
+          || (before.status == 'APPROVED' && after.status == 'CONFIRMED'
+            && after.frozenLevel == null && after.frozenHourlyCost == null && after.frozenCost == null
+            && after.approvedBy == '' && after.approvedAt == null
+            && !existsAfter(/databases/$(database)/documents/weekApprovals/$(before.userId + '_' + before.weekKey)))
+        );
+    }
+
+    // Bloques: el colaborador concilia los suyos; el coordinador aprueba, devuelve o reabre.
+    match /trackerBlocks/{blockId} {
+      allow read: if canSee(resource.data.userId);
+      allow create: if isAdminRole()
+        || (isMine(request.resource.data)
+          && request.resource.data.status in ['SUGGESTED', 'UNCLASSIFIED', 'PENDING']
+          && request.resource.data.frozenCost == null
+          && request.resource.data.frozenHourlyCost == null
+          && request.resource.data.frozenLevel == null
+          && request.resource.data.approvedBy == ''
+          && request.resource.data.approvedAt == null
+          && request.resource.data.returnComment == ''
+          && blockShape(request.resource.data)
+          && weekOpen(request.auth.uid, request.resource.data.weekKey));
+      allow update: if isAdminRole() || reviewerBlockUpdate() || ownerBlockUpdate();
+      // RN-18: un bloque descartado con eventos no se borra (processDay lo volvería a crear).
+      allow delete: if isAdminRole()
+        || (isMine(resource.data) && resource.data.status != 'APPROVED'
+          && (resource.data.status != 'DISCARDED' || resource.data.get('eventIds', []).size() == 0)
+          && weekOpen(request.auth.uid, resource.data.weekKey));
+    }
+
+    // Evidencia: solo JPEG o PDF como data URL en base64 (fileToEvidence); nunca javascript: ni HTML.
+    function validEvidence(e) {
+      return e == null
+        || (e.keys().hasOnly(['name', 'mime', 'dataUrl', 'uploadedAt'])
+          && e.mime in ['image/jpeg', 'application/pdf']
+          && e.name is string && e.name.size() <= 255
+          && e.dataUrl is string && e.dataUrl.size() <= 1000000
+          && e.dataUrl.matches('^data:' + e.mime + ';base64,[A-Za-z0-9+/=]*$'));
+    }
+
+    function validIdle(p) {
+      return p.start is int && p.end is int && p.end >= p.start
+        && p.minutes == math.round((p.end - p.start) / 60000.0)
+        && p.reason in ['', 'COMIDA', 'SALIDA_CLIENTE', 'TRAMITE', 'LLAMADA', 'JUNTA', 'PERSONAL', 'OTRO']
+        && p.resolution in ['PENDING', 'DISCARD', 'KEEP', 'ACTIVITY']
+        // RN-20: una salida sin evidencia queda marcada para el coordinador.
+        && p.needsReview == (p.reason in ['SALIDA_CLIENTE', 'TRAMITE'] && p.evidence == null)
+        && validEvidence(p.evidence);
+    }
+
+    // Inactividad con motivo y evidencia: la escribe solo el colaborador (RF-INA-01 a 05).
+    match /idlePeriods/{periodId} {
+      allow read: if canSee(resource.data.userId);
+      allow create: if isMine(request.resource.data)
+        && periodId == request.auth.uid + '_' + string(request.resource.data.start)
+        && datesOk(request.resource.data)
+        && validIdle(request.resource.data)
+        && weekOpen(request.auth.uid, request.resource.data.weekKey);
+      allow update: if isMine(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'end', 'minutes', 'reason', 'reasonNote', 'evidence', 'resolution', 'clientId', 'process', 'blockId', 'needsReview', 'createdAt', 'updatedAt'])
+        && (request.resource.data.end == resource.data.end
+          || (resource.data.resolution == 'PENDING' && request.resource.data.end > resource.data.end))
+        && validIdle(request.resource.data)
+        && weekOpen(request.auth.uid, resource.data.weekKey);
+      allow delete: if isAdminRole();
+    }
+
+    match /weekApprovals/{approvalId} {
+      allow read: if canSee(resource.data.userId);
+      allow create: if isDateKey(request.resource.data.weekKey)
+        && approvalId == request.resource.data.userId + '_' + request.resource.data.weekKey
+        && dayOf(request.resource.data.weekKey).dayOfWeek() == 1
+        && dayOf(request.resource.data.weekKey) <= request.time
+        && canReview(request.resource.data.userId)
+        && request.resource.data.status == 'APPROVED'
+        && request.resource.data.approvedBy == request.auth.uid;
+      allow delete: if canReview(resource.data.userId);
+      allow update: if false;
+    }
+
+    // Costo por hora por nivel: dato sensible; el coordinador lo lee para congelar el costo al aprobar.
+    match /levelCosts/{costId} {
+      allow read: if reviewer();
+      allow write: if isAdminRole();
+    }
+
+    // PRIV-05: la iguala, el paquete y la tarifa de extras son confidenciales (clients lo leen todos).
+    match /clientFees/{clientId} {
+      allow read, write: if isAdminRole();
+    }
+
+    // RF-CLA-07: la regla aprendida desde la bandeja solo asigna cliente (learnRule manda process '').
+    match /classificationRules/{ruleId} {
+      allow read: if isSignedIn() && isActive();
+      allow create: if isAdminRole()
+        || (isSignedIn() && isActive()
+          && request.resource.data.keys().hasOnly(['kind', 'pattern', 'clientId', 'process', 'learned', 'active', 'createdBy', 'createdByName', 'createdAt'])
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.learned == true
+          && request.resource.data.active == true
+          && request.resource.data.kind in ['KEYWORD', 'URL', 'APP', 'PATH']
+          && request.resource.data.process == ''
+          && request.resource.data.clientId is string && request.resource.data.clientId != ''
+          && exists(/databases/$(database)/documents/clients/$(request.resource.data.clientId))
+          && request.resource.data.pattern is string
+          && request.resource.data.pattern.size() >= 3 && request.resource.data.pattern.size() <= 200);
+      allow update, delete: if isAdminRole();
+    }
+
+    // RN-11: una orden solo se asigna a quien tenga el nivel requerido (canAssign: sin nivel = 1).
+    function levelOf(uid) {
+      let u = get(/databases/$(database)/documents/users/$(uid)).data;
+      return u.get('level', 1) == null ? 1 : u.get('level', 1);
+    }
+
+    function orderLevelOk(o) {
+      return o.assignedUserId == '' || levelOf(o.assignedUserId) >= o.requiredLevel;
+    }
+
+    // RN-11 vale también para la administradora (reviewer() la incluye): al crear y al cambiar a quién se asigna
+    // o el nivel requerido. Sin asignar siempre se puede. El nivel requerido solo lo cambia la administradora.
+    match /workOrders/{orderId} {
+      allow read: if isSignedIn() && isActive();
+      allow create: if reviewer() && orderLevelOk(request.resource.data);
+      allow update: if reviewer()
+        && (isAdminRole() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['requiredLevel']))
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['assignedUserId', 'requiredLevel'])
+          || orderLevelOk(request.resource.data));
+      allow delete: if isAdminRole();
+    }
+
+    // Bitácora: solo inserción, nadie la edita ni la borra (RF-ADM-06).
+    match /auditLog/{entryId} {
+      allow read: if isAdminRole();
+      allow create: if isSignedIn() && isActive()
+        && request.resource.data.keys().hasOnly(['entity', 'entityId', 'action', 'before', 'after', 'userId', 'userName', 'at'])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.userName is string && request.resource.data.userName.size() <= 200
+        && request.resource.data.at is int
+        && request.resource.data.at > request.time.toMillis() - 300000
+        && request.resource.data.at < request.time.toMillis() + 300000
+        && request.resource.data.entity is string && request.resource.data.entity.size() <= 100
+        && request.resource.data.action is string && request.resource.data.action.size() <= 100
+        && request.resource.data.entityId is string && request.resource.data.entityId.size() <= 20000
+        && request.resource.data.before is string && request.resource.data.before.size() <= 2000
+        && request.resource.data.after is string && request.resource.data.after.size() <= 2000;
+      allow update, delete: if false;
+    }
+
+    // Equipo del agente (RF-CAP-08): solo el dueño lo crea o actualiza, con hora real.
+    // serverSync lo pone el servidor (REQUEST_TIME); con él, la hora de la PC (lastSync) puede venir desviada.
+    function validDevice(d) {
+      return d.keys().hasOnly(['userId', 'userName', 'name', 'os', 'agentVersion', 'lastSync', 'serverSync', 'status', 'currentApp', 'currentTitle', 'currentUrl', 'idle', 'consentAt', 'queued'])
+        && d.userName is string && d.userName.size() <= 200
+        && d.status in ['CAPTURING', 'PAUSED', 'OFFLINE']
+        && d.lastSync is int
+        && (d.get('serverSync', null) == request.time
+          || (!('serverSync' in d)
+            && d.lastSync > request.time.toMillis() - 600000
+            && d.lastSync < request.time.toMillis() + 600000));
+    }
+
+    match /devices/{deviceId} {
+      allow read: if canSee(resource.data.userId);
+      allow create: if isMine(request.resource.data) && deviceId.matches(request.auth.uid + '_.+')
+        && validDevice(request.resource.data);
+      allow update: if isMine(resource.data) && isMine(request.resource.data) && deviceId.matches(request.auth.uid + '_.+')
+        && validDevice(request.resource.data);
+      allow delete: if isAdminRole();
+    }
+
+    match /trackerSettings/{settingId} {
+      allow read: if isSignedIn() && isActive();
+      allow write: if isAdminRole();
+    }
   }
 }
