@@ -1,0 +1,17 @@
+/* Pantalla del proveedor (RF-ADM-07) */
+.pv-connection { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: 1rem; }
+.pv-connection code, .pv-hint code { background: #eef0f6; padding: 1px 6px; border-radius: 4px; font-size: .82rem; }
+.pv-connection .pv-hint { flex-basis: 100%; margin: 0; font-size: .8rem; }
+.pv-connection .pv-full { flex-basis: 100%; }
+.pv-connection .pv-full .alert { margin-bottom: 0; }
+.pv-check { display: inline-flex; align-items: center; gap: .35rem; font-size: .85rem; color: var(--muted); cursor: pointer; }
+.pv-help { font-size: .82rem; margin: 0 0 .8rem; }
+.pv-table td { vertical-align: top; }
+.pv-table td .field { width: 100%; min-width: 220px; }
+.pv-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: .15rem; font-size: .82rem; }
+.pv-changes s { color: var(--muted); }
+.pv-notes { display: grid; gap: .2rem; font-size: .82rem; }
+.pv-warn { color: #92400e; }
+.pv-h2 { margin: 1.2rem 0 .6rem; font-size: 1.05rem; }
+.pv-details { margin-top: 1.2rem; }
+.pv-details summary { cursor: pointer; color: var(--primary); font-weight: 600; margin-bottom: .6rem; }
