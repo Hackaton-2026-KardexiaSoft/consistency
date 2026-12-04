@@ -936,6 +936,34 @@ def test_limpiar_url(entrada, esperado):
     assert af.limpiar_url(entrada) == esperado
 
 
+# ------------------------------------------------------------------ aviso al volver (RF-CAP-10)
+def test_aviso_al_volver_de_la_inactividad(agente, monkeypatch):
+    avisos = []
+    agente.notificar = avisos.append
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    e.muestrear(12 * MIN, entrada=False)  # pasa por varios cortes de 5 min
+    assert avisos == []
+    e.muestrear(5 * SEG)
+    assert len(avisos) == 1 and avisos[0].startswith("Estuviste inactivo 12 min (10:01–10:13).")
+    assert "no es trabajo" in avisos[0] and "mantener" in avisos[0] and "registrar como actividad" in avisos[0]
+    assert len(avisos[0]) <= 250  # cabe en el globo de Windows
+    e.muestrear(MIN)
+    assert len(avisos) == 1
+
+
+def test_sin_aviso_si_el_idle_es_menor_al_umbral(agente, monkeypatch):
+    """Un IDLE recortado por el ancla (arranque o fin de pausa) puede durar menos que el umbral."""
+    avisos = []
+    agente.notificar = avisos.append
+    e = Escena(agente, monkeypatch)
+    agente.ancla = T0 + 10 * MIN
+    e.muestrear(10 * MIN + 30 * SEG, entrada=False)
+    assert agente.segment["kind"] == "IDLE" and agente.segment["start"] == T0 + 10 * MIN
+    e.muestrear(5 * SEG)
+    assert avisos == []
+
+
 # ------------------------------------------------------------------ bandeja del sistema (RF-CAP-06)
 def test_estado_de_la_bandeja(agente):
     assert af.estado_agente(agente) == ("capturando", "capturando")

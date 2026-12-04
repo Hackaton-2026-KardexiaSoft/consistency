@@ -281,6 +281,15 @@ def umbral_inactividad(params: dict) -> int:
     return max(IDLE_MIN_SECONDS, int(segundos))
 
 
+def texto_aviso_inactividad(inicio: int, fin: int) -> str:
+    minutos = max(1, round((fin - inicio) / 60_000))
+    de, a = (datetime.fromtimestamp(x / 1000).strftime("%H:%M") for x in (inicio, fin))
+    return (
+        f"Estuviste inactivo {minutos} min ({de}–{a}). En la bandeja de conciliación indica el motivo: "
+        "no es trabajo, mantener en la actividad anterior o registrar como actividad."
+    )
+
+
 def siguiente_medianoche(ms: int) -> int:
     """Instante (ms) de la siguiente medianoche local después de ms."""
     dia = datetime.fromtimestamp(ms / 1000).date() + timedelta(days=1)
@@ -745,6 +754,7 @@ class Agent:
         self.inactivo = False  # RF-CAP-08: usuario inactivo o deshabilitado; se deja de capturar
         self.revisar_ya = False  # pedir al hilo de sincronización que relea usuario y parámetros
         self.notificar = print  # avisos breves; la bandeja los cambia por un globo de notificación
+        self.idle_desde = 0  # inicio del periodo de inactividad abierto (para el aviso al volver)
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -776,6 +786,14 @@ class Agent:
         """
         self.tray_pause = not self.tray_pause
         return self.tray_pause
+
+    def aviso_inactividad(self, inicio: int, fin: int) -> None:
+        """RF-CAP-10: al volver de una inactividad del umbral o más, recuerda que falta el motivo.
+
+        El periodo ya va como IDLE; si el aviso se ignora queda pendiente en la bandeja de la web.
+        """
+        if fin - inicio >= umbral_inactividad(self.params) * 1000:
+            self.notificar(texto_aviso_inactividad(inicio, fin))
 
     def desactivar(self, motivo: str) -> None:
         if not self.inactivo:
@@ -914,6 +932,7 @@ class Agent:
                 self.close_segment(start)
                 self.recortar_retenidos(start)
                 self.segment = {"kind": "IDLE", "app": "", "title": "", "url": "", "start": start, "excluded": False}
+                self.idle_desde = start  # los cortes de 5 min no cambian el inicio del periodo
             elif now - self.segment["start"] >= MAX_SEGMENT_MS:
                 # La ausencia sigue: se envía lo que va en trozos exactos y el IDLE continúa sin hueco.
                 corte = corte_alineado(self.segment["start"], now)
@@ -922,6 +941,8 @@ class Agent:
             self.current = {**self.current, "idle": True}
             return
 
+        if self.segment and self.segment["kind"] == "IDLE":
+            self.aviso_inactividad(self.idle_desde, now)
         self.liberar(ultima_entrada)  # hubo entrada después de estos tramos: fueron trabajo
         app, title = ventana
         url = url_actual if app.lower() in BROWSERS else ""
