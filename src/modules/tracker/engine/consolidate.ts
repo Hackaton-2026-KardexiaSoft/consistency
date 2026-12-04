@@ -416,6 +416,29 @@ export function planIdleResolution(period: IdlePeriod, choice: IdleChoice, dayBl
   return plan
 }
 
+type BlockState = Pick<TrackerBlock, 'minutes' | 'status'>
+
+export interface IdleBlocksLog {
+  bloqueCreado?: { id: string; minutes: number }
+  bloqueBorrado?: { id: string } & BlockState
+  bloquesCambiados?: { id: string; antes: BlockState; despues: BlockState }[]
+}
+
+// RF-ADM-06: los bloques que cambió resolver la inactividad, para su entrada en la bitácora
+// (createdId: el id que la acción le dio al bloque nuevo).
+export function idleBlocksLog(plan: IdleResolutionPlan, dayBlocks: TrackerBlock[], createdId = ''): IdleBlocksLog {
+  const log: IdleBlocksLog = {}
+  if (plan.create) log.bloqueCreado = { id: createdId, minutes: plan.create.minutes }
+  if (plan.remove) log.bloqueBorrado = { id: plan.remove.id, minutes: plan.remove.minutes, status: plan.remove.status }
+  const byId = new Map(dayBlocks.map((b) => [b.id, b]))
+  const changed = plan.update.flatMap(({ id, data }) => {
+    const b = byId.get(id)
+    return b ? [{ id, antes: { minutes: b.minutes, status: b.status }, despues: { minutes: data.minutes ?? b.minutes, status: data.status ?? b.status } }] : []
+  })
+  if (changed.length) log.bloquesCambiados = changed
+  return log
+}
+
 // RN-04: un día no suma más de 24 h ni se registra en fechas futuras.
 export function validateDay(minutesTotal: number, dateKey: string, today: string): string | null {
   if (dateKey > today) return 'No se puede registrar tiempo en fechas futuras.'

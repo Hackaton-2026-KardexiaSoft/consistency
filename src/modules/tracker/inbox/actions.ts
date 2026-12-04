@@ -8,7 +8,7 @@ import { OUTSIDE_REASONS } from '../types'
 import { audit, COL, rulesService } from '../data'
 import { isGenericPattern } from '../engine/classify'
 import type { IdleChoice } from '../engine/consolidate'
-import { emptyBlock, mergeBlocks, planIdleResolution, planSplit, validateAdjust } from '../engine/consolidate'
+import { emptyBlock, idleBlocksLog, mergeBlocks, planIdleResolution, planSplit, validateAdjust } from '../engine/consolidate'
 
 const now = () => Date.now()
 
@@ -184,7 +184,15 @@ export async function resolveIdle(actor: AppUser, period: IdlePeriod, data: Idle
     updatedAt: now(),
   })
   await batch.commit()
-  await audit(actor, 'inactividad', period.id, 'resolver', { reason: period.reason, resolution: period.resolution }, { reason: data.reason, resolution: data.resolution, evidencia: !!data.evidence })
+  // RF-ADM-06: también el bloque creado, el borrado y los minutos y estado de los que cambiaron.
+  await audit(
+    actor,
+    'inactividad',
+    period.id,
+    'resolver',
+    { reason: period.reason, resolution: period.resolution },
+    { reason: data.reason, resolution: data.resolution, evidencia: !!data.evidence, ...idleBlocksLog(plan, dayBlocks, plan.create ? blockId : '') }
+  )
 }
 
 export async function deleteBlock(actor: AppUser, block: TrackerBlock): Promise<void> {

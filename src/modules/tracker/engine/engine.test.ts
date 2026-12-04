@@ -8,6 +8,7 @@ import {
   dayBlockers,
   emptyBlock,
   heldIdleMinutes,
+  idleBlocksLog,
   idlePeriodsFrom,
   keptIdleMinutes,
   mergeBlocks,
@@ -326,6 +327,22 @@ describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
     // Un bloque aprobado no se descuenta ni recibe la inactividad.
     expect(planIdleResolution(kept, discard, [{ ...A, minutes: 85, status: 'APPROVED' }]).update).toEqual([])
     expect(() => planIdleResolution(idle(), choice('KEEP'), [{ ...A, status: 'APPROVED' }, B])).toThrow(/No hay una actividad anterior/)
+  })
+
+  it('la bitácora registra los bloques que cambia resolver la inactividad (#11)', () => {
+    const activity = idle({ reason: 'SALIDA_CLIENTE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    const confirmed = [{ ...A, status: 'CONFIRMED' as const }, { ...M, status: 'CONFIRMED' as const }, B]
+    expect(idleBlocksLog(planIdleResolution(activity, choice('KEEP'), confirmed), confirmed)).toEqual({
+      bloqueBorrado: { id: 'M', minutes: 75, status: 'CONFIRMED' },
+      bloquesCambiados: [{ id: 'A', antes: { minutes: 10, status: 'CONFIRMED' }, despues: { minutes: 85, status: 'PENDING' } }],
+    })
+    const A85 = { ...A, minutes: 85 }
+    const toActivity = planIdleResolution(idle({ resolution: 'KEEP', blockId: 'A' }), choice('ACTIVITY', { clientId: 'C' }), [A85])
+    expect(idleBlocksLog(toActivity, [A85], 'nuevo')).toEqual({
+      bloqueCreado: { id: 'nuevo', minutes: 75 },
+      bloquesCambiados: [{ id: 'A', antes: { minutes: 85, status: 'SUGGESTED' }, despues: { minutes: 10, status: 'SUGGESTED' } }],
+    })
+    expect(idleBlocksLog(planIdleResolution(idle(), choice('DISCARD', { reason: 'COMIDA' }), [A]), [A])).toEqual({})
   })
 
   it('dividir deja en el bloque la inactividad que contiene y reparte lo medido por tiempo de pantalla (#9)', () => {
