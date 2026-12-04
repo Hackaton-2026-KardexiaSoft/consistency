@@ -2,8 +2,9 @@
 // (RF-PLA-01 a 08, RN-09 a RN-11, anexo A.2). Las fechas son datos de prueba
 // configurables: cambian con la Resolución Miscelánea y por estado.
 import type { AppUser, Client } from '../../../models'
-import type { ProcessKey, TaxpayerType, TrackerBlock, WorkOrder } from '../types'
+import type { BlockStatus, ProcessKey, TaxpayerType, TrackerBlock, WorkOrder } from '../types'
 import { lastDayOfMonth, weekDays } from './dates'
+import { REAL_STATUSES, UNRECONCILED_STATUSES } from './approval'
 
 export type Periodicity = 'MONTHLY' | 'BIWEEKLY' | 'BIMONTHLY' | 'ANNUAL'
 
@@ -115,27 +116,33 @@ export interface WorkloadRow {
   userId: string
   plannedHours: number
   availableHours: number
-  realHours: number
+  realHours: number // confirmadas o aprobadas
+  pendingHours: number // sugeridas, sin clasificar o pendientes: aún sin confirmar
   orders: number
   overloaded: boolean
 }
 
-// HU-31: horas planeadas (órdenes con vencimiento en la semana) contra disponibles y avance real.
+const toHours = (minutes: number) => Math.round((minutes / 60) * 10) / 10
+
+// HU-31: horas planeadas (órdenes asignadas que vencen en la semana, también las concluidas) contra
+// disponibles y avance real. Planeado y real se cuentan igual que en Aprobación (#33).
 export function weeklyWorkload(users: AppUser[], orders: WorkOrder[], blocks: TrackerBlock[], weekKey: string): WorkloadRow[] {
   const days = new Set(weekDays(weekKey))
   return users.map((u) => {
-    const mine = orders.filter((o) => o.assignedUserId === u.id && days.has(o.dueDate) && o.status !== 'DONE')
+    const mine = orders.filter((o) => o.assignedUserId === u.id && days.has(o.dueDate))
     const plannedHours = Math.round(mine.reduce((s, o) => s + o.standardHours, 0) * 10) / 10
     const availableHours = u.weeklyHours ?? 40
-    const realHours =
-      Math.round(
-        (blocks
-          .filter((b) => b.userId === u.id && b.weekKey === weekKey && b.status !== 'DISCARDED')
-          .reduce((s, b) => s + b.minutes, 0) /
-          60) *
-          10
-      ) / 10
-    return { userId: u.id, plannedHours, availableHours, realHours, orders: mine.length, overloaded: plannedHours > availableHours }
+    const week = blocks.filter((b) => b.userId === u.id && b.weekKey === weekKey)
+    const minutesIn = (statuses: readonly BlockStatus[]) => week.filter((b) => statuses.includes(b.status)).reduce((s, b) => s + b.minutes, 0)
+    return {
+      userId: u.id,
+      plannedHours,
+      availableHours,
+      realHours: toHours(minutesIn(REAL_STATUSES)),
+      pendingHours: toHours(minutesIn(UNRECONCILED_STATUSES)),
+      orders: mine.length,
+      overloaded: plannedHours > availableHours,
+    }
   })
 }
 

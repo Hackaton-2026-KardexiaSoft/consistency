@@ -1,13 +1,13 @@
 // Datos de prueba para la demo (ERS: "Todos los datos son de prueba").
 // Solo completa campos vacíos; no sobrescribe nada que ya tenga valor.
-import { doc, getDocs, collection, query, where } from 'firebase/firestore'
+import { doc, getDoc, getDocs, collection, query, where } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import type { AppUser, Client } from '../../../models'
-import type { LevelCost, ProcessKey, TaxpayerType, TrackerBlock, TrackerParams } from '../types'
-import { audit, clearClientFeeFields, COL, commitInChunks, feeDoc, saveParams } from '../data'
-import { emptyBlock } from '../engine/consolidate'
-import { lastDayOfMonth, parseDateKey } from '../engine/dates'
-import { freezeCost, levelCostAt } from '../engine/costing'
+import type { ClientFee, IdlePeriod, LevelCost, TaxpayerType, TrackerBlock, TrackerParams } from '../types'
+import { DEFAULT_PARAMS } from '../types'
+import { audit, clearClientFeeFields, COL, commitInChunks, FEE_FIELDS, feeDoc, saveParams, withFees } from '../data'
+import { fmtMonth, todayKey, weekKeyOf } from '../engine/dates'
+import { clientsWithoutFee, demoFee, finishedWorkdays, missingFeeFields, planSimulatedMonth, planWeekApprovals, previousValues, simulationMessage } from './demoPlan'
 
 const STOP = new Set(['grupo', 'comercializadora', 'servicios', 'sa', 'de', 'cv', 'sc', 'la', 'el', 'los', 'las', 'y', 'del', 'cia', 'industrias', 'distribuidora', 'constructora', 'despacho', 'sapi', 'srl', 's.a.', 'c.v.'])
 
@@ -27,8 +27,34 @@ export const DEFAULT_LEVEL_COSTS: [number, number][] = [
   [6, 750],
 ]
 
-// clients debe venir con su iguala (withFees): la iguala se guarda aparte en clientFees (PRIV-05).
-export async function seedDemoData(actor: AppUser, clients: Client[], users: AppUser[], params: TrackerParams): Promise<string> {
+// Se lee todo al pulsar el botón, no lo que tenga la pantalla: si las igualas (clientFees) aún no
+// cargaban, se verían vacías y se reemplazarían con valores de prueba.
+async function loadDemoContext(): Promise<{ clients: Client[]; plainClients: Client[]; fees: Map<string, ClientFee>; users: AppUser[]; costs: LevelCost[] }> {
+  const [clientsSnap, feesSnap, usersSnap, costsSnap] = await Promise.all([
+    getDocs(collection(db, 'clients')),
+    getDocs(collection(db, COL.fees)),
+    getDocs(collection(db, 'users')),
+    getDocs(collection(db, COL.levelCosts)),
+  ])
+  // Mismo orden que la pantalla (useClients ordena por nombre): de él salen los valores de prueba.
+  const plainClients = clientsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Client).sort((a, b) => a.name.localeCompare(b.name))
+  const fees = new Map(feesSnap.docs.map((d) => [d.id, { id: d.id, ...d.data() } as ClientFee]))
+  return {
+    clients: withFees(plainClients, fees), // la iguala se guarda aparte en clientFees (PRIV-05)
+    plainClients,
+    fees,
+    users: usersSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as AppUser),
+    costs: costsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as LevelCost),
+  }
+}
+
+// La bitácora detalla hasta 50 clientes por corrida; el resumen dice cuántos quedaron sin detalle.
+const AUDIT_DETAIL_MAX = 50
+
+export async function seedDemoData(actor: AppUser): Promise<string> {
+  const [{ clients, plainClients, fees, users, costs }, paramsSnap] = await Promise.all([loadDemoContext(), getDoc(doc(db, COL.settings, 'params'))])
+  // Los parámetros también se leen ahora: la pantalla empieza con los de omisión mientras carga.
+  const params: TrackerParams = { ...DEFAULT_PARAMS, ...(paramsSnap.data() as Partial<TrackerParams> | undefined) }
   const ops: Parameters<typeof commitInChunks>[0] = []
   const operators = users.filter((u) => u.active && u.role === 'OPERATOR')
   const supervisors = users.filter((u) => u.active && u.role === 'SUPERVISOR')
@@ -36,6 +62,9 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
   const usedRfc = new Set(clients.map((c) => c.rfc).filter(Boolean))
   let changedClients = 0
   let changedFees = 0
+  const today = todayKey()
+  const noFee = clientsWithoutFee(clients)
+  const details: { id: string; before: Record<string, unknown>; after: Record<string, unknown> }[] = []
 
   clients.forEach((c, i) => {
     const data: Partial<Client> = {}
@@ -65,28 +94,25 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
       data.taxpayerTypes = t
       if (t.includes('PATRON') && !c.employees) data.employees = 5 + ((i * 7) % 40)
     }
-    if (!c.monthlyFee) {
-      // Uno de cada siete queda sin iguala para mostrar el aviso (HU-32); otro con iguala baja para el margen negativo.
-      const fee = feeDoc(
-        {
-          monthlyFee: i % 7 !== 6 ? (i % 7 === 0 ? 1800 : c.type === 'LEGAL_ENTITY' ? 6500 + ((i * 1300) % 9000) : 2500 + ((i * 700) % 3000)) : 0,
-          feePackage: c.type === 'LEGAL_ENTITY' ? 'Contabilidad, impuestos y nómina' : 'Contabilidad e impuestos',
-          extraHourlyRate: 650,
-          annualAdjustment: c.annualAdjustment ?? '',
-        },
-        actor
-      )
-      ops.push((b) => b.set(doc(db, COL.fees, c.id), fee))
-      ops.push((b) => b.update(doc(db, 'clients', c.id), clearClientFeeFields()))
+    // Iguala (clientFees): solo los campos vacíos y con merge; nunca reemplaza un valor (#19).
+    // Algunos quedan sin iguala para mostrar el aviso (HU-32, #20).
+    const fill = missingFeeFields(c, demoFee(c, i, today, noFee.has(c.id)))
+    if (Object.keys(fill).length) {
+      // Sin documento se crea completo con lo que el cliente aún traiga en clients (como withFees).
+      const fee = fees.has(c.id) ? { ...fill, updatedAt: Date.now(), updatedBy: actor.id } : feeDoc({ ...c, ...fill }, actor)
+      ops.push((b) => b.set(doc(db, COL.fees, c.id), fee, { merge: true }))
+      if (FEE_FIELDS.some((k) => plainClients[i][k] !== undefined)) ops.push((b) => b.update(doc(db, 'clients', c.id), clearClientFeeFields()))
       changedFees += 1
-      if (!c.cfdiPerMonth) data.cfdiPerMonth = 20 + ((i * 13) % 300)
     }
+    if (!c.monthlyFee && !c.cfdiPerMonth) data.cfdiPerMonth = 20 + ((i * 13) % 300)
     // Cartera fija (RF-PLA-07): si el responsable general ya es un contador se respeta; si es un coordinador, se reparte.
     if (!c.accountantId && operators.length) data.accountantId = operators.find((o) => o.id === c.responsibleUserId)?.id ?? operators[i % operators.length].id
     if (Object.keys(data).length) {
       changedClients += 1
       ops.push((b) => b.update(doc(db, 'clients', c.id), { ...data, updatedAt: Date.now() }))
     }
+    const after = { ...data, ...fill }
+    if (Object.keys(after).length) details.push({ id: c.id, before: previousValues(c, after), after })
   })
 
   let changedUsers = 0
@@ -103,9 +129,8 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
       }
     })
 
-  const existingCosts = await getDocs(collection(db, COL.levelCosts))
   let newCosts = 0
-  if (existingCosts.empty) {
+  if (!costs.length) {
     const year = new Date().getFullYear()
     for (const [level, hourlyCost] of DEFAULT_LEVEL_COSTS) {
       newCosts += 1
@@ -119,67 +144,48 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
   if (!params.excludedDomains.length && !params.excludedApps.length) {
     await saveParams({ ...params, excludedDomains: ['mibanco-personal.com', 'facebook.com', 'netflix.com'], excludedApps: ['spotify.exe'] }, actor)
   }
-  await audit(actor, 'datos de prueba', 'demo', 'completar', null, { clientes: changedClients, igualas: changedFees, usuarios: changedUsers, costos: newCosts })
+  // RF-ADM-06: qué clientes y qué campos se llenaron, con su valor anterior.
+  await Promise.all(details.slice(0, AUDIT_DETAIL_MAX).map((d) => audit(actor, 'cliente', d.id, 'completar datos de prueba', d.before, d.after)))
+  const sinDetalle = Math.max(0, details.length - AUDIT_DETAIL_MAX)
+  await audit(actor, 'datos de prueba', 'demo', 'completar', null, { clientes: changedClients, igualas: changedFees, usuarios: changedUsers, costos: newCosts, ...(sinDetalle ? { sinDetalle } : {}) })
   return `Listo: ${changedClients} clientes, ${changedFees} igualas y ${changedUsers} colaboradores completados${newCosts ? `, ${newCosts} costos por nivel creados` : ''}.`
 }
 
 // Mes simulado con horas ya aprobadas (anexo A.4, frente 1): da contenido al tablero de margen.
-const PROCESS_MIX: ProcessKey[] = ['CONTABILIDAD', 'CONTABILIDAD', 'IMPUESTOS', 'NOMINAS', 'FACTURACION', 'COMUNICACION', 'IMPUESTOS', 'NOMINAS']
-
-export async function simulateApprovedMonth(actor: AppUser, month: string, clients: Client[], users: AppUser[], costs: LevelCost[]): Promise<string> {
+// Solo usa semanas terminadas y cierra cada semana simulada con su weekApprovals (#15, #32).
+export async function simulateApprovedMonth(actor: AppUser, month: string): Promise<string> {
+  const today = todayKey()
+  const days = finishedWorkdays(month, today)
+  if (!days.length) throw new Error(`Ninguna semana de ${fmtMonth(month)} ha terminado todavía. El mes simulado solo usa semanas terminadas: elige un mes anterior.`)
+  const { clients, users, costs } = await loadDemoContext()
   const staff = users.filter((u) => u.active && u.role === 'OPERATOR')
   const active = clients.filter((c) => c.status === 'ACTIVE')
   if (!staff.length || !active.length) throw new Error('Se necesitan contadores y clientes activos.')
-  const existing = await getDocs(query(collection(db, COL.blocks), where('month', '==', month)))
-  const already = new Set(existing.docs.map((d) => d.id))
-  const ops: Parameters<typeof commitInChunks>[0] = []
-  const workdays = Array.from({ length: lastDayOfMonth(month) }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`).filter((d) => {
-    const dow = parseDateKey(d).getDay()
-    return dow !== 0 && dow !== 6
+  const weeks = [...new Set(days.map(weekKeyOf))] // a lo más 6: cabe en un filtro «in»
+  const [monthSnap, weekBlocksSnap, idleSnap, approvalsSnap] = await Promise.all([
+    getDocs(query(collection(db, COL.blocks), where('month', '==', month))),
+    getDocs(query(collection(db, COL.blocks), where('weekKey', 'in', weeks))),
+    getDocs(query(collection(db, COL.idle), where('weekKey', 'in', weeks))),
+    getDocs(query(collection(db, COL.weeks), where('weekKey', 'in', weeks))),
+  ])
+  const closedWeeks = new Set(approvalsSnap.docs.map((d) => d.id))
+  const now = Date.now()
+  const planned = planSimulatedMonth({ month, days, clients: active, staff, costs, existingIds: new Set(monthSnap.docs.map((d) => d.id)), closedWeeks, actorId: actor.id, now })
+  const { create, open } = planWeekApprovals({
+    month,
+    today,
+    blocks: [...weekBlocksSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as TrackerBlock), ...planned.map((p) => ({ id: p.id, ...p.block }))],
+    idle: idleSnap.docs.map((d) => d.data() as IdlePeriod),
+    closedWeeks,
+    actor,
+    now,
   })
-  const cursor = new Map<string, number>() // usuario+día → siguiente hora libre
-  let count = 0
-  active.forEach((client, ci) => {
-    const user = staff.find((u) => u.id === (client.accountantId || client.responsibleUserId)) ?? staff[ci % staff.length]
-    const hourly = levelCostAt(costs, user.level ?? 1, workdays[0]) ?? 300
-    const fee = client.monthlyFee || 4000
-    // La mayoría deja margen; uno de cada cinco consume más horas de las que paga (margen negativo).
-    const factor = ci % 5 === 0 ? 1.4 : 0.45 + (ci % 4) * 0.1
-    let remaining = Math.max(120, Math.round((fee / hourly) * 60 * factor))
-    let k = 0
-    while (remaining > 0) {
-      const date = workdays[(ci * 3 + k * 2) % workdays.length]
-      const minutes = Math.min(remaining, 30 + ((ci * 17 + k * 23) % 75))
-      remaining -= minutes
-      const id = `simblk_${client.id}_${month}_${k}`
-      k += 1
-      if (already.has(id)) continue
-      const slot = `${user.id}_${date}`
-      const t = cursor.get(slot) ?? parseDateKey(date).getTime() + 9 * 3600000
-      cursor.set(slot, t + (minutes + 10) * 60000)
-      const block: Omit<TrackerBlock, 'id'> = {
-        ...emptyBlock(user.id, date),
-        clientId: client.id,
-        process: PROCESS_MIX[(ci + k) % PROCESS_MIX.length],
-        start: t,
-        end: t + minutes * 60000,
-        minutes,
-        minutesMeasured: minutes,
-        status: 'APPROVED',
-        detection: (['PATH', 'ALIAS', 'HEADER', 'LEARNED'] as const)[(ci + k) % 4],
-        tools: [{ app: 'EXCEL.EXE', title: `Papel de trabajo ${client.aliases?.[0] ?? client.name}.xlsx`, minutes }],
-        isRework: (ci + k) % 13 === 0,
-        reworkCause: (ci + k) % 13 === 0 ? 'Información del cliente fuera de plazo' : '',
-        isExtra: (ci + k) % 17 === 0,
-        approvedBy: actor.id,
-        approvedAt: Date.now(),
-        ...freezeCost({ minutes, date }, user.level ?? 1, costs),
-      }
-      count += 1
-      ops.push((b) => b.set(doc(db, COL.blocks, id), block))
-    }
-  })
-  await commitInChunks(ops)
-  await audit(actor, 'datos de prueba', month, 'simular mes aprobado', null, { bloques: count })
-  return count ? `Se simularon ${count} bloques aprobados de ${month}.` : `El mes ${month} ya estaba simulado.`
+  await commitInChunks(planned.map((p) => (b) => b.set(doc(db, COL.blocks, p.id), p.block)))
+  // Lotes de 10: la regla de weekApprovals lee el usuario de cada semana (canReview) y un lote admite 20 lecturas.
+  await commitInChunks(
+    create.map(({ id, ...approval }) => (b) => b.set(doc(db, COL.weeks, id), approval)),
+    10
+  )
+  await audit(actor, 'datos de prueba', month, 'simular mes aprobado', null, { bloques: planned.length, semanas: create.length, abiertas: open.length })
+  return simulationMessage({ month, days, blocks: planned.length, weeks: create.length, open: open.length })
 }

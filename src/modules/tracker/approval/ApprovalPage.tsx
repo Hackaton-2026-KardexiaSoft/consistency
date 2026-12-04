@@ -10,7 +10,12 @@ import { IDLE_REASON_LABEL, IDLE_RESOLUTION_LABEL, PROCESS_LABEL } from '../type
 import { audit, COL, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { addDays, fmtClock, fmtDay, fmtHM, fmtWeek, todayKey, weekDays, weekKeyOf } from '../engine/dates'
 import { freezeCost } from '../engine/costing'
+import { closedWeeksLabel, personWeekState, UNRECONCILED_STATUSES, unfinishedWeekWarning, weekEnd, weekInProgress, type WeekState } from '../engine/approval'
 import { ErrorNote, EvidenceView, money, Stat, StatusPill, useClients } from '../ui'
+
+// Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
+// Las validaciones son Error con mensaje en español: solo se muestran en pantalla.
+const unexpected = (e: unknown) => !(e instanceof Error) || e.name !== 'Error' || 'code' in e
 
 interface PersonRow {
   user: AppUser
@@ -21,6 +26,16 @@ interface PersonRow {
   planned: number
   idleNoEvidence: number
   approval?: WeekApproval
+  state: WeekState
+}
+
+// «Aprobada» sin registro de semana: horas aprobadas por datos de prueba anteriores, sin nada que reabrir.
+const STATE_PILL: Record<WeekState, { label: string; tone: string; title?: string }> = {
+  APPROVED: { label: 'Aprobada', tone: 'tt-approved' },
+  APPROVED_NO_RECORD: { label: 'Aprobada', tone: 'tt-approved', title: 'Horas aprobadas sin registro de la semana (datos de prueba anteriores)' },
+  INCOMPLETE: { label: 'Incompleta', tone: 'tt-warn' },
+  READY: { label: 'Lista', tone: 'tt-ok' },
+  EMPTY: { label: 'Sin datos', tone: 'neutral' },
 }
 
 export default function ApprovalPage() {
@@ -54,18 +69,23 @@ export default function ApprovalPage() {
         const idle = idleQ.items.filter((p) => p.userId === user.id)
         const sum = (f: (b: TrackerBlock) => boolean) => mine.filter(f).reduce((s, b) => s + b.minutes, 0)
         const pendingDays = days.filter(
-          (d) => mine.some((b) => b.date === d && ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status)) || idle.some((p) => p.date === d && p.resolution === 'PENDING')
+          (d) => mine.some((b) => b.date === d && UNRECONCILED_STATUSES.includes(b.status)) || idle.some((p) => p.date === d && p.resolution === 'PENDING')
         )
         const planned = ordersQ.items.filter((o) => o.assignedUserId === user.id && days.includes(o.dueDate)).reduce((s, o) => s + o.standardHours, 0)
+        const confirmed = sum((b) => b.status === 'CONFIRMED')
+        const pending = sum((b) => UNRECONCILED_STATUSES.includes(b.status))
+        const approved = sum((b) => b.status === 'APPROVED')
+        const approval = weeksQ.items.find((w) => w.userId === user.id)
         return {
           user,
-          confirmed: sum((b) => b.status === 'CONFIRMED'),
-          pending: sum((b) => ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status)),
-          approved: sum((b) => b.status === 'APPROVED'),
+          confirmed,
+          pending,
+          approved,
           pendingDays,
           planned,
           idleNoEvidence: idle.filter((p) => p.needsReview).length,
-          approval: weeksQ.items.find((w) => w.userId === user.id),
+          approval,
+          state: personWeekState({ hasApproval: !!approval, pendingDays: pendingDays.length, confirmed, pending, approved }),
         }
       }),
     [team, blocksQ.items, idleQ.items, weeksQ.items, ordersQ.items, days]
@@ -85,8 +105,8 @@ export default function ApprovalPage() {
     try {
       await fn()
     } catch (e) {
-      console.error(e)
-      setError((e as Error).message)
+      if (unexpected(e)) console.error(e)
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
@@ -99,6 +119,8 @@ export default function ApprovalPage() {
       if (person.pendingDays.length) throw new Error(`No se puede aprobar: faltan por conciliar ${person.pendingDays.map(fmtDay).join(', ')}.`)
       const target = personBlocks.filter((b) => b.status === 'CONFIRMED')
       if (!target.length) throw new Error('No hay bloques confirmados en esta semana.')
+      const warning = unfinishedWeekWarning(week, todayKey(), person.user.name)
+      if (warning && !window.confirm(warning)) return
       const batch = writeBatch(db)
       let totalCost = 0
       let missing = 0
@@ -186,7 +208,7 @@ export default function ApprovalPage() {
         <Stat label="Confirmadas" value={fmtHM(totals.confirmed)} sub="por aprobar" />
         <Stat label="Sin conciliar" value={fmtHM(totals.pending)} tone={totals.pending ? 'warn' : undefined} />
         <Stat label="Aprobadas" value={fmtHM(totals.approved)} tone="ok" />
-        <Stat label="Personas" value={rows.length} sub={`${rows.filter((r) => r.approval).length} semanas cerradas`} />
+        <Stat label="Personas" value={rows.length} sub={closedWeeksLabel(rows.filter((r) => r.approval).length)} />
       </div>
 
       <table className="data-table">
@@ -195,6 +217,7 @@ export default function ApprovalPage() {
             <th>Colaborador</th>
             <th className="num">Confirmadas</th>
             <th className="num">Sin conciliar</th>
+            <th className="num">Aprobadas</th>
             <th>Días pendientes</th>
             <th className="num">Planeado</th>
             <th className="num">Desviación</th>
@@ -214,17 +237,22 @@ export default function ApprovalPage() {
                 </td>
                 <td className="num">{fmtHM(r.confirmed)}</td>
                 <td className="num">{r.pending ? <span className="tt-neg">{fmtHM(r.pending)}</span> : '0:00'}</td>
+                <td className="num">{fmtHM(r.approved)}</td>
                 <td>{r.pendingDays.length ? r.pendingDays.map(fmtDay).join(', ') : <span className="muted">Ninguno</span>}</td>
                 <td className="num">{r.planned ? `${r.planned} h` : '—'}</td>
                 <td className="num">{dev === null ? '—' : <span className={dev > 15 ? 'tt-neg' : ''}>{dev > 0 ? '+' : ''}{dev}%</span>}</td>
                 <td>{r.idleNoEvidence ? <span className="pill tt-warn">{r.idleNoEvidence}</span> : <span className="muted">0</span>}</td>
-                <td>{r.approval ? <span className="pill tt-approved">Aprobada</span> : r.pendingDays.length ? <span className="pill tt-warn">Incompleta</span> : r.confirmed ? <span className="pill tt-ok">Lista</span> : <span className="pill neutral">Sin datos</span>}</td>
+                <td>
+                  <span className={`pill ${STATE_PILL[r.state].tone}`} title={STATE_PILL[r.state].title}>
+                    {STATE_PILL[r.state].label}
+                  </span>
+                </td>
               </tr>
             )
           })}
           {!rows.length && (
             <tr>
-              <td colSpan={8} className="muted">
+              <td colSpan={9} className="muted">
                 No hay colaboradores en tu equipo. Asígnales coordinador en Configuración del tracker → Colaboradores.
               </td>
             </tr>
@@ -248,11 +276,14 @@ export default function ApprovalPage() {
                 Reabrir para corrección
               </button>
             </div>
+          ) : person.state === 'APPROVED_NO_RECORD' ? (
+            <div className="alert alert-info">Horas ya aprobadas, pero la semana no tiene registro de aprobación (datos de prueba anteriores): no hay aprobación que reabrir.</div>
           ) : (
             <div className="tt-toolbar">
               <button className="btn" disabled={busy || !!person.pendingDays.length || !person.confirmed} onClick={approve} title={person.pendingDays.length ? 'Hay días sin conciliar' : ''}>
                 Aprobar semana
               </button>
+              {weekInProgress(week, todayKey()) && <span className="muted">Semana en curso: termina el {fmtDay(weekEnd(week))}.</span>}
               {person.pendingDays.length > 0 && <span className="overdue">No se puede aprobar: faltan {person.pendingDays.map(fmtDay).join(', ')}.</span>}
               <span className="push-right">
                 <input className="field" style={{ minWidth: 280 }} placeholder="Comentario para devolver (ej. Este tiempo es de Cliente B)" value={comment} onChange={(e) => setComment(e.target.value)} />
