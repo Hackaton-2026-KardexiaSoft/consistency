@@ -1,20 +1,23 @@
 
 import { test, expect } from "@playwright/test";
 
-test("La aplicación carga correctamente", async ({ page }) => {
+test("La portada dirige al formulario de inicio de sesión", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.locator("body")).toBeVisible();
-
-  await expect(page.locator("body")).not.toBeEmpty();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  await expect(page.getByLabel("Correo electrónico")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ingresar" })).toBeEnabled();
 });
 
-test("La aplicación no muestra una pantalla vacía", async ({ page }) => {
-  await page.goto("/");
+test("La recuperación de contraseña abre directamente y permite volver al acceso", async ({ page }) => {
+  await page.goto("/forgot-password");
 
-  const contenido = await page.locator("body").innerText();
+  await expect(page.getByRole("heading", { name: "Recuperar contraseña" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enviar enlace" })).toBeEnabled();
 
-  expect(contenido.trim().length).toBeGreaterThan(0);
+  await page.getByRole("link", { name: "Volver a iniciar sesión" }).click();
+  await expect(page).toHaveURL(/\/login$/);
 });
 
 test("Vite genera las utilidades de Tailwind para el panel", async ({ request }) => {
@@ -24,6 +27,6 @@ test("Vite genera las utilidades de Tailwind para el panel", async ({ request })
 
   const css = await response.text();
   expect(css).toMatch(/\.flex\s*\{\s*display:\s*flex\b/);
-  expect(css).toMatch(/\.w-\\\[248px\\\]\s*\{\s*width:\s*248px\b/);
-  expect(css).toMatch(/\.bg-brand\s*\{\s*background-color:\s*var\(--primary\)/);
+  expect(css).toMatch(/\.sticky\s*\{\s*position:\s*sticky\b/);
+  expect(css).toMatch(/\.bg-ink\s*\{\s*background-color:\s*var\(--ink\)/);
 });
