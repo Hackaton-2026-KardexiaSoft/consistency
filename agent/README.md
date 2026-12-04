@@ -11,7 +11,9 @@ Captura, mientras la PC está en uso:
 - El nombre de la aplicación al frente (`excel.exe`, `brave.exe`, `mstsc.exe`…).
 - El título de esa ventana.
 - En Brave, Chrome o Edge (con la extensión instalada): el sitio y la ruta de la pestaña
-  activa, **sin parámetros** (`https://sat.gob.mx/aplicacion`, nunca lo que va después de `?` o `#`).
+  activa, **sin parámetros** (`https://sat.gob.mx/aplicacion`, nunca lo que va después de `?`,
+  `#` o `;`, como `;jsessionid=…`). La URL solo se usa si el título de esa pestaña coincide con
+  el de la ventana al frente; si no (incógnito, otro perfil u otro navegador), va vacía.
 - En Excel, Word y PowerPoint, la **ruta completa** del documento activo (por ejemplo
   `C:\Clientes\ACME\Contabilidad\Balanza noviembre.xlsx`); en otros programas, la del archivo
   con el que se abrieron, si su nombre está en el título. Sirve para clasificar por cliente.
@@ -20,7 +22,10 @@ Captura, mientras la PC está en uso:
 
 **No** toma capturas de pantalla, **no** registra teclas, **no** lee el contenido de las
 páginas ni de los documentos. Las aplicaciones y dominios excluidos por la administradora
-(`trackerSettings/params`) nunca salen de la PC, y con la pausa privada no se registra nada.
+(`trackerSettings/params`) nunca salen de la PC (ni en los eventos ni en el estado en vivo), y
+con la pausa privada no se registra nada. En un navegador cuya URL no se conoce (incógnito,
+Firefox, sin extensión) un dominio excluido se reconoce por el título: «Facebook - Brave»
+cuenta como `facebook.com`.
 
 ## Requisitos
 
@@ -65,8 +70,11 @@ El agente corre desde esta carpeta del repositorio: si la mueves, vuelve a corre
 3. Clic en **Cargar descomprimida** y elige la carpeta `agent\extension` de este repositorio.
 
 En Chrome o Edge es igual con `chrome://extensions` o `edge://extensions`. La extensión
-("Time Tracker: pestaña activa") solo manda el sitio y la ruta de la pestaña activa a
-`http://127.0.0.1:8765`, donde escucha el agente; no lee el contenido de las páginas.
+("Time Tracker: pestaña activa", versión 1.2) solo manda el sitio, la ruta y el título de la
+pestaña activa del navegador que tiene el foco a `http://127.0.0.1:8765`, donde escucha el
+agente; no lee el contenido de las páginas. Al actualizar el repositorio, recárgala con el
+botón ↻ de su tarjeta en `brave://extensions` (la 1.1 sigue funcionando, pero sin título la
+URL se puede pegar a otra ventana del navegador).
 
 ### Desinstalación
 
@@ -91,7 +99,14 @@ La primera vez (`instalar.ps1` lo hace con `--configurar`) el agente:
 
 El login por consola **solo** ocurre al arrancar: sin sesión guardada, con `--login` o con
 `--configurar`. Si el agente arranca sin consola (acceso de Inicio) y falta el aviso o la
-sesión, muestra un cuadro con las instrucciones y termina.
+sesión, muestra un cuadro con las instrucciones y termina. Los cuadros que explican por qué el
+agente se detiene quedan en pantalla hasta que se cierran.
+
+**Arranque sin red** (al entrar a Windows antes de que conecte el Wi-Fi, o en la oficina de
+un cliente): con una sesión ya guardada el agente no espera; captura a la cola cifrada y
+verifica la sesión, el usuario y las exclusiones en cuanto hay conexión. Hasta entonces no
+envía nada. Si al conectarse resulta que el usuario está inactivo, se descarta lo capturado
+desde el arranque.
 
 ### Si la sesión vence mientras corre
 
@@ -136,13 +151,21 @@ funciona igual, sin ícono, y los avisos van a la consola o a la bitácora.
 
 - **Sin red:** los eventos se guardan en `%APPDATA%\TimeTrackerAgent\cola.db` (SQLite, cada
   evento cifrado con DPAPI) y se reenvían solos cuando vuelve la conexión. El id del evento es
-  `{deviceId}_{inicio}`, así que reenviar nunca duplica. Si al entrar a Windows todavía no hay
-  red, el agente espera y reintenta (10 s a 5 min) antes de empezar.
-- **Una sola instancia:** si ya hay un agente corriendo, otro que se abra termina solo.
+  `{deviceId}_{inicio}`, así que reenviar nunca duplica.
+- **Apagado sin cerrar el agente:** después de cada muestra el tramo abierto se respalda
+  cifrado en la cola. Si Windows se apaga, se cierra la sesión o el proceso muere, al volver a
+  arrancar se recupera: si pasó menos de 1 min sigue el mismo tramo; si no, se cierra en la
+  última muestra + 5 s. Se pierden como mucho 5 s.
+- **Una sola instancia** (mutex de Windows): si ya hay un agente corriendo, otro que se abra
+  termina solo. Si otro programa ocupa el puerto 8765, el agente captura igual, sin URLs, y lo
+  avisa.
 - **Bitácora:** con `pythonw` los mensajes van a `%APPDATA%\TimeTrackerAgent\agente.log`
   (se rota al pasar de 1 MB).
-- **Cambiar de cuenta en la misma PC:** `--logout`, luego `--login`. Los eventos pendientes de
-  la cuenta anterior se apartan y se envían si esa cuenta vuelve a entrar en el equipo.
+- **Cambiar de cuenta en la misma PC:** `--login` con la otra cuenta (o `--logout` y luego
+  `--login`). El agente que ya corre cierra lo capturado con la cuenta anterior y sigue con la
+  nueva en menos de un minuto; con `--logout` deja de capturar hasta que alguien inicie sesión.
+  Los eventos pendientes de la cuenta anterior se apartan y se envían si esa cuenta vuelve a
+  entrar en el equipo.
 
 ### Argumentos
 
@@ -178,11 +201,16 @@ python agente_firestore.py --configurar --pausar   # igual, pero espera Enter al
   el `end` del anterior, mismo `deviceId`) para que la web pueda unir un periodo `IDLE`; la
   inactividad larga se va enviando mientras sigue.
 - **Suspensión o hibernación:** si entre dos muestras pasan más de 60 s (o el reloj
-  retrocede), el tramo se cierra en la última muestra + 5 s y se empieza uno nuevo; ese lapso
-  no cuenta como trabajo ni como inactividad.
-- Los parámetros (`trackerSettings/params`) se releen cada 10 min. Mientras no se han leído
-  nunca, no se envía nada; al enviar se descartan de la cola los eventos que las exclusiones
-  vigentes cubren.
+  retrocede), el tramo se cierra en la última muestra + 5 s y se empieza uno nuevo; el tiempo
+  dormido no cuenta como trabajo ni como inactividad. Si Windows se durmió solo porque nadie
+  usaba el equipo (la última entrada fue más de 1 min antes de dormirse y, contando la
+  suspensión, la ausencia llega al umbral), lo que va de la última entrada a la suspensión
+  queda como `IDLE` y no como trabajo.
+- Los parámetros (`trackerSettings/params`) se releen cada 10 min y antes de enviar si los
+  leídos ya son viejos (por ejemplo, tras un rato sin red). Mientras no se han leído nunca, no
+  se envía nada; al enviar se descartan de la cola los eventos que las exclusiones vigentes
+  cubren. Los tiempos internos (envío, heartbeat, parámetros) usan un reloj monotónico, así
+  que un cambio de hora no los adelanta ni los congela.
 
 ## Formato en Firestore
 
@@ -247,12 +275,13 @@ sesión, formato); el módulo se importa aunque falte `pywin32`.
 - **Dentro de Escritorio Remoto solo se ve la conexión:** el agente registra la ventana de
   `mstsc`/`msrdc` con su título (el servidor), pero no qué aplicaciones se usan dentro de la
   sesión remota.
-- Solo Windows. Las URLs solo en navegadores Chromium con la extensión.
-- Si Windows se apaga o se cierra la sesión sin detener el agente, se pierde el tramo abierto
-  (como máximo los últimos 5 min) y lo retenido por inactividad sin resolver.
+- Solo Windows. Las URLs solo en Brave, Chrome y Edge con la extensión; en incógnito (salvo
+  que se permita la extensión ahí), Firefox, Opera o Vivaldi se registran la aplicación y el
+  título, y las exclusiones de dominio se aplican por el título.
+- Si dos pestañas de navegadores distintos tienen exactamente el mismo título, la URL puede
+  ser la de cualquiera de las dos.
 - El ícono de la bandeja (pausa, avisos, salir) requiere `pystray` y `Pillow` (vienen en
   `requirements.txt`); si faltan, queda el archivo `PAUSA`.
 - La ruta del documento solo se obtiene en Excel, Word y PowerPoint de escritorio y en
   programas que reciben el archivo al abrirse; si se abre otro archivo desde el mismo
   programa (Archivo > Abrir), esos programas no la exponen y `path` va vacío.
-- Un cambio de cuenta mientras el agente corre lo detiene; hay que volver a abrirlo.
