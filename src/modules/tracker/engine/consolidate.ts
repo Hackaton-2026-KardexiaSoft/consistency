@@ -334,6 +334,11 @@ export function mergeBlocks(blocks: TrackerBlock[]): Partial<TrackerBlock> {
 }
 
 // ===== Resolver inactividad (RF-CON-04, RF-INA-01 a 05, RN-19, RN-20) =====
+// Motivo de ajuste del bloque que recibe la inactividad, y el que queda si se le quita (las reglas no
+// dejan regresar el origen a Automático: RF-CON-08).
+export const KEPT_IDLE_REASON = 'Inactividad mantenida en la actividad'
+export const REMOVED_IDLE_REASON = 'Se quitó la inactividad mantenida'
+
 export interface IdleChoice {
   reason: IdleReason
   reasonNote: string
@@ -354,7 +359,13 @@ export interface IdleResolutionPlan {
 // Si el efecto cambia, primero se descuenta la inactividad del bloque que hoy la contiene (aunque se haya
 // fusionado) y luego se aplica el nuevo; cada bloque se escribe una sola vez. Un bloque confirmado que
 // cambia regresa a revisión en esa misma escritura; los aprobados no se tocan.
-export function planIdleResolution(period: IdlePeriod, choice: IdleChoice, dayBlocks: TrackerBlock[], now = Date.now()): IdleResolutionPlan {
+export function planIdleResolution(
+  period: IdlePeriod,
+  choice: IdleChoice,
+  dayBlocks: TrackerBlock[],
+  dayIdle: IdlePeriod[] = [],
+  now = Date.now()
+): IdleResolutionPlan {
   const plan: IdleResolutionPlan = { update: [], remove: null, create: null, blockId: period.blockId }
   const sameEffect =
     period.resolution === choice.resolution &&
@@ -381,7 +392,10 @@ export function planIdleResolution(period: IdlePeriod, choice: IdleChoice, dayBl
         `El bloque ${fmtClock(holder.start)}–${fmtClock(holder.end)} ya no tiene los ${fmtHM(period.minutes)} de esta inactividad (se ajustó o se dividió). Ajusta su duración para que los incluya y vuelve a intentarlo.`
       )
     } else {
-      write(holder, { minutes: rest })
+      // Sin otra inactividad mantenida en el bloque, el motivo ya no la menciona (#12).
+      const stillKept = keptIdleMinutes(holder.id, dayIdle.filter((p) => p.id !== period.id)) > 0
+      const cleared = period.resolution === 'KEEP' && holder.adjustReason === KEPT_IDLE_REASON && !stillKept
+      write(holder, cleared ? { minutes: rest, adjustReason: REMOVED_IDLE_REASON } : { minutes: rest })
     }
   }
   plan.blockId = ''
@@ -391,10 +405,11 @@ export function planIdleResolution(period: IdlePeriod, choice: IdleChoice, dayBl
       .filter((b) => b.end <= period.start + 60000 && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
       .sort((a, b) => b.end - a.end)[0]
     if (!prev) throw new Error('No hay una actividad anterior a la que sumar este tiempo. Regístralo como actividad.')
+    const current = { ...prev, ...writes.get(prev.id) }
     write(prev, {
-      minutes: (writes.get(prev.id)?.minutes ?? prev.minutes) + period.minutes,
+      minutes: current.minutes + period.minutes,
       origin: 'ADJUSTED',
-      adjustReason: prev.adjustReason || 'Inactividad mantenida en la actividad',
+      adjustReason: !current.adjustReason || current.adjustReason === REMOVED_IDLE_REASON ? KEPT_IDLE_REASON : current.adjustReason,
     })
     plan.blockId = prev.id
   } else if (choice.resolution === 'ACTIVITY') {

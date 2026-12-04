@@ -239,7 +239,7 @@ export default function InboxPage() {
             <span className="muted">Toda inactividad de {trackerParams.idleThresholdMin} min o más necesita motivo (RN-19).</span>
           </div>
           {idle.map((p) => (
-            <IdleCard key={p.id} period={p} clients={clients} locked={locked} hasConfirmed={hasConfirmed} onSave={(d) => act.resolveIdle(profile, p, d, blocks)} />
+            <IdleCard key={p.id} period={p} clients={clients} locked={locked} hasConfirmed={hasConfirmed} onSave={(d) => act.resolveIdle(profile, p, d, blocks, idle)} />
           ))}
         </>
       )}

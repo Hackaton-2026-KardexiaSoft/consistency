@@ -159,10 +159,16 @@ export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string,
 
 // ===== Inactividad (RF-CON-04, RF-INA-01 a 05, RN-19, RN-20) =====
 // planIdleResolution (motor) decide qué bloques se crean, cambian o borran; aquí se escribe en un solo lote.
-export async function resolveIdle(actor: AppUser, period: IdlePeriod, data: IdleChoice & { evidence: Evidence | null }, dayBlocks: TrackerBlock[]): Promise<void> {
+export async function resolveIdle(
+  actor: AppUser,
+  period: IdlePeriod,
+  data: IdleChoice & { evidence: Evidence | null },
+  dayBlocks: TrackerBlock[],
+  dayIdle: IdlePeriod[]
+): Promise<void> {
   if (!data.reason) throw new Error('Elige el motivo de la inactividad.')
   if (data.resolution === 'ACTIVITY' && !data.clientId) throw new Error('Elige el cliente de la actividad.')
-  const plan = planIdleResolution(period, data, dayBlocks)
+  const plan = planIdleResolution(period, data, dayBlocks, dayIdle)
   const batch = writeBatch(db)
   let blockId = plan.blockId
   if (plan.remove) batch.delete(doc(db, COL.blocks, plan.remove.id))

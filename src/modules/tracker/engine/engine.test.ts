@@ -314,6 +314,20 @@ describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
     expect(planIdleResolution(activity, choice('DISCARD', { reason: 'PERSONAL' }), [A, { ...M, minutes: 60 }]).remove?.id).toBe('M')
   })
 
+  it('al quitar lo mantenido el motivo de ajuste deja de mencionarlo (#12)', () => {
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    const discard = choice('DISCARD', { reason: 'PERSONAL' })
+    const A85 = { ...A, minutes: 85, origin: 'ADJUSTED' as const, adjustReason: 'Inactividad mantenida en la actividad' }
+    expect(planIdleResolution(kept, discard, [A85], [kept]).update).toEqual([{ id: 'A', data: { minutes: 10, adjustReason: 'Se quitó la inactividad mantenida' } }])
+    // Si el bloque todavía tiene otra inactividad mantenida, o el motivo lo escribió el contador, no cambia.
+    const lunch = idle({ id: 'u1_comida', start: at(12, 0), end: at(13, 2), minutes: 62, resolution: 'KEEP', blockId: 'A' })
+    expect(planIdleResolution(kept, discard, [{ ...A85, minutes: 147 }], [kept, lunch]).update).toEqual([{ id: 'A', data: { minutes: 72 } }])
+    expect(planIdleResolution(kept, discard, [{ ...A85, adjustReason: 'Revisé el impreso' }], [kept]).update).toEqual([{ id: 'A', data: { minutes: 10 } }])
+    // Volver a mantenerla recupera el motivo.
+    const back = planIdleResolution(idle({ reason: 'PERSONAL', resolution: 'DISCARD' }), choice('KEEP'), [{ ...A, origin: 'ADJUSTED', adjustReason: 'Se quitó la inactividad mantenida' }])
+    expect(back.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad' } }])
+  })
+
   it('un bloque confirmado que cambia regresa a revisión; los aprobados no se tocan (#10)', () => {
     // Registrada como actividad y confirmada; luego se cambia a mantener sobre otro bloque confirmado.
     const activity = idle({ reason: 'SALIDA_CLIENTE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
