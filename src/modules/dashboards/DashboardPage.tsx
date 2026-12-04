@@ -30,13 +30,13 @@ function ActionMetric({ to, label, value, detail, icon: Icon, urgent = false, wi
   wide?: boolean
 }) {
   return (
-    <Link to={to} className={`group flex min-w-0 items-start gap-3 rounded-xl p-3 text-foreground no-underline hover:bg-accent-soft sm:p-4 ${wide ? 'col-span-2 sm:col-span-1' : ''}`}>
-      <span className={`hidden size-9 shrink-0 place-items-center rounded-lg sm:grid ${urgent ? 'bg-red-100 text-red-800' : 'bg-accent-soft text-action'}`}>
-        <Icon size={18} aria-hidden="true" />
+    <Link to={to} className={`group flex min-w-0 items-start gap-3 rounded-[10px] border border-solid border-border bg-surface p-4 text-foreground no-underline hover:border-control sm:p-5 ${wide ? 'col-span-2 sm:col-span-1' : ''}`}>
+      <span className={`hidden size-9 shrink-0 place-items-center rounded-lg sm:grid ${urgent ? 'bg-danger-soft text-danger-ink' : 'bg-info-soft text-action'}`}>
+        <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
       </span>
       <div className="grid min-w-0 flex-1 gap-1">
-        <span className="text-sm leading-snug font-semibold">{label}</span>
-        <strong className={`text-2xl leading-none tabular-nums sm:text-3xl ${urgent ? 'text-red-800' : 'text-brand'}`}>{value}</strong>
+        <span className="text-[0.7rem] leading-snug font-semibold tracking-[0.08em] text-muted uppercase">{label}</span>
+        <strong className={`font-mono text-[1.75rem] leading-none font-medium tabular-nums sm:text-[2.1rem] ${urgent ? 'text-danger' : 'text-ink'}`}>{value}</strong>
         <span className="text-xs leading-snug text-muted">{detail}</span>
       </div>
       <ArrowRight size={15} aria-hidden="true" className="hidden shrink-0 text-muted group-hover:text-action xl:block" />
@@ -52,10 +52,10 @@ function Bars({ rows }: { rows: { key: string; name: string; seconds: number }[]
       {rows.map(r => (
         <li key={r.key} className="grid grid-cols-[minmax(4.5rem,1fr)_minmax(1rem,1.8fr)_auto] items-center gap-2 text-sm">
           <span className="truncate" title={r.name}>{r.name}</span>
-          <div aria-hidden="true" className="h-2 overflow-hidden rounded-full bg-brand-soft">
-            <div className="h-full rounded-full bg-accent" style={{ width: `${(r.seconds / max) * 100}%` }} />
+          <div aria-hidden="true" className="h-2 overflow-hidden rounded-sm bg-subtle">
+            <div className="h-full rounded-sm bg-action" style={{ width: `${(r.seconds / max) * 100}%` }} />
           </div>
-          <span className="text-right text-muted tabular-nums">{formatHours(r.seconds)}</span>
+          <span className="text-right font-mono text-[0.8rem] text-muted tabular-nums">{formatHours(r.seconds)}</span>
         </li>
       ))}
     </ul>
@@ -67,8 +67,8 @@ function dueLabel(value: string): string {
   return Number.isNaN(date.getTime()) ? value : shortDate(date.getTime())
 }
 
-const itemClass = 'flex min-h-12 items-center justify-between gap-3 rounded-lg px-2 py-2 text-foreground no-underline hover:bg-canvas'
-const quietLink = 'inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg text-sm font-semibold text-brand no-underline hover:underline'
+const itemClass = 'flex min-h-12 items-center justify-between gap-3 border-0 border-t border-solid border-subtle px-2 py-2.5 text-foreground no-underline first:border-t-0 hover:bg-canvas'
+const quietLink = 'inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg text-sm font-semibold text-action no-underline hover:underline'
 
 export default function DashboardPage() {
   const { profile } = useAuth()

@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { Pause, Play, Square } from 'lucide-react'
 import { useTimer, isUnassigned } from './useTimer'
 import StopTimerModal from './StopTimerModal'
 import { formatClock } from '../../services/billing'
@@ -32,7 +33,8 @@ export default function QuickTimer() {
       <>
         {error && <span className="text-[0.85rem] text-danger">{error}</span>}
         <button className="btn btn-ghost btn-sm min-h-11 whitespace-nowrap" onClick={start} disabled={busy} title="Empieza a contar tu tiempo ahora; después asignas cliente y proyecto">
-          ▶ Iniciar ahora
+          <Play size={14} strokeWidth={2} aria-hidden="true" />
+          Iniciar ahora
         </button>
       </>
     )
@@ -40,13 +42,16 @@ export default function QuickTimer() {
 
   return (
     <>
-      <div className="flex items-center gap-[0.45rem] rounded-[10px] border border-solid border-[#bcd9ee] bg-accent-soft px-2 py-1" title={active.description || 'Cronómetro en curso'}>
-        <span aria-hidden="true" className={`size-[9px] shrink-0 rounded-full ${running ? 'bg-danger motion-safe:animate-[qt-pulse_1.4s_ease-in-out_infinite]' : 'bg-[#9aa3b8]'}`} />
-        <span className="font-clock font-bold text-brand tabular-nums">{formatClock(elapsed)}</span>
-        <button className="btn btn-ghost btn-sm min-h-10" onClick={() => (running ? timer.pause() : timer.resume())} aria-label={running ? 'Pausar' : 'Reanudar'}>
-          {running ? '⏸' : '▶'}
+      <div className="flex items-center gap-2 rounded-lg border border-solid border-[#C9D4EA] bg-info-soft py-1 pr-1 pl-3" title={active.description || 'Cronómetro en curso'}>
+        <span aria-hidden="true" className={`size-[9px] shrink-0 rounded-full ${running ? 'bg-success motion-safe:animate-[qt-pulse_1.4s_ease-in-out_infinite]' : 'bg-muted/50'}`} />
+        <span className="font-mono text-[0.95rem] font-semibold text-ink tabular-nums">{formatClock(elapsed)}</span>
+        <button className="btn btn-sm size-10 p-0" onClick={() => (running ? timer.pause() : timer.resume())} aria-label={running ? 'Pausar' : 'Reanudar'}>
+          {running ? <Pause size={15} strokeWidth={2.25} aria-hidden="true" /> : <Play size={15} strokeWidth={2.25} aria-hidden="true" />}
         </button>
-        <button className="btn btn-danger btn-sm min-h-10" onClick={stop}>⏹ Detener</button>
+        <button className="btn btn-ghost btn-sm min-h-10" onClick={stop}>
+          <Square size={13} strokeWidth={2.25} aria-hidden="true" className="text-danger" />
+          Detener
+        </button>
       </div>
       {open && <StopTimerModal timer={timer} onClose={() => setOpen(false)} />}
     </>
