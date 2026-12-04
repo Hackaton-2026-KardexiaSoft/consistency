@@ -11,6 +11,7 @@ import QuickTimer from '../modules/timeTracker/QuickTimer'
 import { AppNotification, Role } from '../models'
 import { NotificationsPanel } from '../modules/notifications/NotificationsPanel'
 import PanelUser from '../modules/panel_user/PanelUser'
+import { runAdminMaintenance } from '../modules/tracker/data'
 import { AppNavigation, WorkspaceBrand } from './AppNavigation'
 import { Avatar } from './ui'
 import { GlobalSearch } from './GlobalSearch'
@@ -134,6 +135,17 @@ export default function AppLayout() {
     loadingCheck,
     mustChangePassword
   ])
+
+  // ===== MANTENIMIENTO DEL TIME TRACKER =====
+  // La primera sesión de administración del día borra los eventos crudos de más de 90 días (RNF-10)
+  // y saca de clients las igualas que hayan quedado ahí (solo administración, PRIV-05).
+  useEffect(() => {
+    if (!profile?.active || loadingCheck || mustChangePassword) return
+    void runAdminMaintenance(profile).catch((err) => {
+      console.warn('No se pudo aplicar el mantenimiento del tracker:', err)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.id, profile?.role, profile?.active, loadingCheck, mustChangePassword])
 
   if (!profile) return null
 

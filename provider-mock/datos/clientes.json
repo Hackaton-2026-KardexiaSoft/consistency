@@ -1,0 +1,156 @@
+[
+  {
+    "rfc": "GTV150312KD4",
+    "razonSocial": "Grupo Textil del Valle SA de CV",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": true,
+    "correo": "contacto1@cliente-demo.test",
+    "telefono": "55 5000 0001",
+    "estatus": "ACTIVO",
+    "igualaMensual": 12500
+  },
+  {
+    "rfc": "CAU180921QJ7",
+    "razonSocial": "Constructora Aurora SA de CV",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": true,
+    "correo": "contacto2@cliente-demo.test",
+    "telefono": "55 5000 0002",
+    "estatus": "ACTIVO",
+    "igualaMensual": 18000
+  },
+  {
+    "rfc": "VIRH7805149A2",
+    "razonSocial": "Dr. Héctor Villanueva",
+    "tipoPersona": "FISICA",
+    "regimenes": ["612"],
+    "tieneNomina": false,
+    "correo": "contacto3@cliente-demo.test",
+    "telefono": "55 5000 0003",
+    "estatus": "ACTIVO",
+    "igualaMensual": 4500
+  },
+  {
+    "rfc": "CLE200115MX3",
+    "razonSocial": "Café La Esquina SAPI",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": true,
+    "correo": "contacto4@cliente-demo.test",
+    "telefono": "55 5000 0004",
+    "estatus": "ACTIVO",
+    "igualaMensual": 7800
+  },
+  {
+    "rfc": "TRN170606T52",
+    "razonSocial": "Transportes Rápidos del Norte SA de CV",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": true,
+    "correo": "administracion@transportes-norte.test",
+    "telefono": "81 8300 1200",
+    "estatus": "ACTIVO",
+    "igualaMensual": 15000
+  },
+  {
+    "rfc": "FSL190228P31",
+    "razonSocial": "Farmacia Santa Lucía SA de CV",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": true,
+    "correo": "facturas@farmacia-santalucia.test",
+    "telefono": "33 3600 4521",
+    "estatus": "ACTIVO",
+    "igualaMensual": 9800
+  },
+  {
+    "rfc": "LOGM900312HN7",
+    "razonSocial": "María Fernanda López Guzmán",
+    "tipoPersona": "FISICA",
+    "regimenes": ["626"],
+    "tieneNomina": false,
+    "correo": "mafer.lopez@correo-demo.test",
+    "telefono": "55 4120 7788",
+    "estatus": "ACTIVO",
+    "igualaMensual": 1800
+  },
+  {
+    "rfc": "DJO160811RT9",
+    "razonSocial": "Despacho Jurídico Ortiz y Asociados SC",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": true,
+    "correo": "contabilidad@ortiz-asociados.test",
+    "telefono": "55 5520 3344",
+    "estatus": "ACTIVO",
+    "igualaMensual": 8500
+  },
+  {
+    "rfc": "ptr-210405-jk2",
+    "razonSocial": "Panadería El Trigal SA de CV",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": true,
+    "correo": "eltrigal@correo-demo.test",
+    "telefono": "222 245 1100",
+    "estatus": "ACTIVO",
+    "igualaMensual": 6200
+  },
+  {
+    "rfc": "SAMR8211207Q1",
+    "razonSocial": "Ing. Roberto Sánchez Mora",
+    "tipoPersona": "FISICA",
+    "regimenes": ["612", "606"],
+    "tieneNomina": false,
+    "correo": "rsanchez@correo-demo.test",
+    "telefono": "442 215 9080",
+    "estatus": "ACTIVO",
+    "igualaMensual": 3500
+  },
+  {
+    "rfc": "FMU150101AA5",
+    "razonSocial": "Fundación Manos Unidas AC",
+    "tipoPersona": "MORAL",
+    "regimenes": ["603"],
+    "tieneNomina": false,
+    "correo": "donativos@manos-unidas.test",
+    "telefono": "55 5611 0909",
+    "estatus": "ACTIVO",
+    "igualaMensual": 3000
+  },
+  {
+    "rfc": "ALA120917EF8",
+    "razonSocial": "Agrícola Los Altos SPR de RL",
+    "tipoPersona": "MORAL",
+    "regimenes": ["622"],
+    "tieneNomina": true,
+    "correo": "agricola.altos@correo-demo.test",
+    "telefono": "378 785 2020",
+    "estatus": "SUSPENDIDO",
+    "igualaMensual": 11000
+  },
+  {
+    "rfc": "CDE110530UV6",
+    "razonSocial": "Comercializadora Delta SA de CV",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": false,
+    "correo": "",
+    "telefono": "",
+    "estatus": "BAJA",
+    "igualaMensual": 0
+  },
+  {
+    "rfc": "SIO-12345",
+    "razonSocial": "Servicios Integrales Omega SA de CV",
+    "tipoPersona": "MORAL",
+    "regimenes": ["601"],
+    "tieneNomina": true,
+    "correo": "omega@correo-demo.test",
+    "telefono": "55 0000 0000",
+    "estatus": "ACTIVO",
+    "igualaMensual": 5000
+  }
+]

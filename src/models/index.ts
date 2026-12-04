@@ -1,3 +1,5 @@
+import type { ClientTracking, UserTracking } from '../modules/tracker/types'
+
 
  // ===== Roles =====
  // Según HU-06: únicamente estos 4 roles. El cliente del despacho NO es un
@@ -6,7 +8,8 @@
  export type Role = 'OPERATOR' | 'SUPERVISOR' | 'ADMIN' | 'SUPERUSER'
 
  // ===== Usuario =====
- export interface AppUser {
+ // Campos del Time Tracker (nivel, coordinador, horas disponibles, consentimiento).
+ export interface AppUser extends UserTracking {
    id: string
    name: string
    email: string
@@ -23,7 +26,8 @@
  export type ClientType = 'PHYSICAL_PERSON' | 'LEGAL_ENTITY'
  export type ClientStatus = 'ACTIVE' | 'PAUSED' | 'INACTIVE'
 
- export interface Client {
+ // Campos del Time Tracker (RFC, alias, rutas, iguala, indicadores).
+ export interface Client extends ClientTracking {
    hasFiscalFile?: boolean
    taxRegime?: string
    businessActivity?: string
