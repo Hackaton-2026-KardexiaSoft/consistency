@@ -1,8 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
-import type { ClassificationRule, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
-import { classifyClient, classifyEvents, classifyProcess, isExcluded } from './classify'
-import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, planIdlePeriods, splitMinutes } from './consolidate'
+import type { ClassificationRule, IdlePeriod, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
+import { classifyClient, classifyEvents, classifyProcess, isExcluded, isGenericPattern, plannedOrderFor, suggestPattern } from './classify'
+import type { IdleChoice } from './consolidate'
+import {
+  consolidate,
+  dayBlockers,
+  emptyBlock,
+  heldIdleMinutes,
+  idleBlocksLog,
+  idlePeriodsFrom,
+  keptIdleMinutes,
+  mergeBlocks,
+  mergeWithExisting,
+  planIdlePeriods,
+  planIdleResolution,
+  planSplit,
+  processMessage,
+  splitMinutes,
+  validateAdjust,
+} from './consolidate'
 import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
 import { fmtHM, weekKeyOf } from './dates'
@@ -82,15 +99,66 @@ describe('clasificación', () => {
       ev({ start: T0 + 1200000, durationSec: 180, app: 'WhatsApp.exe', title: 'WhatsApp' }),
       ev({ start: T0 + 1380000, durationSec: 900, title: 'Esperanza polizas.xlsx' }),
     ]
-    const out = classifyEvents(events, { clients, rules: [], orders: [], inheritWindowMin: 5 })
+    const out = classifyEvents(events, { userId: 'u1', clients, rules: [], orders: [], inheritWindowMin: 5 })
     expect(out[1].clientId).toBe('A')
     expect(out[1].detection).toBe('INHERIT')
   })
 
   it('propone la orden planeada para Trabajo en servidor (HU-26)', () => {
     const order = { id: 'o1', clientId: 'B', process: 'NOMINAS', dueDate: '2026-12-15', status: 'ASSIGNED', period: '2026-12-Q1' } as WorkOrder
-    const out = classifyEvents([ev({ kind: 'SERVER', app: 'mstsc.exe', title: 'Escritorio remoto' })], { clients, rules: [], orders: [order], inheritWindowMin: 5 })
+    const out = classifyEvents([ev({ kind: 'SERVER', app: 'mstsc.exe', title: 'Escritorio remoto' })], { userId: 'u1', clients, rules: [], orders: [order], inheritWindowMin: 5 })
     expect(out[0]).toMatchObject({ clientId: 'B', orderId: 'o1', detection: 'ORDER' })
+  })
+
+  it('el trabajo en servidor toma la orden planeada del propio contador (RF-CLA-04)', () => {
+    const order = (id: string, extra: Partial<WorkOrder>) =>
+      ({ id, clientId: id.split('_')[0], process: 'CONTABILIDAD', period: '2026-12', dueDate: '2026-12-03', status: 'ASSIGNED', assignedUserId: '', ...extra }) as WorkOrder
+    const sinAsignar = order('cli1_CONTA_ELECT_2026-12', { status: 'GENERATED' })
+    const propia = order('cli4_CONTA_ELECT_2026-12', { assignedUserId: 'u1' })
+    const deOtro = order('cli0_CONTA_ELECT_2026-12', { assignedUserId: 'u2' })
+    // La propia gana aunque la sin asignar de otro cliente vence igual y va antes por id.
+    expect(plannedOrderFor('2026-12-03', [sinAsignar, propia, deOtro], 'u1')?.id).toBe(propia.id)
+    // Sin órdenes propias se usa la sin asignar; la de otra persona nunca.
+    expect(plannedOrderFor('2026-12-03', [sinAsignar, deOtro], 'u1')?.id).toBe(sinAsignar.id)
+    expect(plannedOrderFor('2026-12-03', [deOtro], 'u1')).toBeUndefined()
+    // Empate por vencimiento y luego por id; las concluidas no cuentan.
+    const otraPropia = order('cli3_NOMINA_2026-12-Q1', { assignedUserId: 'u1', period: '2026-12-Q1', dueDate: '2026-12-15' })
+    const concluida = order('cli0_CONTA_MES_2026-12', { assignedUserId: 'u1', status: 'DONE' })
+    expect(plannedOrderFor('2026-12-03', [otraPropia, concluida, propia, order('cli9_IVA_2026-12', { assignedUserId: 'u1' })], 'u1')?.id).toBe(propia.id)
+    const srv = ev({ kind: 'SERVER', app: 'mstsc.exe', title: 'SRV-CONTA - Conexión a Escritorio remoto' })
+    const out = classifyEvents([srv], { userId: 'u1', clients, rules: [], orders: [sinAsignar, propia], inheritWindowMin: 5 })
+    expect(out[0]).toMatchObject({ clientId: 'cli4', orderId: propia.id, detection: 'ORDER' })
+  })
+
+  it('un día de octubre no toma órdenes de diciembre (RF-CLA-04)', () => {
+    const dic = { id: 'cli4_CONTA_ELECT_2026-12', clientId: 'cli4', period: '2026-12', dueDate: '2026-12-03', status: 'ASSIGNED', assignedUserId: 'u1' } as WorkOrder
+    expect(plannedOrderFor('2026-10-29', [dic], 'u1')).toBeUndefined()
+    const oct = { ...dic, id: 'cli4_CONTA_MES_2026-10', period: '2026-10', dueDate: '2026-10-30' }
+    expect(plannedOrderFor('2026-10-29', [dic, oct], 'u1')?.id).toBe(oct.id)
+    // Vencida en el mismo mes: ya no se propone.
+    expect(plannedOrderFor('2026-10-31', [dic, oct], 'u1')).toBeUndefined()
+  })
+
+  it('reconoce textos demasiado generales para una regla de todo el despacho (RF-CLA-07)', () => {
+    for (const t of ['Bandeja de entrada', 'WhatsApp', '(3) WhatsApp', 'YouTube', 'Nueva pestaña', 'New Tab', 'Google', 'Inicio', 'Escritorio', 'Explorador de archivos', 'Documento1', 'Libro1.xlsx', 'Presentación2'])
+      expect(isGenericPattern(t), t).toBe(true)
+    expect(isGenericPattern('Bandeja de entrada - Outlook', 'OUTLOOK.EXE')).toBe(true)
+    expect(isGenericPattern('Bandeja de entrada - ana.cruz@despacho.mx')).toBe(true)
+    expect(isGenericPattern('web.whatsapp.com')).toBe(true)
+    expect(isGenericPattern('ab12')).toBe(true) // menos de 5 caracteres
+    expect(isGenericPattern('contpaqi', 'CONTPAQI.EXE')).toBe(true) // el nombre de la app
+    expect(isGenericPattern('contpaqi.exe', 'CONTPAQI.EXE')).toBe(true)
+    for (const t of ['Balanza noviembre Esperanza', 'Propuesta de servicios 2027', 'CBE020202CD2', 'Constructora Beta', 'WhatsApp - Constructora Beta', 'C:/Clientes/Beta', 'portal.facturacion.demo'])
+      expect(isGenericPattern(t, 'EXCEL.EXE'), t).toBe(false)
+  })
+
+  it('no sugiere una regla con un título genérico', () => {
+    const tools = (app: string, title: string) => ({ tools: [{ app, title, minutes: 6 }] })
+    expect(suggestPattern(tools('OUTLOOK.EXE', 'Bandeja de entrada - Outlook'))).toBe('')
+    expect(suggestPattern(tools('WhatsApp.exe', 'WhatsApp'))).toBe('')
+    expect(suggestPattern(tools('chrome.exe', 'YouTube - Google Chrome'))).toBe('')
+    expect(suggestPattern(tools('EXCEL.EXE', 'Balanza noviembre Esperanza.xlsx - Excel'))).toBe('Balanza noviembre Esperanza')
+    expect(suggestPattern({ tools: [] })).toBe('')
   })
 
   it('descarta apps y dominios excluidos (RN-08)', () => {
@@ -107,7 +175,7 @@ describe('englobe', () => {
       ev({ start: T0 + 3600000, durationSec: 900, title: 'Esperanza polizas.xlsx' }),
       ev({ start: T0 + 7200000, durationSec: 300, title: 'Documento sin cliente' }),
     ]
-    const cls = classifyEvents(events, { clients, rules: [], orders: [], inheritWindowMin: 5 })
+    const cls = classifyEvents(events, { userId: 'u1', clients, rules: [], orders: [], inheritWindowMin: 5 })
     const blocks = consolidate(cls, 'u1')
     const a = blocks.find((b) => b.clientId === 'A')!
     expect(a.minutes).toBe(25)
@@ -159,6 +227,23 @@ describe('englobe', () => {
     expect(planIdlePeriods(first, [{ ...p, resolution: 'PENDING' }], 'u1', 5)).toEqual({ create: [], extend: [] })
   })
 
+  it('procesar cuenta solo los eventos que quedan en un bloque y avisa si no hay nada nuevo (#5, #13)', () => {
+    // Lo que nunca forma un bloque: la inactividad, un dominio excluido y un evento suelto de segundos.
+    const loose = [
+      ev({ kind: 'IDLE', durationSec: 3720 }),
+      ev({ app: 'chrome.exe', url: 'https://mibanco-personal.com/', durationSec: 300 }),
+      ev({ title: 'Documento sin cliente', durationSec: 20 }),
+    ]
+    const work = ev({ title: 'Esperanza polizas.xlsx', durationSec: 600 })
+    const ctx = { userId: 'u1', clients, rules: [], orders: [], inheritWindowMin: 5, excludedDomains: ['mibanco-personal.com'] }
+    const placed = (events: TrackerEvent[]) => consolidate(classifyEvents(events, ctx), 'u1').flatMap((b) => b.eventIds)
+    expect(placed(loose)).toEqual([])
+    expect(placed([...loose, work])).toEqual([work.id])
+    expect(processMessage({ events: 0, created: 0, updated: 0, idle: 0 })).toBe('No hay actividad nueva por procesar.')
+    expect(processMessage({ events: 1, created: 0, updated: 1, idle: 0 })).toBe('Procesados 1 eventos: 0 bloque(s) nuevo(s), 1 actualizado(s), 0 inactividad(es).')
+    expect(processMessage({ events: 0, created: 0, updated: 0, idle: 1 })).toBe('Actividad procesada: 0 bloque(s) nuevo(s), 0 actualizado(s), 1 inactividad(es).')
+  })
+
   it('valida dividir y fusionar (RF-CON-10)', () => {
     expect(splitMinutes(60, 20)).toEqual({ keep: 40, moved: 20 })
     expect(() => splitMinutes(60, 60)).toThrow()
@@ -171,6 +256,178 @@ describe('englobe', () => {
     const b = { ...emptyBlock('u1', '2026-12-03'), id: 'b' } as TrackerBlock
     expect(dayBlockers([b], [])).toHaveLength(1)
     expect(dayBlockers([{ ...b, clientId: 'A', status: 'PENDING' }], [])).toHaveLength(0)
+  })
+})
+
+describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
+  const at = (h: number, m: number) => new Date(2026, 11, 3, h, m).getTime()
+  const blk = (id: string, extra: Partial<TrackerBlock> = {}): TrackerBlock => ({
+    ...emptyBlock('u1', '2026-12-03', 0),
+    id,
+    clientId: 'A',
+    process: 'COMUNICACION',
+    status: 'SUGGESTED',
+    minutes: 10,
+    minutesMeasured: 10,
+    ...extra,
+  })
+  // A termina justo antes de la salida de 14:01 a 15:16; B empieza al volver; M es la salida registrada como actividad.
+  const A = blk('A', { start: at(9, 7), end: at(14, 1) })
+  const B = blk('B', { start: at(15, 16), end: at(15, 58), minutes: 42, minutesMeasured: 42 })
+  const M = blk('M', { clientId: 'C', process: 'ATENCION_CLIENTE', start: at(14, 1), end: at(15, 16), minutes: 75, minutesMeasured: 0, origin: 'MANUAL', status: 'PENDING' })
+  const idle = (extra: Partial<IdlePeriod> = {}): IdlePeriod => ({
+    id: 'u1_salida',
+    userId: 'u1',
+    date: '2026-12-03',
+    weekKey: '2026-11-30',
+    start: at(14, 1),
+    end: at(15, 16),
+    minutes: 75,
+    reason: '',
+    reasonNote: '',
+    evidence: null,
+    resolution: 'PENDING',
+    clientId: '',
+    process: '',
+    blockId: '',
+    needsReview: false,
+    createdAt: 0,
+    updatedAt: 0,
+    ...extra,
+  })
+  const choice = (resolution: IdleChoice['resolution'], extra: Partial<IdleChoice> = {}): IdleChoice => ({ reason: 'OTRO', reasonNote: '', resolution, clientId: '', process: '', ...extra })
+
+  it('mantener en la actividad anterior suma al último bloque que termina antes', () => {
+    const plan = planIdleResolution(idle(), choice('KEEP'), [A, B])
+    expect(plan.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad' } }])
+    expect(plan).toMatchObject({ blockId: 'A', remove: null, create: null })
+    expect(() => planIdleResolution(idle(), choice('KEEP'), [B])).toThrow(/No hay una actividad anterior/)
+  })
+
+  it('registrar como actividad crea un bloque manual con la nota de la salida', () => {
+    const plan = planIdleResolution(idle(), choice('ACTIVITY', { reason: 'TRAMITE', reasonNote: 'Trámite SAT', clientId: 'C' }), [A, B])
+    expect(plan.update).toEqual([])
+    expect(plan.create).toMatchObject({ clientId: 'C', process: 'ATENCION_CLIENTE', minutes: 75, minutesMeasured: 0, origin: 'MANUAL', status: 'PENDING', note: 'Fuera de pantalla: Trámite SAT' })
+    expect(plan.blockId).toBe('')
+  })
+
+  it('al cambiar el efecto quita la inactividad de donde está; con el mismo efecto no toca bloques', () => {
+    const activity = idle({ reason: 'TRAMITE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    const plan = planIdleResolution(activity, choice('KEEP'), [A, M, B])
+    expect(plan.remove?.id).toBe('M')
+    expect(plan.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad' } }])
+    expect(planIdleResolution(idle({ resolution: 'KEEP', blockId: 'A' }), choice('KEEP'), [{ ...A, minutes: 85 }])).toEqual({ update: [], remove: null, create: null, blockId: 'A' })
+    expect(planIdleResolution(activity, choice('ACTIVITY', { clientId: 'C' }), [A, M, B]).update).toEqual([])
+  })
+
+  it('al quitar lo mantenido avisa si el bloque ya no tiene esos minutos, en lugar de recortar (#9)', () => {
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    expect(planIdleResolution(kept, choice('DISCARD', { reason: 'PERSONAL' }), [{ ...A, minutes: 85 }]).update).toEqual([{ id: 'A', data: { minutes: 10 } }])
+    // Datos de antes del arreglo: el bloque se dividió y se quedó con 10 de los 85.
+    expect(() => planIdleResolution(kept, choice('DISCARD', { reason: 'PERSONAL' }), [A])).toThrow(
+      'El bloque 09:07–14:01 ya no tiene los 1:15 de esta inactividad (se ajustó o se dividió). Ajusta su duración para que los incluya y vuelve a intentarlo.'
+    )
+    // Lo registrado como actividad que ya no tiene sus minutos se borra, como antes.
+    const activity = idle({ reason: 'TRAMITE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    expect(planIdleResolution(activity, choice('DISCARD', { reason: 'PERSONAL' }), [A, { ...M, minutes: 60 }]).remove?.id).toBe('M')
+  })
+
+  it('al quitar lo mantenido el motivo de ajuste deja de mencionarlo (#12)', () => {
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    const discard = choice('DISCARD', { reason: 'PERSONAL' })
+    const A85 = { ...A, minutes: 85, origin: 'ADJUSTED' as const, adjustReason: 'Inactividad mantenida en la actividad' }
+    expect(planIdleResolution(kept, discard, [A85], [kept]).update).toEqual([{ id: 'A', data: { minutes: 10, adjustReason: 'Se quitó la inactividad mantenida' } }])
+    // Si el bloque todavía tiene otra inactividad mantenida, o el motivo lo escribió el contador, no cambia.
+    const lunch = idle({ id: 'u1_comida', start: at(12, 0), end: at(13, 2), minutes: 62, resolution: 'KEEP', blockId: 'A' })
+    expect(planIdleResolution(kept, discard, [{ ...A85, minutes: 147 }], [kept, lunch]).update).toEqual([{ id: 'A', data: { minutes: 72 } }])
+    expect(planIdleResolution(kept, discard, [{ ...A85, adjustReason: 'Revisé el impreso' }], [kept]).update).toEqual([{ id: 'A', data: { minutes: 10 } }])
+    // Volver a mantenerla recupera el motivo.
+    const back = planIdleResolution(idle({ reason: 'PERSONAL', resolution: 'DISCARD' }), choice('KEEP'), [{ ...A, origin: 'ADJUSTED', adjustReason: 'Se quitó la inactividad mantenida' }])
+    expect(back.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad' } }])
+  })
+
+  it('un bloque confirmado que cambia regresa a revisión; los aprobados no se tocan (#10)', () => {
+    // Registrada como actividad y confirmada; luego se cambia a mantener sobre otro bloque confirmado.
+    const activity = idle({ reason: 'SALIDA_CLIENTE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    const plan = planIdleResolution(activity, choice('KEEP'), [{ ...A, status: 'CONFIRMED' }, { ...M, status: 'CONFIRMED' }, B])
+    expect(plan.remove?.id).toBe('M')
+    expect(plan.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad', status: 'PENDING' } }])
+    // Quitar lo mantenido de un bloque confirmado también lo reabre.
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    const discard = choice('DISCARD', { reason: 'PERSONAL' })
+    expect(planIdleResolution(kept, discard, [{ ...A, minutes: 85, status: 'CONFIRMED' }]).update).toEqual([{ id: 'A', data: { minutes: 10, status: 'PENDING' } }])
+    // Un bloque aprobado no se descuenta ni recibe la inactividad.
+    expect(planIdleResolution(kept, discard, [{ ...A, minutes: 85, status: 'APPROVED' }]).update).toEqual([])
+    expect(() => planIdleResolution(idle(), choice('KEEP'), [{ ...A, status: 'APPROVED' }, B])).toThrow(/No hay una actividad anterior/)
+  })
+
+  it('la bitácora registra los bloques que cambia resolver la inactividad (#11)', () => {
+    const activity = idle({ reason: 'SALIDA_CLIENTE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    const confirmed = [{ ...A, status: 'CONFIRMED' as const }, { ...M, status: 'CONFIRMED' as const }, B]
+    expect(idleBlocksLog(planIdleResolution(activity, choice('KEEP'), confirmed), confirmed)).toEqual({
+      bloqueBorrado: { id: 'M', minutes: 75, status: 'CONFIRMED' },
+      bloquesCambiados: [{ id: 'A', antes: { minutes: 10, status: 'CONFIRMED' }, despues: { minutes: 85, status: 'PENDING' } }],
+    })
+    const A85 = { ...A, minutes: 85 }
+    const toActivity = planIdleResolution(idle({ resolution: 'KEEP', blockId: 'A' }), choice('ACTIVITY', { clientId: 'C' }), [A85])
+    expect(idleBlocksLog(toActivity, [A85], 'nuevo')).toEqual({
+      bloqueCreado: { id: 'nuevo', minutes: 75 },
+      bloquesCambiados: [{ id: 'A', antes: { minutes: 85, status: 'SUGGESTED' }, despues: { minutes: 10, status: 'SUGGESTED' } }],
+    })
+    expect(idleBlocksLog(planIdleResolution(idle(), choice('DISCARD', { reason: 'COMIDA' }), [A]), [A])).toEqual({})
+  })
+
+  it('dividir deja en el bloque la inactividad que contiene y reparte lo medido por tiempo de pantalla (#9)', () => {
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    const activity = idle({ id: 'u1_tramite', reason: 'TRAMITE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    expect(heldIdleMinutes('A', [kept, activity])).toBe(75)
+    expect(keptIdleMinutes('A', [kept, activity])).toBe(75)
+    expect(heldIdleMinutes('M', [kept, activity])).toBe(75)
+    expect(keptIdleMinutes('M', [kept, activity])).toBe(0)
+    expect(heldIdleMinutes('B', [kept, activity])).toBe(0)
+    expect(heldIdleMinutes('', [idle()])).toBe(0)
+    // A: 10 min de pantalla + 75 mantenidos. Separar 75 se llevaría la inactividad.
+    const A85 = { ...A, minutes: 85, origin: 'ADJUSTED' as const }
+    expect(() => planSplit(A85, 75, [kept])).toThrow(
+      'Puedes separar como máximo 9 min: el bloque incluye 1:15 de la inactividad de 14:01–15:16. Para repartir ese tiempo, cambia la inactividad.'
+    )
+    expect(() => planSplit(A85, 10, [kept])).toThrow(/como máximo 9 min/)
+    expect(planSplit(A85, 9, [kept])).toMatchObject({ keep: 76, moved: 9, keepMeasured: 1, movedMeasured: 9 })
+    expect(planSplit(A85, 4, [kept])).toMatchObject({ keep: 81, moved: 4, keepMeasured: 6, movedMeasured: 4 })
+    // La salida registrada como actividad no tiene otro tiempo que separar.
+    expect(() => planSplit(M, 30, [activity])).toThrow(/^No hay tiempo que separar: el bloque incluye 1:15 de la inactividad de 14:01–15:16/)
+    // Sin inactividad se reparte como siempre.
+    expect(planSplit({ ...B, minutesMeasured: 40 }, 21, [kept])).toMatchObject({ keep: 21, moved: 21, keepMeasured: 20, movedMeasured: 20 })
+  })
+
+  it('dividir reparte las herramientas en proporción entre las dos partes (#7)', () => {
+    const tool = (title: string, minutes: number) => ({ app: 'EXCEL.EXE', title, minutes })
+    // 1:19 de 0:38 + 0:27 + 0:14; se separan 15 min.
+    const b = { ...B, minutes: 79, minutesMeasured: 79, tools: [tool('Balanza', 38), tool('Conciliación', 27), tool('Auxiliares', 14)] }
+    const plan = planSplit(b, 15)
+    expect(plan.movedTools).toEqual([tool('Balanza', 7.2), tool('Conciliación', 5.1), tool('Auxiliares', 2.7)])
+    expect(plan.keepTools).toEqual([tool('Balanza', 30.8), tool('Conciliación', 21.9), tool('Auxiliares', 11.3)])
+    // Una herramienta que en la parte nueva queda en 0 no se copia.
+    const tiny = planSplit({ ...b, tools: [...b.tools, tool('Portal', 0.2)] }, 15)
+    expect(tiny.movedTools.map((t) => t.title)).toEqual(['Balanza', 'Conciliación', 'Auxiliares'])
+    expect(tiny.keepTools.map((t) => t.title)).toContain('Portal')
+    // Con inactividad mantenida, la proporción es sobre el tiempo de pantalla: 4 de 10 min.
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    const A85 = { ...A, minutes: 85, tools: [tool('WhatsApp', 6), tool('Outlook', 4)] }
+    expect(planSplit(A85, 4, [kept])).toMatchObject({ movedTools: [tool('WhatsApp', 2.4), tool('Outlook', 1.6)], keepTools: [tool('WhatsApp', 3.6), tool('Outlook', 2.4)] })
+  })
+
+  it('ajustar no deja el bloque por debajo de la inactividad mantenida en él (#9)', () => {
+    const lunch = idle({ id: 'u1_comida', start: at(12, 0), end: at(13, 2), minutes: 62, resolution: 'KEEP', blockId: 'A' })
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    expect(validateAdjust('A', 76, [kept])).toBeNull()
+    expect(validateAdjust('A', 75, [kept])).toBe(
+      'La duración debe ser mayor a 1:15: el bloque incluye la inactividad de 14:01–15:16, que mantuviste en la actividad. Para quitar ese tiempo, cambia la inactividad.'
+    )
+    expect(validateAdjust('A', 100, [kept, lunch])).toMatch(/^La duración debe ser mayor a 2:17: el bloque incluye las inactividades de 12:00–13:02 y 14:01–15:16/)
+    // Lo registrado como actividad sí se puede ajustar; sin inactividad no hay límite.
+    expect(validateAdjust('M', 30, [idle({ resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })])).toBeNull()
+    expect(validateAdjust('B', 1, [kept])).toBeNull()
   })
 })
 

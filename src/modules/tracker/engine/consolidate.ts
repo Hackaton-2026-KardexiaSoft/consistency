@@ -1,8 +1,8 @@
 // Englobe de eventos en bloques (RF-CLA-05, RF-CLA-06, RN-02, RN-03)
 // y detección de periodos inactivos (RF-CAP-07).
-import type { BlockTool, DetectionLevel, IdlePeriod, ProcessKey, TrackerBlock, TrackerEvent } from '../types'
+import type { BlockTool, DetectionLevel, IdlePeriod, IdleReason, IdleResolution, ProcessKey, TrackerBlock, TrackerEvent } from '../types'
 import type { ClassifiedEvent } from './classify'
-import { monthOf, weekKeyOf } from './dates'
+import { fmtClock, fmtHM, monthOf, weekKeyOf } from './dates'
 
 export type NewBlock = Omit<TrackerBlock, 'id'>
 
@@ -247,12 +247,91 @@ export function idlePeriodsFrom(events: TrackerEvent[], userId: string, threshol
   return planIdlePeriods(events, [], userId, thresholdMin, now).create
 }
 
+// Aviso de «Procesar actividad» (CU-02). events: eventos que quedaron en un bloque; idle: periodos creados
+// o alargados. Si nada cambió no hay actividad nueva, aunque queden eventos que nunca forman un bloque.
+export function processMessage(r: { events: number; created: number; updated: number; idle: number }): string {
+  if (!r.created && !r.updated && !r.idle) return 'No hay actividad nueva por procesar.'
+  const changes = `${r.created} bloque(s) nuevo(s), ${r.updated} actualizado(s), ${r.idle} inactividad(es)`
+  return r.events ? `Procesados ${r.events} eventos: ${changes}.` : `Actividad procesada: ${changes}.`
+}
+
 // ===== Acciones de conciliación (RF-CON-03, RF-CON-10) =====
 
 // Divide un bloque: devuelve los minutos que quedan y los del bloque nuevo.
 export function splitMinutes(total: number, part: number): { keep: number; moved: number } {
   if (!(part > 0) || part >= total) throw new Error('La parte a separar debe ser mayor a 0 y menor al total del bloque.')
   return { keep: total - part, moved: part }
+}
+
+// Una inactividad mantenida en la actividad anterior (KEEP) o registrada como actividad (ACTIVITY)
+// vive en el bloque al que apunta su blockId, aunque ese bloque se haya fusionado después.
+type HeldIdle = Pick<IdlePeriod, 'blockId' | 'resolution' | 'minutes' | 'start' | 'end'>
+
+function idleIn<T extends HeldIdle>(blockId: string, dayIdle: T[], kinds: IdleResolution[]): T[] {
+  return blockId ? dayIdle.filter((p) => p.blockId === blockId && kinds.includes(p.resolution)) : []
+}
+
+const sumMinutes = (items: { minutes: number }[]) => items.reduce((s, p) => s + p.minutes, 0)
+
+// «la inactividad de 14:01–15:16» o «las inactividades de 12:00–13:02 y 14:01–15:16».
+function idleRanges(periods: HeldIdle[]): string {
+  const r = [...periods].sort((a, b) => a.start - b.start).map((p) => `${fmtClock(p.start)}–${fmtClock(p.end)}`)
+  return r.length === 1 ? `la inactividad de ${r[0]}` : `las inactividades de ${r.slice(0, -1).join(', ')} y ${r[r.length - 1]}`
+}
+
+// Minutos de inactividad que contiene el bloque: mantenidos en la actividad o registrados como actividad.
+export function heldIdleMinutes(blockId: string, dayIdle: HeldIdle[]): number {
+  return sumMinutes(idleIn(blockId, dayIdle, ['KEEP', 'ACTIVITY']))
+}
+
+// Solo los mantenidos en la actividad anterior (KEEP).
+export function keptIdleMinutes(blockId: string, dayIdle: HeldIdle[]): number {
+  return sumMinutes(idleIn(blockId, dayIdle, ['KEEP']))
+}
+
+export interface SplitPlan {
+  keep: number
+  moved: number
+  keepMeasured: number
+  movedMeasured: number
+  keepTools: BlockTool[]
+  movedTools: BlockTool[]
+}
+
+// RF-CON-10: dividir un bloque. La inactividad que contiene se queda en el original, que debe conservar
+// más minutos que ella (para repartirla se cambia la inactividad); lo medido y las herramientas se
+// reparten según el tiempo de pantalla (minutos menos la inactividad), no según el total.
+export function planSplit(block: Pick<TrackerBlock, 'id' | 'minutes' | 'minutesMeasured' | 'tools'>, part: number, dayIdle: HeldIdle[] = []): SplitPlan {
+  const { keep, moved } = splitMinutes(block.minutes, part)
+  const idle = idleIn(block.id, dayIdle, ['KEEP', 'ACTIVITY'])
+  const held = sumMinutes(idle)
+  if (keep <= held) {
+    const max = block.minutes - held - 1
+    throw new Error(
+      `${max > 0 ? `Puedes separar como máximo ${max} min` : 'No hay tiempo que separar'}: el bloque incluye ${fmtHM(held)} de ${idleRanges(idle)}. Para repartir ese tiempo, cambia la inactividad.`
+    )
+  }
+  const screen = block.minutes - held
+  const keepMeasured = Math.round((block.minutesMeasured * (keep - held)) / screen)
+  // Cada herramienta se reparte en la misma proporción (al décimo de minuto); las que quedan en 0 se quitan.
+  const keepTools: BlockTool[] = []
+  const movedTools: BlockTool[] = []
+  for (const t of block.tools) {
+    const m = Math.round((t.minutes * moved * 10) / screen) / 10
+    const k = Math.round((t.minutes - m) * 10) / 10
+    if (k > 0) keepTools.push({ ...t, minutes: k })
+    if (m > 0) movedTools.push({ ...t, minutes: m })
+  }
+  return { keep, moved, keepMeasured, movedMeasured: block.minutesMeasured - keepMeasured, keepTools, movedTools }
+}
+
+// RF-CON-08: el ajuste no puede dejar el bloque con menos minutos que la inactividad mantenida en él
+// (al volver a resolverla no habría de dónde descontarla); ese tiempo se quita cambiando la inactividad.
+export function validateAdjust(blockId: string, minutes: number, dayIdle: HeldIdle[] = []): string | null {
+  const idle = idleIn(blockId, dayIdle, ['KEEP'])
+  const kept = sumMinutes(idle)
+  if (!kept || minutes > kept) return null
+  return `La duración debe ser mayor a ${fmtHM(kept)}: el bloque incluye ${idleRanges(idle)}, que mantuviste en la actividad. Para quitar ese tiempo, cambia la inactividad.`
 }
 
 // Fusiona dos o más bloques en el primero; conserva la suma.
@@ -272,6 +351,127 @@ export function mergeBlocks(blocks: TrackerBlock[]): Partial<TrackerBlock> {
     ),
     origin: blocks.some((b) => b.origin !== 'AUTO') ? 'ADJUSTED' : first.origin,
   }
+}
+
+// ===== Resolver inactividad (RF-CON-04, RF-INA-01 a 05, RN-19, RN-20) =====
+// Motivo de ajuste del bloque que recibe la inactividad, y el que queda si se le quita (las reglas no
+// dejan regresar el origen a Automático: RF-CON-08).
+export const KEPT_IDLE_REASON = 'Inactividad mantenida en la actividad'
+export const REMOVED_IDLE_REASON = 'Se quitó la inactividad mantenida'
+
+export interface IdleChoice {
+  reason: IdleReason
+  reasonNote: string
+  resolution: Exclude<IdleResolution, 'PENDING'>
+  clientId: string
+  process: ProcessKey | ''
+}
+
+export interface IdleResolutionPlan {
+  update: { id: string; data: Partial<TrackerBlock> }[] // bloques existentes que cambian
+  remove: TrackerBlock | null // bloque que se borra
+  create: NewBlock | null // bloque nuevo (registrar como actividad)
+  blockId: string // bloque al que apunta la inactividad; si se crea uno, la acción pone su id
+}
+
+// Qué pasa con los bloques al resolver (o volver a resolver) una inactividad.
+// Volver a guardar con el mismo efecto (por ejemplo, para adjuntar la evidencia después) no toca bloques.
+// Si el efecto cambia, primero se descuenta la inactividad del bloque que hoy la contiene (aunque se haya
+// fusionado) y luego se aplica el nuevo; cada bloque se escribe una sola vez. Un bloque confirmado que
+// cambia regresa a revisión en esa misma escritura; los aprobados no se tocan.
+export function planIdleResolution(
+  period: IdlePeriod,
+  choice: IdleChoice,
+  dayBlocks: TrackerBlock[],
+  dayIdle: IdlePeriod[] = [],
+  now = Date.now()
+): IdleResolutionPlan {
+  const plan: IdleResolutionPlan = { update: [], remove: null, create: null, blockId: period.blockId }
+  const sameEffect =
+    period.resolution === choice.resolution &&
+    (choice.resolution !== 'ACTIVITY' || (period.clientId === choice.clientId && (period.process || '') === (choice.process || '')))
+  if (sameEffect) return plan
+
+  const live = new Map(dayBlocks.map((b) => [b.id, b]))
+  const writes = new Map<string, Partial<TrackerBlock>>()
+  const write = (b: TrackerBlock, data: Partial<TrackerBlock>) => {
+    const next = { ...writes.get(b.id), ...data }
+    if (b.status === 'CONFIRMED') next.status = b.clientId ? 'PENDING' : 'UNCLASSIFIED'
+    writes.set(b.id, next)
+  }
+
+  const holder = period.blockId ? live.get(period.blockId) : undefined
+  if (holder && holder.status !== 'APPROVED' && (period.resolution === 'KEEP' || period.resolution === 'ACTIVITY')) {
+    const rest = holder.minutes - period.minutes
+    if (period.resolution === 'ACTIVITY' && rest < 1) {
+      plan.remove = holder
+      live.delete(holder.id)
+    } else if (rest < 1) {
+      // Recortar en silencio dejaría contados minutos de la inactividad en otro bloque (#9).
+      throw new Error(
+        `El bloque ${fmtClock(holder.start)}–${fmtClock(holder.end)} ya no tiene los ${fmtHM(period.minutes)} de esta inactividad (se ajustó o se dividió). Ajusta su duración para que los incluya y vuelve a intentarlo.`
+      )
+    } else {
+      // Sin otra inactividad mantenida en el bloque, el motivo ya no la menciona (#12).
+      const stillKept = keptIdleMinutes(holder.id, dayIdle.filter((p) => p.id !== period.id)) > 0
+      const cleared = period.resolution === 'KEEP' && holder.adjustReason === KEPT_IDLE_REASON && !stillKept
+      write(holder, cleared ? { minutes: rest, adjustReason: REMOVED_IDLE_REASON } : { minutes: rest })
+    }
+  }
+  plan.blockId = ''
+
+  if (choice.resolution === 'KEEP') {
+    const prev = [...live.values()]
+      .filter((b) => b.end <= period.start + 60000 && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
+      .sort((a, b) => b.end - a.end)[0]
+    if (!prev) throw new Error('No hay una actividad anterior a la que sumar este tiempo. Regístralo como actividad.')
+    const current = { ...prev, ...writes.get(prev.id) }
+    write(prev, {
+      minutes: current.minutes + period.minutes,
+      origin: 'ADJUSTED',
+      adjustReason: !current.adjustReason || current.adjustReason === REMOVED_IDLE_REASON ? KEPT_IDLE_REASON : current.adjustReason,
+    })
+    plan.blockId = prev.id
+  } else if (choice.resolution === 'ACTIVITY') {
+    plan.create = {
+      ...emptyBlock(period.userId, period.date, now),
+      clientId: choice.clientId,
+      process: (choice.process || 'ATENCION_CLIENTE') as ProcessKey,
+      start: period.start,
+      end: period.end,
+      minutes: period.minutes,
+      minutesMeasured: 0,
+      origin: 'MANUAL',
+      status: 'PENDING',
+      detection: 'MANUAL',
+      note: `Fuera de pantalla: ${choice.reasonNote || choice.reason}`,
+    }
+  }
+  plan.update = [...writes].map(([id, data]) => ({ id, data }))
+  return plan
+}
+
+type BlockState = Pick<TrackerBlock, 'minutes' | 'status'>
+
+export interface IdleBlocksLog {
+  bloqueCreado?: { id: string; minutes: number }
+  bloqueBorrado?: { id: string } & BlockState
+  bloquesCambiados?: { id: string; antes: BlockState; despues: BlockState }[]
+}
+
+// RF-ADM-06: los bloques que cambió resolver la inactividad, para su entrada en la bitácora
+// (createdId: el id que la acción le dio al bloque nuevo).
+export function idleBlocksLog(plan: IdleResolutionPlan, dayBlocks: TrackerBlock[], createdId = ''): IdleBlocksLog {
+  const log: IdleBlocksLog = {}
+  if (plan.create) log.bloqueCreado = { id: createdId, minutes: plan.create.minutes }
+  if (plan.remove) log.bloqueBorrado = { id: plan.remove.id, minutes: plan.remove.minutes, status: plan.remove.status }
+  const byId = new Map(dayBlocks.map((b) => [b.id, b]))
+  const changed = plan.update.flatMap(({ id, data }) => {
+    const b = byId.get(id)
+    return b ? [{ id, antes: { minutes: b.minutes, status: b.status }, despues: { minutes: data.minutes ?? b.minutes, status: data.status ?? b.status } }] : []
+  })
+  if (changed.length) log.bloquesCambiados = changed
+  return log
 }
 
 // RN-04: un día no suma más de 24 h ni se registra en fechas futuras.

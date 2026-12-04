@@ -3,10 +3,12 @@
 import { collection, deleteDoc, doc, updateDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import type { AppUser } from '../../../models'
-import type { ClassificationRule, Evidence, IdlePeriod, IdleReason, IdleResolution, ProcessKey, RuleKind, TrackerBlock } from '../types'
+import type { ClassificationRule, Evidence, IdlePeriod, ProcessKey, RuleKind, TrackerBlock } from '../types'
 import { OUTSIDE_REASONS } from '../types'
 import { audit, COL, rulesService } from '../data'
-import { emptyBlock, mergeBlocks, splitMinutes } from '../engine/consolidate'
+import { isGenericPattern } from '../engine/classify'
+import type { IdleChoice } from '../engine/consolidate'
+import { emptyBlock, idleBlocksLog, mergeBlocks, planIdleResolution, planSplit, validateAdjust } from '../engine/consolidate'
 
 const now = () => Date.now()
 
@@ -48,21 +50,25 @@ export async function discard(actor: AppUser, block: TrackerBlock): Promise<void
   await updateBlock(actor, block, { status: 'DISCARDED' }, 'descartar')
 }
 
-// RF-CON-08, RN-17: ajustar duración exige motivo y conserva lo medido.
-export async function adjustMinutes(actor: AppUser, block: TrackerBlock, minutes: number, reason: string): Promise<void> {
+// RF-CON-08, RN-17: ajustar duración exige motivo y conserva lo medido. No baja de la inactividad
+// mantenida en el bloque (validateAdjust con las inactividades del día).
+export async function adjustMinutes(actor: AppUser, block: TrackerBlock, minutes: number, reason: string, dayIdle: IdlePeriod[]): Promise<void> {
   if (!(minutes > 0) || minutes > 24 * 60) throw new Error('La duración debe estar entre 1 minuto y 24 horas.')
   if (reason.trim().length < 3) throw new Error('Escribe el motivo del ajuste.')
+  const idleError = validateAdjust(block.id, Math.round(minutes), dayIdle)
+  if (idleError) throw new Error(idleError)
   await updateBlock(actor, block, { minutes: Math.round(minutes), origin: 'ADJUSTED', adjustReason: reason.trim(), status: block.clientId ? 'PENDING' : 'UNCLASSIFIED' }, 'ajustar')
 }
 
-export async function split(actor: AppUser, block: TrackerBlock, part: number, clientId: string, process: ProcessKey): Promise<void> {
-  const { keep, moved } = splitMinutes(block.minutes, Math.round(part))
-  const ratio = keep / block.minutes
+// RF-CON-10: la inactividad del día dice cuántos minutos del bloque no se pueden separar (planSplit).
+export async function split(actor: AppUser, block: TrackerBlock, part: number, clientId: string, process: ProcessKey, dayIdle: IdlePeriod[]): Promise<void> {
+  const { keep, moved, keepMeasured, movedMeasured, keepTools, movedTools } = planSplit(block, Math.round(part), dayIdle)
   const batch = writeBatch(db)
   const ref = doc(collection(db, COL.blocks))
   batch.update(doc(db, COL.blocks, block.id), {
     minutes: keep,
-    minutesMeasured: Math.round(block.minutesMeasured * ratio),
+    minutesMeasured: keepMeasured,
+    tools: keepTools,
     origin: 'ADJUSTED',
     adjustReason: block.adjustReason || 'División de bloque',
     updatedAt: now(),
@@ -74,12 +80,12 @@ export async function split(actor: AppUser, block: TrackerBlock, part: number, c
     start: block.start,
     end: block.end,
     minutes: moved,
-    minutesMeasured: block.minutesMeasured - Math.round(block.minutesMeasured * ratio),
+    minutesMeasured: movedMeasured,
     origin: 'ADJUSTED',
     adjustReason: 'División de bloque',
     status: clientId ? 'PENDING' : 'UNCLASSIFIED',
     detection: 'MANUAL',
-    tools: block.tools,
+    tools: movedTools,
   })
   await batch.commit()
   await audit(actor, 'bloque', block.id, 'dividir', { minutes: block.minutes }, { keep, moved, nuevo: ref.id, clientId })
@@ -129,11 +135,13 @@ export async function createManual(
   return ref.id
 }
 
-// RF-CLA-07: guardar una regla aprendida al reasignar.
-export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string, clientId: string, process: ProcessKey | ''): Promise<void> {
+// RF-CLA-07: guardar una regla aprendida al reasignar. La regla vale para todo el despacho:
+// un texto genérico se rechaza (app: la herramienta principal del bloque).
+export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string, clientId: string, process: ProcessKey | '', app = ''): Promise<void> {
   const p = pattern.trim().toLowerCase()
   if (p.length < 3) throw new Error('El patrón debe tener al menos 3 caracteres.')
   if (p.length > 200) throw new Error('El patrón puede tener hasta 200 caracteres.')
+  if (isGenericPattern(p, app)) throw new Error('Ese texto es muy general: la regla se aplicaría a todo el despacho. Usa el nombre del archivo, el RFC o la razón social.')
   if (!clientId) throw new Error('Asigna un cliente al bloque antes de guardar la regla.')
   const rule: Omit<ClassificationRule, 'id'> = {
     kind,
@@ -150,83 +158,27 @@ export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string,
   await audit(actor, 'regla', id, 'aprender', null, rule)
 }
 
-// Patrón sugerido a partir de la herramienta principal del bloque: el nombre del archivo sin extensión ni app.
-export function suggestPattern(block: TrackerBlock): string {
-  const main = block.tools[0]?.title ?? ''
-  return main
-    .replace(/ - (Excel|Word|Brave|Google Chrome|Microsoft Edge|PowerPoint|Outlook).*$/i, '')
-    .replace(/\.(xlsx?|docx?|pdf|xml|csv)$/i, '')
-    .trim()
-    .slice(0, 60)
-}
-
 // ===== Inactividad (RF-CON-04, RF-INA-01 a 05, RN-19, RN-20) =====
-// Volver a guardar con el mismo efecto (por ejemplo, para adjuntar la evidencia después) no toca bloques.
-// Si el efecto cambia, primero se descuenta la inactividad del bloque que hoy la contiene (aunque se haya
-// fusionado) y luego se aplica el nuevo; cada bloque se escribe una sola vez por guardado.
+// planIdleResolution (motor) decide qué bloques se crean, cambian o borran; aquí se escribe en un solo lote.
 export async function resolveIdle(
   actor: AppUser,
   period: IdlePeriod,
-  data: { reason: IdleReason; reasonNote: string; evidence: Evidence | null; resolution: Exclude<IdleResolution, 'PENDING'>; clientId: string; process: ProcessKey | '' },
-  dayBlocks: TrackerBlock[]
+  data: IdleChoice & { evidence: Evidence | null },
+  dayBlocks: TrackerBlock[],
+  dayIdle: IdlePeriod[]
 ): Promise<void> {
   if (!data.reason) throw new Error('Elige el motivo de la inactividad.')
   if (data.resolution === 'ACTIVITY' && !data.clientId) throw new Error('Elige el cliente de la actividad.')
-  const outside = OUTSIDE_REASONS.includes(data.reason)
+  const plan = planIdleResolution(period, data, dayBlocks, dayIdle)
   const batch = writeBatch(db)
-  const live = new Map(dayBlocks.map((b) => [b.id, b]))
-  const writes = new Map<string, Partial<TrackerBlock>>()
-  let blockId = period.blockId
-
-  const sameEffect =
-    period.resolution === data.resolution &&
-    (data.resolution !== 'ACTIVITY' || (period.clientId === data.clientId && (period.process || '') === (data.process || '')))
-
-  if (!sameEffect) {
-    const holder = period.blockId ? live.get(period.blockId) : undefined
-    if (holder && holder.status !== 'APPROVED' && (period.resolution === 'KEEP' || period.resolution === 'ACTIVITY')) {
-      const rest = holder.minutes - period.minutes
-      if (period.resolution === 'ACTIVITY' && rest < 1) {
-        batch.delete(doc(db, COL.blocks, holder.id))
-        live.delete(holder.id)
-      } else {
-        writes.set(holder.id, { minutes: Math.max(1, rest) })
-      }
-    }
-    blockId = ''
-
-    if (data.resolution === 'KEEP') {
-      const prev = [...live.values()]
-        .filter((b) => b.end <= period.start + 60000 && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
-        .sort((a, b) => b.end - a.end)[0]
-      if (!prev) throw new Error('No hay una actividad anterior a la que sumar este tiempo. Regístralo como actividad.')
-      const base = writes.get(prev.id)?.minutes ?? prev.minutes
-      writes.set(prev.id, {
-        minutes: base + period.minutes,
-        origin: 'ADJUSTED',
-        adjustReason: prev.adjustReason || 'Inactividad mantenida en la actividad',
-      })
-      blockId = prev.id
-    } else if (data.resolution === 'ACTIVITY') {
-      const ref = doc(collection(db, COL.blocks))
-      batch.set(ref, {
-        ...emptyBlock(period.userId, period.date),
-        clientId: data.clientId,
-        process: (data.process || 'ATENCION_CLIENTE') as ProcessKey,
-        start: period.start,
-        end: period.end,
-        minutes: period.minutes,
-        minutesMeasured: 0,
-        origin: 'MANUAL',
-        status: 'PENDING',
-        detection: 'MANUAL',
-        note: `Fuera de pantalla: ${data.reasonNote || data.reason}`,
-      })
-      blockId = ref.id
-    }
+  let blockId = plan.blockId
+  if (plan.remove) batch.delete(doc(db, COL.blocks, plan.remove.id))
+  for (const u of plan.update) batch.update(doc(db, COL.blocks, u.id), { ...u.data, updatedAt: now() })
+  if (plan.create) {
+    const ref = doc(collection(db, COL.blocks))
+    batch.set(ref, plan.create)
+    blockId = ref.id
   }
-  for (const [id, fields] of writes) batch.update(doc(db, COL.blocks, id), { ...fields, updatedAt: now() })
-
   batch.update(doc(db, COL.idle, period.id), {
     reason: data.reason,
     reasonNote: data.reasonNote,
@@ -235,11 +187,19 @@ export async function resolveIdle(
     clientId: data.resolution === 'ACTIVITY' ? data.clientId : '',
     process: data.resolution === 'ACTIVITY' ? data.process : '',
     blockId,
-    needsReview: outside && !data.evidence,
+    needsReview: OUTSIDE_REASONS.includes(data.reason) && !data.evidence,
     updatedAt: now(),
   })
   await batch.commit()
-  await audit(actor, 'inactividad', period.id, 'resolver', { reason: period.reason, resolution: period.resolution }, { reason: data.reason, resolution: data.resolution, evidencia: !!data.evidence })
+  // RF-ADM-06: también el bloque creado, el borrado y los minutos y estado de los que cambiaron.
+  await audit(
+    actor,
+    'inactividad',
+    period.id,
+    'resolver',
+    { reason: period.reason, resolution: period.resolution },
+    { reason: data.reason, resolution: data.resolution, evidencia: !!data.evidence, ...idleBlocksLog(plan, dayBlocks, plan.create ? blockId : '') }
+  )
 }
 
 export async function deleteBlock(actor: AppUser, block: TrackerBlock): Promise<void> {

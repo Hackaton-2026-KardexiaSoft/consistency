@@ -5,14 +5,15 @@ import { where } from 'firebase/firestore'
 import { useAuth } from '../../../hooks/useAuth'
 import type { ClassificationRule, IdlePeriod, TrackerBlock, TrackerEvent, WeekApproval, WorkOrder } from '../types'
 import { COL, processDay, useLive, useParams } from '../data'
-import { addDays, fmtDay, fmtHM, todayKey, weekKeyOf } from '../engine/dates'
-import { dayBlockers, planIdlePeriods, validateDay } from '../engine/consolidate'
-import { isExcluded } from '../engine/classify'
+import { addDays, fmtClock, fmtDay, fmtHM, toDateKey, todayKey, weekKeyOf } from '../engine/dates'
+import { dayBlockers, planIdlePeriods, processMessage, validateDay } from '../engine/consolidate'
+import { isExcluded, suggestPattern } from '../engine/classify'
 import { ErrorNote, Stat, useClients } from '../ui'
 import BlockCard from './BlockCard'
 import IdleCard from './IdleCard'
 import { AdjustModal, FlagsModal, ManualModal, RuleModal, SplitModal } from './Modals'
 import * as act from './actions'
+import { errorText } from './errors'
 import { buildSimulatedDay, writeSimulatedDay } from '../simulator'
 
 type ModalState =
@@ -71,15 +72,23 @@ export default function InboxPage() {
     idlePlan.create.length +
     idlePlan.extend.length
 
+  // Las validaciones solo se muestran; errorText manda a la consola únicamente lo inesperado.
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setError('')
     try {
       await fn()
       if (ok) setMsg(ok)
     } catch (e) {
-      console.error(e)
-      setError((e as Error).message || 'No se pudo completar la acción.')
+      setError(errorText(e))
     }
+  }
+
+  // Tarjetas y ventanas muestran su propio error; al guardar bien se limpian los avisos de la página
+  // para que no quede uno viejo, como el de «No se puede confirmar el día» (#1).
+  const saved = async (fn: () => Promise<unknown>, ok = '') => {
+    await fn()
+    setError('')
+    setMsg(ok)
   }
 
   // CU-02: al llegar eventos nuevos se clasifican y englobán solos.
@@ -89,10 +98,9 @@ export default function InboxPage() {
     setProcessing(true)
     try {
       const r = await processDay(profile.id, date, { clients, rules: rulesQ.items, orders: ordersQ.items, params: trackerParams })
-      if (manual || r.events) setMsg(r.events ? `Procesados ${r.events} eventos: ${r.created} bloque(s) nuevo(s), ${r.updated} actualizado(s), ${r.idle} inactividad(es).` : 'No hay actividad nueva por procesar.')
+      if (manual || r.created + r.updated + r.idle) setMsg(processMessage(r))
     } catch (e) {
-      console.error(e)
-      setError('No se pudo procesar la actividad. ' + ((e as Error).message ?? ''))
+      setError('No se pudo procesar la actividad. ' + errorText(e, ''))
     } finally {
       lock.current = false
       setProcessing(false)
@@ -112,6 +120,7 @@ export default function InboxPage() {
   const total = live.reduce((s, b) => s + b.minutes, 0)
   const confirmed = live.filter((b) => b.status === 'CONFIRMED' || b.status === 'APPROVED').reduce((s, b) => s + b.minutes, 0)
   const toReview = live.filter((b) => ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status))
+  const hasConfirmed = live.some((b) => b.status === 'CONFIRMED')
   const blockers = dayBlockers(toReview, idle)
   const otherPendingDays = [
     ...new Set([
@@ -198,7 +207,7 @@ export default function InboxPage() {
 
       {locked && (
         <div className="alert alert-info">
-          Semana aprobada por {approval?.approvedByName} el {new Date(approval!.approvedAt).toLocaleString('es-MX')}. Está cerrada para edición; si necesitas corregirla pide a tu coordinador que la reabra (RF-APR-03).
+          Semana aprobada por {approval?.approvedByName} el {fmtDay(toDateKey(approval!.approvedAt))} a las {fmtClock(approval!.approvedAt)}. Está cerrada para edición; si necesitas corregirla pide a tu coordinador que la reabra (RF-APR-03).
         </div>
       )}
       {msg && (
@@ -238,7 +247,7 @@ export default function InboxPage() {
             <span className="muted">Toda inactividad de {trackerParams.idleThresholdMin} min o más necesita motivo (RN-19).</span>
           </div>
           {idle.map((p) => (
-            <IdleCard key={p.id} period={p} clients={clients} locked={locked} onSave={(d) => act.resolveIdle(profile, p, d, blocks)} />
+            <IdleCard key={p.id} period={p} clients={clients} locked={locked} hasConfirmed={hasConfirmed} onSave={(d) => saved(() => act.resolveIdle(profile, p, d, blocks, idle))} />
           ))}
         </>
       )}
@@ -294,16 +303,18 @@ export default function InboxPage() {
         ))
       )}
 
-      {modal?.kind === 'adjust' && <AdjustModal block={modal.block} onClose={() => setModal(null)} onSave={(m, r) => act.adjustMinutes(profile, modal.block, m, r)} />}
-      {modal?.kind === 'split' && <SplitModal block={modal.block} clients={clients} onClose={() => setModal(null)} onSave={(part, c, p) => act.split(profile, modal.block, part, c, p)} />}
-      {modal?.kind === 'flags' && <FlagsModal block={modal.block} onClose={() => setModal(null)} onSave={(d) => act.updateBlock(profile, modal.block, d, 'marcar')} />}
+      {modal?.kind === 'adjust' && <AdjustModal block={modal.block} onClose={() => setModal(null)} onSave={(m, r) => saved(() => act.adjustMinutes(profile, modal.block, m, r, idle))} />}
+      {modal?.kind === 'split' && <SplitModal block={modal.block} clients={clients} onClose={() => setModal(null)} onSave={(part, c, p) => saved(() => act.split(profile, modal.block, part, c, p, idle))} />}
+      {modal?.kind === 'flags' && <FlagsModal block={modal.block} onClose={() => setModal(null)} onSave={(d) => saved(() => act.updateBlock(profile, modal.block, d, 'marcar'))} />}
       {modal?.kind === 'rule' && (
         <RuleModal
           block={modal.block}
           clientName={byId.get(modal.block.clientId)?.name ?? ''}
-          initialPattern={act.suggestPattern(modal.block)}
+          initialPattern={suggestPattern(modal.block)}
           onClose={() => setModal(null)}
-          onSave={(kind, pattern) => act.learnRule(profile, kind, pattern, modal.block.clientId, '').then(() => setMsg('Regla guardada: se aplicará en la siguiente clasificación.'))}
+          onSave={(kind, pattern) =>
+            saved(() => act.learnRule(profile, kind, pattern, modal.block.clientId, '', modal.block.tools[0]?.app), 'Regla guardada: se aplicará en la siguiente clasificación.')
+          }
         />
       )}
       {modal?.kind === 'manual' && (
@@ -312,7 +323,7 @@ export default function InboxPage() {
           clients={clients}
           orders={ordersQ.items}
           onClose={() => setModal(null)}
-          onSave={(d) => act.createManual(profile, { ...d, userId: profile.id, date }).then(() => setMsg('Actividad registrada.'))}
+          onSave={(d) => saved(() => act.createManual(profile, { ...d, userId: profile.id, date }), 'Actividad registrada.')}
         />
       )}
     </div>

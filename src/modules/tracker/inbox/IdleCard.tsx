@@ -4,11 +4,13 @@ import type { Evidence, IdlePeriod, IdleReason, IdleResolution, ProcessKey } fro
 import { IDLE_REASON_LABEL, IDLE_RESOLUTION_LABEL, OUTSIDE_REASONS } from '../types'
 import { ClientSelect, EvidenceView, fileToEvidence, ProcessSelect } from '../ui'
 import { fmtClock, fmtHM } from '../engine/dates'
+import { errorText } from './errors'
 
 interface Props {
   period: IdlePeriod
   clients: Client[]
   locked: boolean
+  hasConfirmed: boolean // el día tiene bloques confirmados: cambiar la inactividad puede reabrirlos
   onSave: (data: { reason: IdleReason; reasonNote: string; evidence: Evidence | null; resolution: Exclude<IdleResolution, 'PENDING'>; clientId: string; process: ProcessKey | '' }) => Promise<void>
 }
 
@@ -20,7 +22,7 @@ function defaultResolution(reason: IdleReason | ''): Exclude<IdleResolution, 'PE
   return 'KEEP'
 }
 
-export default function IdleCard({ period, clients, locked, onSave }: Props) {
+export default function IdleCard({ period, clients, locked, hasConfirmed, onSave }: Props) {
   const done = period.resolution !== 'PENDING' && !!period.reason
   const [editing, setEditing] = useState(!done)
   const [reason, setReason] = useState<IdleReason | ''>(period.reason)
@@ -39,7 +41,7 @@ export default function IdleCard({ period, clients, locked, onSave }: Props) {
     try {
       setEvidence(await fileToEvidence(file))
     } catch (e) {
-      setError((e as Error).message)
+      setError(errorText(e, 'No se pudo leer el archivo.'))
     }
   }
 
@@ -51,7 +53,7 @@ export default function IdleCard({ period, clients, locked, onSave }: Props) {
       await onSave({ reason, reasonNote: note, evidence, resolution, clientId: resolution === 'ACTIVITY' ? clientId : '', process: resolution === 'ACTIVITY' ? process : '' })
       setEditing(false)
     } catch (e) {
-      setError((e as Error).message)
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -136,6 +138,7 @@ export default function IdleCard({ period, clients, locked, onSave }: Props) {
         </div>
       )}
       {outside && !evidence && <div className="muted" style={{ fontSize: '.78rem', marginTop: '.3rem' }}>Sin evidencia, la salida queda marcada para revisión del coordinador (RN-20).</div>}
+      {hasConfirmed && !locked && <div className="muted" style={{ fontSize: '.78rem', marginTop: '.3rem' }}>Cambiar la inactividad regresa a Pendiente los bloques que toque.</div>}
       {error && (
         <div className="overdue" role="alert" style={{ marginTop: '.4rem' }}>
           {error}
