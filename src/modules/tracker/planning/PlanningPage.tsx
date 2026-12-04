@@ -10,6 +10,7 @@ import { ORDER_STATUS_LABEL, PROCESS_LABEL, type OrderStatus, type ProcessKey } 
 import { audit, COL, commitInChunks, ordersService, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { where } from 'firebase/firestore'
 import { addDays, fmtDay, fmtHM, fmtMonth, fmtWeek, lastDayOfMonth, monthOf, parseDateKey, shiftMonth, todayKey, weekKeyOf } from '../engine/dates'
+import { chunkByPerson } from '../engine/batches'
 import { canAssign, generateOrders, OBLIGATION_TEMPLATES, orderSemaphore, weeklyWorkload } from '../engine/orders'
 import { ClientSelect, ErrorNote, Modal, ProcessSelect, Stat, useClients } from '../ui'
 
@@ -77,12 +78,15 @@ export default function PlanningPage() {
       const snap = await getDocsFromServer(query(collection(db, COL.orders), where('period', 'in', periods)))
       const existing = new Set(snap.docs.map((d) => d.id))
       const fresh = generateOrders(clients, month, users).filter((o) => !existing.has(o.id))
-      await commitInChunks(
-        fresh.map((o) => (b) => {
-          const { id, ...data } = o
-          b.set(doc(db, COL.orders, id), data)
-        })
-      )
+      // Cada orden asignada hace que las reglas lean a la persona (RN-11): lotes con pocas personas (chunkByPerson).
+      for (const chunk of chunkByPerson(fresh, (o) => o.assignedUserId)) {
+        await commitInChunks(
+          chunk.map((o) => (b) => {
+            const { id, ...data } = o
+            b.set(doc(db, COL.orders, id), data)
+          })
+        )
+      }
       await audit(profile, 'ordenes', month, 'generar', null, { nuevas: fresh.length })
       setMsg(fresh.length ? `Se generaron ${fresh.length} órdenes de ${fmtMonth(month)}. Las que ya existían no se duplicaron (RN-09).` : `Las órdenes de ${fmtMonth(month)} ya estaban generadas.`)
     })
