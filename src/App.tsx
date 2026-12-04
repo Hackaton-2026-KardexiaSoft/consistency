@@ -1,6 +1,6 @@
 
 import React from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom'
 import { AuthProvider, useAuth, homeRouteForRole } from './hooks/useAuth'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import AppLayout from './components/AppLayout'
@@ -39,20 +39,30 @@ import MarginPage from './modules/tracker/costing/MarginPage'
 import TrackerSettingsPage from './modules/tracker/settings/SettingsPage'
 import ProviderSyncPage from './modules/tracker/integration/ProviderSyncPage'
 import SettingsLayout from './modules/settings/SettingsLayout'
+import { VersionUpdate } from './components/VersionUpdate'
+import { ConnectionStatus } from './components/ConnectionStatus'
+
+// Accesos directos de la app instalada (manifest): /?ir=tasks lleva a la sección del rol.
+const SHORTCUTS = new Set(['tasks', 'time-tracker', 'obligations', 'calendar'])
 
 function RootRedirect() {
   const { profile, loading } = useAuth()
+  const [params] = useSearchParams()
 
   if (loading) {
-    return <div className="flex h-screen items-center justify-center text-muted">Cargando…</div>
+    return <div role="status" className="flex h-screen items-center justify-center text-muted">Cargando…</div>
   }
 
-  return <Navigate to={homeRouteForRole(profile?.role)} replace />
+  const home = homeRouteForRole(profile?.role)
+  const target = params.get('ir')
+  return <Navigate to={profile && target && SHORTCUTS.has(target) ? `${home}/${target}` : home} replace />
 }
 
 export default function App() {
   return (
     <BrowserRouter>
+      <ConnectionStatus />
+      <VersionUpdate />
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
