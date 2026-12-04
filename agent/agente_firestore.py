@@ -62,6 +62,7 @@ except ImportError:  # pragma: no cover
 
 VERSION = "1.0.0"
 SAMPLE_SECONDS = 5  # muestreo de la ventana activa
+SALTO_MAX_SECONDS = 60  # más de 1 min entre dos muestras = equipo suspendido, hibernado o proceso congelado
 FLUSH_SECONDS = 60  # envío de eventos cerrados (CU-01: cada 60 s)
 HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
 PARAMS_SECONDS = 600  # relee exclusiones y umbral (RF-ADM-05: < 15 min)
@@ -418,6 +419,7 @@ class Agent:
         # umbral); así un IDLE que empieza en la última entrada nunca se encima con ellos.
         self.retenidos: list[dict] = []
         self.ancla = 0  # ningún tramo IDLE empieza antes de este instante (arranque, fin de pausa, IDLE anterior)
+        self.ultima_muestra: int | None = None
         self.paused = False
         self.online = True
         self.current = {"app": "", "title": "", "url": "", "idle": False}
@@ -503,8 +505,24 @@ class Agent:
                 },
             )
 
+    def revisar_salto(self, now: int) -> None:
+        """Si entre dos muestras pasó más de 1 min (o el reloj retrocedió), el equipo estuvo dormido.
+
+        El tramo abierto se cierra en la última muestra + SAMPLE_SECONDS y se empieza uno nuevo; el
+        lapso no cuenta como trabajo ni como inactividad (el IDLE no puede empezar antes de ahora).
+        """
+        previa, self.ultima_muestra = self.ultima_muestra, now
+        if previa is None or 0 <= now - previa <= SALTO_MAX_SECONDS * 1000:
+            return
+        corte = min(previa + SAMPLE_SECONDS * 1000, now) if now > previa else previa
+        self.close_segment(corte)
+        self.liberar()  # lo previo a la suspensión no llegó al umbral: fue trabajo
+        self.ancla = now
+        print(f"El equipo estuvo suspendido o el reloj cambió ({(now - previa) // 60000} min): ese lapso no se cuenta.")
+
     def sample(self, now: int | None = None) -> None:
         now = int(time.time() * 1000) if now is None else now
+        self.revisar_salto(now)
         paused = getattr(self, "tray_pause", False) or PAUSE_FILE.exists()
         if paused != self.paused:
             print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
