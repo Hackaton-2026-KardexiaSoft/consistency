@@ -85,12 +85,16 @@ export async function split(actor: AppUser, block: TrackerBlock, part: number, c
   await audit(actor, 'bloque', block.id, 'dividir', { minutes: block.minutes }, { keep, moved, nuevo: ref.id, clientId })
 }
 
-export async function merge(actor: AppUser, blocks: TrackerBlock[]): Promise<void> {
+// La inactividad que se sumó a un bloque fusionado pasa a apuntar al bloque que queda,
+// para que al volver a resolverla se descuente de donde realmente está.
+export async function merge(actor: AppUser, blocks: TrackerBlock[], dayIdle: IdlePeriod[] = []): Promise<void> {
   const data = mergeBlocks(blocks)
   const [first, ...rest] = [...blocks].sort((a, b) => a.start - b.start)
+  const gone = new Set(rest.map((b) => b.id))
   const batch = writeBatch(db)
   batch.update(doc(db, COL.blocks, first.id), { ...data, status: first.clientId ? 'PENDING' : 'UNCLASSIFIED', updatedAt: now() })
   for (const b of rest) batch.delete(doc(db, COL.blocks, b.id))
+  for (const p of dayIdle) if (p.blockId && gone.has(p.blockId)) batch.update(doc(db, COL.idle, p.id), { blockId: first.id, updatedAt: now() })
   await batch.commit()
   await audit(actor, 'bloque', first.id, 'fusionar', { ids: blocks.map((b) => b.id) }, { minutes: data.minutes })
 }
@@ -155,6 +159,9 @@ export function suggestPattern(block: TrackerBlock): string {
 }
 
 // ===== Inactividad (RF-CON-04, RF-INA-01 a 05, RN-19, RN-20) =====
+// Volver a guardar con el mismo efecto (por ejemplo, para adjuntar la evidencia después) no toca bloques.
+// Si el efecto cambia, primero se descuenta la inactividad del bloque que hoy la contiene (aunque se haya
+// fusionado) y luego se aplica el nuevo; cada bloque se escribe una sola vez por guardado.
 export async function resolveIdle(
   actor: AppUser,
   period: IdlePeriod,
@@ -162,59 +169,69 @@ export async function resolveIdle(
   dayBlocks: TrackerBlock[]
 ): Promise<void> {
   if (!data.reason) throw new Error('Elige el motivo de la inactividad.')
+  if (data.resolution === 'ACTIVITY' && !data.clientId) throw new Error('Elige el cliente de la actividad.')
   const outside = OUTSIDE_REASONS.includes(data.reason)
-  let blockId = period.blockId
   const batch = writeBatch(db)
+  const live = new Map(dayBlocks.map((b) => [b.id, b]))
+  const writes = new Map<string, Partial<TrackerBlock>>()
+  let blockId = period.blockId
 
-  // Deshacer el efecto anterior si se vuelve a resolver.
-  if (period.resolution === 'KEEP' && period.blockId) {
-    const prev = dayBlocks.find((b) => b.id === period.blockId)
-    if (prev && prev.status !== 'APPROVED') batch.update(doc(db, COL.blocks, prev.id), { minutes: Math.max(1, prev.minutes - period.minutes), updatedAt: now() })
-    blockId = ''
-  }
-  if (period.resolution === 'ACTIVITY' && period.blockId) {
-    batch.delete(doc(db, COL.blocks, period.blockId))
-    blockId = ''
-  }
+  const sameEffect =
+    period.resolution === data.resolution &&
+    (data.resolution !== 'ACTIVITY' || (period.clientId === data.clientId && (period.process || '') === (data.process || '')))
 
-  if (data.resolution === 'KEEP') {
-    const prev = [...dayBlocks]
-      .filter((b) => b.end <= period.start + 60000 && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
-      .sort((a, b) => b.end - a.end)[0]
-    if (!prev) throw new Error('No hay una actividad anterior a la que sumar este tiempo. Regístralo como actividad.')
-    batch.update(doc(db, COL.blocks, prev.id), {
-      minutes: prev.minutes + period.minutes,
-      origin: 'ADJUSTED',
-      adjustReason: prev.adjustReason || 'Inactividad mantenida en la actividad',
-      updatedAt: now(),
-    })
-    blockId = prev.id
-  } else if (data.resolution === 'ACTIVITY') {
-    if (!data.clientId) throw new Error('Elige el cliente de la actividad.')
-    const ref = doc(collection(db, COL.blocks))
-    batch.set(ref, {
-      ...emptyBlock(period.userId, period.date),
-      clientId: data.clientId,
-      process: (data.process || 'ATENCION_CLIENTE') as ProcessKey,
-      start: period.start,
-      end: period.end,
-      minutes: period.minutes,
-      minutesMeasured: 0,
-      origin: 'MANUAL',
-      status: 'PENDING',
-      detection: 'MANUAL',
-      note: `Fuera de pantalla: ${data.reasonNote || data.reason}`,
-    })
-    blockId = ref.id
+  if (!sameEffect) {
+    const holder = period.blockId ? live.get(period.blockId) : undefined
+    if (holder && holder.status !== 'APPROVED' && (period.resolution === 'KEEP' || period.resolution === 'ACTIVITY')) {
+      const rest = holder.minutes - period.minutes
+      if (period.resolution === 'ACTIVITY' && rest < 1) {
+        batch.delete(doc(db, COL.blocks, holder.id))
+        live.delete(holder.id)
+      } else {
+        writes.set(holder.id, { minutes: Math.max(1, rest) })
+      }
+    }
+    blockId = ''
+
+    if (data.resolution === 'KEEP') {
+      const prev = [...live.values()]
+        .filter((b) => b.end <= period.start + 60000 && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
+        .sort((a, b) => b.end - a.end)[0]
+      if (!prev) throw new Error('No hay una actividad anterior a la que sumar este tiempo. Regístralo como actividad.')
+      const base = writes.get(prev.id)?.minutes ?? prev.minutes
+      writes.set(prev.id, {
+        minutes: base + period.minutes,
+        origin: 'ADJUSTED',
+        adjustReason: prev.adjustReason || 'Inactividad mantenida en la actividad',
+      })
+      blockId = prev.id
+    } else if (data.resolution === 'ACTIVITY') {
+      const ref = doc(collection(db, COL.blocks))
+      batch.set(ref, {
+        ...emptyBlock(period.userId, period.date),
+        clientId: data.clientId,
+        process: (data.process || 'ATENCION_CLIENTE') as ProcessKey,
+        start: period.start,
+        end: period.end,
+        minutes: period.minutes,
+        minutesMeasured: 0,
+        origin: 'MANUAL',
+        status: 'PENDING',
+        detection: 'MANUAL',
+        note: `Fuera de pantalla: ${data.reasonNote || data.reason}`,
+      })
+      blockId = ref.id
+    }
   }
+  for (const [id, fields] of writes) batch.update(doc(db, COL.blocks, id), { ...fields, updatedAt: now() })
 
   batch.update(doc(db, COL.idle, period.id), {
     reason: data.reason,
     reasonNote: data.reasonNote,
     evidence: data.evidence,
     resolution: data.resolution,
-    clientId: data.clientId,
-    process: data.process,
+    clientId: data.resolution === 'ACTIVITY' ? data.clientId : '',
+    process: data.resolution === 'ACTIVITY' ? data.process : '',
     blockId,
     needsReview: outside && !data.evidence,
     updatedAt: now(),

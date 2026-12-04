@@ -176,7 +176,7 @@ export default function InboxPage() {
             </button>
           )}
           {selectedBlocks.length >= 2 && (
-            <button className="btn btn-ghost btn-sm" onClick={() => run(() => act.merge(profile, selectedBlocks).then(() => setSelected(new Set())), 'Bloques fusionados.')}>
+            <button className="btn btn-ghost btn-sm" onClick={() => run(() => act.merge(profile, selectedBlocks, idle).then(() => setSelected(new Set())), 'Bloques fusionados.')}>
               Fusionar {selectedBlocks.length}
             </button>
           )}
