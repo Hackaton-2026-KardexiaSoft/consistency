@@ -10,7 +10,7 @@ import { IDLE_REASON_LABEL, IDLE_RESOLUTION_LABEL, PROCESS_LABEL } from '../type
 import { audit, COL, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { addDays, fmtClock, fmtDay, fmtHM, fmtWeek, todayKey, weekDays, weekKeyOf } from '../engine/dates'
 import { freezeCost } from '../engine/costing'
-import { closedWeeksLabel, unfinishedWeekWarning, weekEnd, weekInProgress } from '../engine/approval'
+import { closedWeeksLabel, personWeekState, unfinishedWeekWarning, weekEnd, weekInProgress, type WeekState } from '../engine/approval'
 import { ErrorNote, EvidenceView, money, Stat, StatusPill, useClients } from '../ui'
 
 // Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
@@ -26,6 +26,16 @@ interface PersonRow {
   planned: number
   idleNoEvidence: number
   approval?: WeekApproval
+  state: WeekState
+}
+
+// «Aprobada» sin registro de semana: horas aprobadas por datos de prueba anteriores, sin nada que reabrir.
+const STATE_PILL: Record<WeekState, { label: string; tone: string; title?: string }> = {
+  APPROVED: { label: 'Aprobada', tone: 'tt-approved' },
+  APPROVED_NO_RECORD: { label: 'Aprobada', tone: 'tt-approved', title: 'Horas aprobadas sin registro de la semana (datos de prueba anteriores)' },
+  INCOMPLETE: { label: 'Incompleta', tone: 'tt-warn' },
+  READY: { label: 'Lista', tone: 'tt-ok' },
+  EMPTY: { label: 'Sin datos', tone: 'neutral' },
 }
 
 export default function ApprovalPage() {
@@ -62,15 +72,20 @@ export default function ApprovalPage() {
           (d) => mine.some((b) => b.date === d && ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status)) || idle.some((p) => p.date === d && p.resolution === 'PENDING')
         )
         const planned = ordersQ.items.filter((o) => o.assignedUserId === user.id && days.includes(o.dueDate)).reduce((s, o) => s + o.standardHours, 0)
+        const confirmed = sum((b) => b.status === 'CONFIRMED')
+        const pending = sum((b) => ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status))
+        const approved = sum((b) => b.status === 'APPROVED')
+        const approval = weeksQ.items.find((w) => w.userId === user.id)
         return {
           user,
-          confirmed: sum((b) => b.status === 'CONFIRMED'),
-          pending: sum((b) => ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status)),
-          approved: sum((b) => b.status === 'APPROVED'),
+          confirmed,
+          pending,
+          approved,
           pendingDays,
           planned,
           idleNoEvidence: idle.filter((p) => p.needsReview).length,
-          approval: weeksQ.items.find((w) => w.userId === user.id),
+          approval,
+          state: personWeekState({ hasApproval: !!approval, pendingDays: pendingDays.length, confirmed, pending, approved }),
         }
       }),
     [team, blocksQ.items, idleQ.items, weeksQ.items, ordersQ.items, days]
@@ -202,6 +217,7 @@ export default function ApprovalPage() {
             <th>Colaborador</th>
             <th className="num">Confirmadas</th>
             <th className="num">Sin conciliar</th>
+            <th className="num">Aprobadas</th>
             <th>Días pendientes</th>
             <th className="num">Planeado</th>
             <th className="num">Desviación</th>
@@ -221,17 +237,22 @@ export default function ApprovalPage() {
                 </td>
                 <td className="num">{fmtHM(r.confirmed)}</td>
                 <td className="num">{r.pending ? <span className="tt-neg">{fmtHM(r.pending)}</span> : '0:00'}</td>
+                <td className="num">{fmtHM(r.approved)}</td>
                 <td>{r.pendingDays.length ? r.pendingDays.map(fmtDay).join(', ') : <span className="muted">Ninguno</span>}</td>
                 <td className="num">{r.planned ? `${r.planned} h` : '—'}</td>
                 <td className="num">{dev === null ? '—' : <span className={dev > 15 ? 'tt-neg' : ''}>{dev > 0 ? '+' : ''}{dev}%</span>}</td>
                 <td>{r.idleNoEvidence ? <span className="pill tt-warn">{r.idleNoEvidence}</span> : <span className="muted">0</span>}</td>
-                <td>{r.approval ? <span className="pill tt-approved">Aprobada</span> : r.pendingDays.length ? <span className="pill tt-warn">Incompleta</span> : r.confirmed ? <span className="pill tt-ok">Lista</span> : <span className="pill neutral">Sin datos</span>}</td>
+                <td>
+                  <span className={`pill ${STATE_PILL[r.state].tone}`} title={STATE_PILL[r.state].title}>
+                    {STATE_PILL[r.state].label}
+                  </span>
+                </td>
               </tr>
             )
           })}
           {!rows.length && (
             <tr>
-              <td colSpan={8} className="muted">
+              <td colSpan={9} className="muted">
                 No hay colaboradores en tu equipo. Asígnales coordinador en Configuración del tracker → Colaboradores.
               </td>
             </tr>
@@ -255,6 +276,8 @@ export default function ApprovalPage() {
                 Reabrir para corrección
               </button>
             </div>
+          ) : person.state === 'APPROVED_NO_RECORD' ? (
+            <div className="alert alert-info">Horas ya aprobadas, pero la semana no tiene registro de aprobación (datos de prueba anteriores): no hay aprobación que reabrir.</div>
           ) : (
             <div className="tt-toolbar">
               <button className="btn" disabled={busy || !!person.pendingDays.length || !person.confirmed} onClick={approve} title={person.pendingDays.length ? 'Hay días sin conciliar' : ''}>

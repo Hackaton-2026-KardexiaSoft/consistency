@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { closedWeeksLabel, unfinishedWeekWarning, weekEnd, weekInProgress } from './approval'
+import { closedWeeksLabel, personWeekState, unfinishedWeekWarning, weekEnd, weekInProgress } from './approval'
 
 describe('aprobación semanal', () => {
+  it('da el estado de la semana de cada persona', () => {
+    const base = { hasApproval: false, pendingDays: 0, confirmed: 0, pending: 0, approved: 0 }
+    expect(personWeekState(base)).toBe('EMPTY')
+    expect(personWeekState({ ...base, confirmed: 60 })).toBe('READY')
+    expect(personWeekState({ ...base, confirmed: 60, pending: 15, pendingDays: 1 })).toBe('INCOMPLETE')
+    expect(personWeekState({ ...base, approved: 60, pendingDays: 1 })).toBe('INCOMPLETE') // inactividad sin motivo
+    expect(personWeekState({ ...base, hasApproval: true, approved: 60 })).toBe('APPROVED')
+  })
+
+  it('horas aprobadas sin documento de semana se ven aprobadas, no «Sin datos» (#15, #32)', () => {
+    const base = { hasApproval: false, pendingDays: 0, confirmed: 0, pending: 0, approved: 106 }
+    expect(personWeekState(base)).toBe('APPROVED_NO_RECORD')
+    // Con algo confirmado o por conciliar todavía se puede aprobar la semana.
+    expect(personWeekState({ ...base, confirmed: 30 })).toBe('READY')
+    expect(personWeekState({ ...base, pending: 30, pendingDays: 1 })).toBe('INCOMPLETE')
+  })
+
   it('la semana sigue en curso hasta su domingo', () => {
     expect(weekEnd('2026-11-30')).toBe('2026-12-06')
     expect(weekInProgress('2026-11-30', '2026-11-30')).toBe(true)

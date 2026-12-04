@@ -18,6 +18,18 @@ export function unfinishedWeekWarning(weekKey: string, today: string, name: stri
   return `La semana todavía no termina (hasta el ${fmtDay(weekEnd(weekKey))}). Si la apruebas, ${name} ya no podrá registrar ni corregir los días que faltan. ¿Aprobar de todos modos?`
 }
 
+export type WeekState = 'APPROVED' | 'APPROVED_NO_RECORD' | 'INCOMPLETE' | 'READY' | 'EMPTY'
+
+// Estado de la semana de una persona (minutos y días de la semana). Sin documento de semana pero con
+// horas aprobadas y nada confirmado ni por conciliar (bloques de «Simular mes aprobado» anteriores),
+// la semana se ve aprobada aunque no haya aprobación que reabrir (#15, #32).
+export function personWeekState(r: { hasApproval: boolean; pendingDays: number; confirmed: number; pending: number; approved: number }): WeekState {
+  if (r.hasApproval) return 'APPROVED'
+  if (r.pendingDays > 0 || r.pending > 0) return 'INCOMPLETE'
+  if (r.confirmed > 0) return 'READY'
+  return r.approved > 0 ? 'APPROVED_NO_RECORD' : 'EMPTY'
+}
+
 // Tarjeta «Personas»: cuántas semanas del equipo ya tienen aprobación.
 export function closedWeeksLabel(n: number): string {
   return `${n} ${n === 1 ? 'semana cerrada' : 'semanas cerradas'}`
