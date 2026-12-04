@@ -14,7 +14,8 @@ import {
 import { PriorityTag, TaskStatusBadge } from './PriorityTag'
 import { isOverdue, localToday } from './taskLabels'
 import { deadlineText, taskTone } from './taskTone'
-import { Avatar, EmptyState, Field, FilterBar, FormPanel, KpiCard, KpiGrid, ToneCell } from '../../components/ui'
+import { localDateKey } from '../obligations/obligationTone'
+import { Avatar, ChipGroup, Drawer, EmptyState, Field, ToneCell } from '../../components/ui'
 import { PageHeader } from '../../components/PageHeader'
 import { TaskViewLinks } from './TaskViewLinks'
 
@@ -23,7 +24,6 @@ const priorityChoiceTone = {
   MEDIUM: 'aria-pressed:border-warning aria-pressed:bg-warning-soft',
   HIGH: 'aria-pressed:border-danger aria-pressed:bg-danger-soft',
 }
-const taskColumns = 'xl:grid-cols-[22px_minmax(0,2fr)_minmax(0,1fr)_minmax(0,0.7fr)_minmax(0,1fr)_minmax(0,0.9fr)_1rem]'
 const fieldError = 'text-xs font-medium text-danger-ink'
 
 const emptyForm = {
@@ -185,60 +185,75 @@ export default function TasksPage({
     closeForm()
   }
 
-  const requestedStatus = params.get('estado')
-  const statusFilter = requestedStatus === 'activas' || requestedStatus === 'vencidas' ? requestedStatus : ''
-  const visible = tasks
-    .filter(t => !onlyMine || t.assignedUserId === profile.id)
-    .filter(t => !assignee || t.assignedUserId === assignee)
-    .filter(t => statusFilter !== 'vencidas' || isOverdue(t))
-    .filter(t => statusFilter !== 'activas' || t.status !== 'COMPLETED')
-    .filter(t => t.title.toLowerCase().includes(search.trim().toLowerCase()))
+  type StatusFilter = '' | 'activas' | 'progreso' | 'vencidas' | 'completadas'
+  const requestedStatus = params.get('estado') ?? ''
+  const statusFilter: StatusFilter = (['activas', 'progreso', 'vencidas', 'completadas'] as const).includes(requestedStatus as never) ? requestedStatus as StatusFilter : ''
+  const matchesStatus = (t: Task, f: StatusFilter) =>
+    f === '' ||
+    (f === 'activas' && t.status !== 'COMPLETED') ||
+    (f === 'progreso' && t.status === 'IN_PROGRESS') ||
+    (f === 'vencidas' && isOverdue(t)) ||
+    (f === 'completadas' && t.status === 'COMPLETED')
 
   const scope = tasks.filter(t => !onlyMine || t.assignedUserId === profile.id)
-  const counts = {
-    active: scope.filter(t => t.status !== 'COMPLETED').length,
-    progress: scope.filter(t => t.status === 'IN_PROGRESS').length,
-    overdue: scope.filter(isOverdue).length,
-    done: scope.filter(t => t.status === 'COMPLETED').length,
-  }
-  const setStatusFilter = (value: string) => {
+  const visible = scope
+    .filter(t => !assignee || t.assignedUserId === assignee)
+    .filter(t => matchesStatus(t, statusFilter))
+    .filter(t => t.title.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((x, y) => (x.dueDate || '9999').localeCompare(y.dueDate || '9999'))
+
+  const setStatusFilter = (value: StatusFilter) => {
     const next = new URLSearchParams(params)
     if (value) next.set('estado', value)
     else next.delete('estado')
     setParams(next, { replace: true })
   }
 
+  // Grupos por plazo: el orden de lectura es el orden de urgencia.
+  const today = localToday()
+  const weekEnd = (() => { const d = new Date(); d.setDate(d.getDate() + 7); return localDateKey(d) })()
+  const groupOf = (t: Task) =>
+    t.status === 'COMPLETED' ? 'done'
+    : !t.dueDate ? 'nodate'
+    : t.dueDate < today ? 'late'
+    : t.dueDate === today ? 'today'
+    : t.dueDate <= weekEnd ? 'week'
+    : 'later'
+  const GROUPS = [
+    { id: 'late', label: 'Vencidas', accent: 'text-danger-ink' },
+    { id: 'today', label: 'Hoy', accent: 'text-warning-ink' },
+    { id: 'week', label: 'Próximos 7 días', accent: 'text-ink' },
+    { id: 'later', label: 'Después', accent: 'text-ink' },
+    { id: 'nodate', label: 'Sin fecha límite', accent: 'text-muted' },
+    { id: 'done', label: 'Completadas', accent: 'text-success-ink' },
+  ] as const
+  const grouped = GROUPS.map(g => ({ ...g, items: visible.filter(t => groupOf(t) === g.id) })).filter(g => g.items.length > 0)
+
   return (
     <div className="min-w-0">
       <PageHeader
         eyebrow="Trabajo"
         title={onlyMine ? 'Mis tareas' : 'Tareas'}
-        description={onlyMine ? 'Tus tareas asignadas, ordenadas por fecha límite.' : 'Responsables, prioridades y fechas de entrega del despacho.'}
-        actions={<>
-          <TaskViewLinks base={base} />
-          {canCreate && !showForm && (
-            <button type="button" className="btn" onClick={() => setShowForm(true)}>
-              <Plus size={16} aria-hidden="true" /> Nueva tarea
-            </button>
-          )}
-        </>}
+        description={onlyMine ? 'Tus tareas asignadas, agrupadas por plazo.' : 'Responsables, prioridades y fechas de entrega del despacho, agrupadas por plazo.'}
+        actions={canCreate && (
+          <button type="button" className="btn" onClick={() => setShowForm(true)}>
+            <Plus size={16} aria-hidden="true" /> Nueva tarea
+          </button>
+        )}
       />
 
-      <KpiGrid min={170}>
-        <KpiCard size="md" label="Activas" value={counts.active} detail="Pendientes y en progreso" />
-        <KpiCard size="md" label="En progreso" value={counts.progress} detail="Con trabajo iniciado" />
-        <KpiCard size="md" label="Vencidas" value={counts.overdue} urgent={counts.overdue > 0} detail="Fuera de la fecha límite" />
-        <KpiCard size="md" label="Completadas" value={counts.done} detail="Histórico" />
-      </KpiGrid>
+      <TaskViewLinks base={base} />
 
       {feedback && <div className="alert alert-error" role="status">{feedback}</div>}
 
       {showForm && canCreate && (
-        <FormPanel
+        <Drawer
           title="Nueva tarea"
           description="Completa la información para registrar una tarea."
-          onClose={saving ? undefined : closeForm}
+          onClose={closeForm}
+          busy={saving}
           onSubmit={handleSubmit}
+          width={560}
           footer={<>
             <span className="mr-auto text-xs text-muted">* Campos obligatorios</span>
             <button type="button" className="btn btn-ghost" onClick={closeForm} disabled={saving}>Cancelar</button>
@@ -259,10 +274,10 @@ export default function TasksPage({
               {users.filter(u => u.active).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </Field>
-          <Field label="Título de la tarea" required className="col-span-full" hint={errors.title && <span className={fieldError}>{errors.title}</span>}>
+          <Field label="Título de la tarea" required  hint={errors.title && <span className={fieldError}>{errors.title}</span>}>
             <input id="task-title" className="field w-full" maxLength={120} placeholder="Ej. Preparar declaración mensual" value={form.title} aria-invalid={!!errors.title} onChange={e => updateForm('title', e.target.value)} />
           </Field>
-          <div className="col-span-full grid gap-1.5">
+          <div className="grid gap-1.5">
             <span id="task-priority-label" className="text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Prioridad</span>
             <div role="group" aria-labelledby="task-priority-label" className="flex flex-wrap gap-2">
               {(['LOW', 'MEDIUM', 'HIGH'] as TaskPriority[]).map(priority => (
@@ -286,35 +301,38 @@ export default function TasksPage({
           <Field label="Horas estimadas" hint={errors.estimatedHours && <span className={fieldError}>{errors.estimatedHours}</span>}>
             <input id="task-hours" className="field w-full font-mono" type="number" min="0" step="0.5" placeholder="Ej. 4" value={form.estimatedHours} aria-invalid={!!errors.estimatedHours} onChange={e => updateForm('estimatedHours', e.target.value)} />
           </Field>
-          <Field label="Descripción" className="col-span-full">
+          <Field label="Descripción" >
             <textarea id="task-description" className="field min-h-[110px] w-full resize-y leading-relaxed" rows={4} placeholder="Describe las actividades que deben realizarse…" value={form.description} onChange={e => updateForm('description', e.target.value)} />
           </Field>
-        </FormPanel>
+        </Drawer>
       )}
 
-      <FilterBar label="Filtros de tareas" actions={<span className="text-sm text-muted" role="status"><span className="font-mono font-semibold text-ink">{visible.length}</span> {visible.length === 1 ? 'tarea' : 'tareas'}</span>}>
-        <Field label="Buscar" className="min-w-[14rem] grow sm:max-w-80">
-          <span className="relative block">
+      <div className="mb-5 grid gap-3 rounded-[10px] border border-solid border-border bg-surface p-3.5 print:hidden">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="relative block min-w-[14rem] flex-1 sm:max-w-80">
+            <span className="sr-only">Buscar tarea</span>
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
             <input type="search" className="field w-full pl-9" placeholder="Título de la tarea…" value={search} onChange={e => setSearch(e.target.value)} />
-          </span>
-        </Field>
-        <Field label="Estado">
-          <select className="field" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-            <option value="">Todos los estados</option>
-            <option value="activas">Tareas activas</option>
-            <option value="vencidas">Tareas vencidas</option>
-          </select>
-        </Field>
-        {!onlyMine && (
-          <Field label="Responsable">
-            <select className="field max-w-60" value={assignee} onChange={e => setAssignee(e.target.value)}>
-              <option value="">Todos</option>
-              {users.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
-            </select>
-          </Field>
-        )}
-      </FilterBar>
+          </label>
+          {!onlyMine && (
+            <label className="flex items-center gap-2 text-sm text-muted">
+              Responsable
+              <select className="field max-w-56" value={assignee} onChange={e => setAssignee(e.target.value)}>
+                <option value="">Todos</option>
+                {users.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </select>
+            </label>
+          )}
+          <span className="ml-auto text-sm text-muted" role="status"><span className="font-mono font-semibold text-ink">{visible.length}</span> {visible.length === 1 ? 'tarea' : 'tareas'}</span>
+        </div>
+        <ChipGroup<StatusFilter> label="Mostrar" value={statusFilter} onChange={setStatusFilter} options={[
+          { value: '', label: 'Todas', count: scope.length },
+          { value: 'activas', label: 'Activas', count: scope.filter(t => matchesStatus(t, 'activas')).length },
+          { value: 'progreso', label: 'En progreso', count: scope.filter(t => matchesStatus(t, 'progreso')).length },
+          { value: 'vencidas', label: 'Vencidas', count: scope.filter(t => matchesStatus(t, 'vencidas')).length },
+          { value: 'completadas', label: 'Completadas', count: scope.filter(t => matchesStatus(t, 'completadas')).length },
+        ]} />
+      </div>
 
       {loading ? (
         <p role="status" className="text-muted">Cargando tareas…</p>
@@ -322,43 +340,44 @@ export default function TasksPage({
         <EmptyState
           icon={ListTodo}
           title="No hay tareas que coincidan con los filtros"
-          action={canCreate && !showForm ? <button type="button" className="btn" onClick={() => setShowForm(true)}><Plus size={16} aria-hidden="true" /> Nueva tarea</button> : undefined}
+          action={canCreate ? <button type="button" className="btn" onClick={() => setShowForm(true)}><Plus size={16} aria-hidden="true" /> Nueva tarea</button> : undefined}
         >
-          Cambia la búsqueda o el estado para ver más tareas.
+          Cambia la búsqueda o el filtro para ver más tareas.
         </EmptyState>
       ) : (
-        <section className="overflow-hidden rounded-[10px] border border-solid border-border bg-surface" aria-label="Listado de tareas">
-          <div aria-hidden="true" className={`hidden ${taskColumns} gap-4 border-0 border-b border-solid border-border bg-subtle px-5 py-2.5 text-[0.68rem] font-semibold tracking-[0.07em] text-muted uppercase xl:grid`}>
-            <span /><span>Tarea y proyecto</span><span>Responsable</span><span>Prioridad</span><span>Fecha límite</span><span>Estado</span><span />
-          </div>
-          <ul className="m-0 list-none p-0">
-            {visible.map(t => {
-              const tone = taskTone(t)
-              return (
-                <li key={t.id} className="border-0 border-b border-solid border-subtle last:border-b-0">
-                  <Link to={`${base}/tasks/${t.id}`} className={`grid min-w-0 grid-cols-[22px_minmax(0,1fr)_auto] ${taskColumns} items-center gap-x-4 gap-y-2 px-4 py-3 text-foreground no-underline hover:bg-canvas focus-visible:-outline-offset-2 sm:px-5`}>
-                    <ToneCell tone={tone} size="sm" />
-                    <div className="min-w-0 break-words">
-                      <strong className="block text-sm">{t.title}</strong>
-                      <span className="block text-xs text-muted">{clientNameOfProject(t.projectId)} · {projectOf(t.projectId)?.name ?? '—'}</span>
-                    </div>
-                    <span className="col-start-2 inline-flex min-w-0 items-center gap-2 text-sm text-muted xl:col-start-auto">
-                      <Avatar name={userName(t.assignedUserId)} size={24} muted={!t.assignedUserId} />
-                      <span className="truncate"><span className="sr-only">Responsable: </span>{userName(t.assignedUserId)}</span>
-                    </span>
-                    <span className="col-start-2 xl:col-start-auto"><PriorityTag priority={t.priority} /></span>
-                    <span className="col-start-2 grid gap-0.5 xl:col-start-auto">
-                      {t.dueDate ? <time dateTime={t.dueDate} className="font-mono text-[0.82rem]">{t.dueDate}</time> : <span className="text-xs text-muted">Sin fecha</span>}
-                      {t.dueDate && t.status !== 'COMPLETED' && <span className={`text-xs ${tone === 'late' ? 'font-semibold text-danger-ink' : tone === 'soon' ? 'text-warning-ink' : 'text-muted'}`}>{deadlineText(t)}</span>}
-                    </span>
-                    <span className="col-start-2 xl:col-start-auto"><TaskStatusBadge status={t.status} overdue={tone === 'late'} /></span>
-                    <ChevronRight size={16} className="col-start-3 row-start-1 text-muted xl:col-start-7" aria-hidden="true" />
-                  </Link>
-                </li>
-              )
-            })}
-          </ul>
-        </section>
+        <div className="grid gap-6">
+          {grouped.map(group => (
+            <section key={group.id} aria-labelledby={`grupo-${group.id}`}>
+              <h2 id={`grupo-${group.id}`} className={`mb-2 flex items-center gap-2 font-sans text-[0.72rem] font-semibold tracking-[0.08em] uppercase ${group.accent}`}>
+                {group.label}<span className="rounded-full bg-subtle px-2 font-mono text-xs text-muted">{group.items.length}</span>
+              </h2>
+              <ul className="m-0 list-none overflow-hidden rounded-[10px] border border-solid border-border bg-surface p-0">
+                {group.items.map(t => {
+                  const tone = taskTone(t)
+                  return (
+                    <li key={t.id} className="border-0 border-b border-solid border-subtle last:border-b-0">
+                      <Link to={`${base}/tasks/${t.id}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-foreground no-underline hover:bg-canvas focus-visible:-outline-offset-2">
+                        <ToneCell tone={tone} size="sm" />
+                        <span className="grid min-w-0 flex-[1_1_240px] gap-0.5">
+                          <strong className={`text-sm ${t.status === 'COMPLETED' ? 'text-muted line-through decoration-control' : ''}`}>{t.title}</strong>
+                          <span className="truncate text-xs text-muted">{clientNameOfProject(t.projectId)} · {projectOf(t.projectId)?.name ?? '—'}</span>
+                        </span>
+                        <PriorityTag priority={t.priority} />
+                        <TaskStatusBadge status={t.status} overdue={tone === 'late'} />
+                        <span className="w-28 text-right">
+                          {t.dueDate ? <time dateTime={t.dueDate} className="block font-mono text-[0.8rem]">{t.dueDate}</time> : <span className="text-xs text-muted">Sin fecha</span>}
+                          {t.dueDate && t.status !== 'COMPLETED' && <span className={`block text-[0.7rem] ${tone === 'late' ? 'font-semibold text-danger-ink' : 'text-muted'}`}>{deadlineText(t)}</span>}
+                        </span>
+                        <span title={userName(t.assignedUserId)}><Avatar name={userName(t.assignedUserId)} size={28} muted={!t.assignedUserId} /><span className="sr-only">Responsable: {userName(t.assignedUserId)}</span></span>
+                        <ChevronRight size={16} className="text-muted" aria-hidden="true" />
+                      </Link>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ))}
+        </div>
       )}
     </div>
   )

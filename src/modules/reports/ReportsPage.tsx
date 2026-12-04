@@ -20,7 +20,7 @@ import { AppUser, Client, ClientRate, UserCost, Obligation, ObligationStatus, Pr
 import { activitySection, indexById, missingFields, obligationActivity, obligationStatus as OBLIGATION_STATUS, reportedTime, selectActivities, timeActivity } from './activityDetail'
 import ReportActivities from './ReportActivities'
 import ReportPrintout from './ReportPrintout'
-import { ChevronRight, FileSpreadsheet, FileText, Printer, RotateCw } from 'lucide-react'
+import { BarChart3, ChevronRight, FileSpreadsheet, FileText, ListChecks, Printer, RotateCw, UsersRound, type LucideIcon } from 'lucide-react'
 import { Field } from '../../components/ui'
 
 type ReportType = 'CLIENT_HOURS' | 'EMPLOYEE_HOURS' | 'OBLIGATIONS' | 'PROFITABILITY'
@@ -30,6 +30,12 @@ const TYPE_LABEL: Record<ReportType, string> = {
   EMPLOYEE_HOURS: 'Horas por empleado',
   OBLIGATIONS: 'Obligaciones',
   PROFITABILITY: 'Rentabilidad',
+}
+const TYPE_ICON: Record<ReportType, LucideIcon> = {
+  CLIENT_HOURS: UsersRound,
+  EMPLOYEE_HOURS: BarChart3,
+  OBLIGATIONS: ListChecks,
+  PROFITABILITY: FileSpreadsheet,
 }
 type Source = 'entries' | 'clients' | 'users' | 'projects' | 'tasks' | 'obligations' | 'rates' | 'costs'
 
@@ -252,65 +258,81 @@ export default function ReportsPage() {
       <ReportPrintout report={blocked ? null : buildSummary(true)} records={records} issuer={profile?.name} logoRef={printLogo} />
       <PageHeader eyebrow="Análisis" title="Reportes" description="Configura el reporte, revisa la vista previa y expórtalo a PDF, CSV o Excel." />
 
-      <div className="flex flex-wrap items-start gap-5 print:block">
-        <aside aria-label="Configuración del reporte" className="grid min-w-0 flex-[1_1_280px] gap-4 rounded-[10px] border border-solid border-border bg-surface p-5 print:hidden">
-          <h2 className="m-0 text-[1.15rem]">Configuración</h2>
-          <Field label="Tipo de reporte">
-            <select id="report-type" className="field w-full" value={type} onChange={(e) => setType(e.target.value as ReportType)}>
-              {Object.entries(TYPE_LABEL).filter(([k]) => k !== 'PROFITABILITY' || canProfit).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-            </select>
-          </Field>
-          <Field label="Periodo">
-            <select id="report-period" className="field w-full" value={period} onChange={(e) => setPeriod(e.target.value)}>
-              {monthOptions().map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-            </select>
-          </Field>
-          <Field label="Cliente">
-            <select id="report-client" className="field w-full" value={clientId} onChange={(e) => setClientId(e.target.value)}>
-              <option value="">Todos</option>
-              {Array.from(clientNames, ([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </Field>
-          <Field label="Empleado">
-            <select id="report-employee" className="field w-full" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
-              <option value="">Todos</option>
-              {Array.from(userNames, ([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </Field>
-          {type === 'OBLIGATIONS' && (
-            <Field label="Estado de obligación">
-              <select id="report-obligation-status" className="field w-full" value={obligationStatusFilter} onChange={(e) => setObligationStatusFilter(e.target.value as ObligationStatus | '')}>
-                <option value="">Todos</option>
-                {Object.entries(OBLIGATION_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      <section aria-label="Configuración del reporte" className="mb-6 grid overflow-hidden rounded-[10px] border border-solid border-border bg-surface lg:grid-cols-[1.1fr_1.6fr_1fr] print:hidden">
+        <fieldset className="m-0 grid content-start gap-3 border-0 p-5">
+          <legend className="contents"><span className="flex items-center gap-2 text-sm font-semibold"><span aria-hidden="true" className="grid size-6 place-items-center rounded-full bg-ink font-mono text-xs text-white">1</span>Tipo de reporte</span></legend>
+          <div className="grid grid-cols-2 gap-2">
+            {(Object.entries(TYPE_LABEL) as [ReportType, string][]).filter(([k]) => k !== 'PROFITABILITY' || canProfit).map(([k, v]) => {
+              const Icon = TYPE_ICON[k]
+              return (
+                <button key={k} type="button" aria-pressed={type === k} onClick={() => setType(k)}
+                  className={`grid min-h-[72px] cursor-pointer content-center justify-items-start gap-1.5 rounded-lg border border-solid px-3 py-2.5 text-left text-[0.82rem] font-semibold ${type === k ? 'border-ink bg-ink text-white' : 'border-border bg-surface text-ink hover:border-control'}`}>
+                  <Icon size={17} strokeWidth={1.75} aria-hidden="true" className={type === k ? 'text-brass' : 'text-muted'} />{v}
+                </button>
+              )
+            })}
+          </div>
+        </fieldset>
+
+        <fieldset className="m-0 grid content-start gap-3 border-0 border-solid border-border p-5 max-lg:border-t lg:border-l">
+          <legend className="contents"><span className="flex items-center gap-2 text-sm font-semibold"><span aria-hidden="true" className="grid size-6 place-items-center rounded-full bg-ink font-mono text-xs text-white">2</span>Filtros</span></legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Periodo">
+              <select id="report-period" className="field w-full" value={period} onChange={(e) => setPeriod(e.target.value)}>
+                {monthOptions().map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
               </select>
             </Field>
-          )}
-          {isHours && (
-            <label className="inline-flex min-h-10 items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4" checked={withCharge} onChange={(e) => setWithCharge(e.target.checked)} />
-              Incluir cobro estimado
-            </label>
-          )}
-          <div className="grid gap-2 border-0 border-t border-solid border-border pt-4">
-            <button className="btn w-full" disabled={blocked} onClick={handlePrint}><Printer size={16} aria-hidden="true" /> Generar PDF</button>
-            <div className="flex gap-2">
-              <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('csv')}><FileText size={15} aria-hidden="true" /> CSV</button>
-              <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('xlsx')}><FileSpreadsheet size={15} aria-hidden="true" /> Excel</button>
-            </div>
-            <p className="m-0 text-xs text-muted">El PDF abre el cuadro de impresión del navegador: elige «Guardar como PDF».</p>
+            <Field label="Cliente">
+              <select id="report-client" className="field w-full" value={clientId} onChange={(e) => setClientId(e.target.value)}>
+                <option value="">Todos</option>
+                {Array.from(clientNames, ([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </Field>
+            <Field label="Empleado">
+              <select id="report-employee" className="field w-full" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+                <option value="">Todos</option>
+                {Array.from(userNames, ([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </Field>
+            {type === 'OBLIGATIONS' && (
+              <Field label="Estado de obligación">
+                <select id="report-obligation-status" className="field w-full" value={obligationStatusFilter} onChange={(e) => setObligationStatusFilter(e.target.value as ObligationStatus | '')}>
+                  <option value="">Todos</option>
+                  {Object.entries(OBLIGATION_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </Field>
+            )}
+            {isHours && (
+              <label className="inline-flex min-h-10 items-center gap-2 self-end text-sm">
+                <input type="checkbox" className="size-4" checked={withCharge} onChange={(e) => setWithCharge(e.target.checked)} />
+                Incluir cobro estimado
+              </label>
+            )}
+          </div>
+        </fieldset>
+
+        <div className="grid content-start gap-3 border-0 border-solid border-border bg-canvas/60 p-5 max-lg:border-t lg:border-l">
+          <span className="flex items-center gap-2 text-sm font-semibold"><span aria-hidden="true" className="grid size-6 place-items-center rounded-full bg-ink font-mono text-xs text-white">3</span>Exportar</span>
+          <button className="btn w-full" disabled={blocked} onClick={handlePrint}><Printer size={16} aria-hidden="true" /> Generar PDF</button>
+          <div className="flex gap-2">
+            <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('csv')}><FileText size={15} aria-hidden="true" /> CSV</button>
+            <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('xlsx')}><FileSpreadsheet size={15} aria-hidden="true" /> Excel</button>
           </div>
           {exportError && <p role="alert" className="alert alert-error m-0">{exportError}</p>}
-          {loadFailed ? <p role="alert" className="alert alert-error m-0 flex flex-wrap items-center gap-2">No se pudieron cargar los datos del reporte. <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRetry(n => n + 1)}><RotateCw size={14} aria-hidden="true" /> Reintentar</button></p>
+          {loadFailed ? <p role="alert" className="alert alert-error m-0 flex flex-wrap items-center gap-2">No se pudieron cargar los datos. <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRetry(n => n + 1)}><RotateCw size={14} aria-hidden="true" /> Reintentar</button></p>
             : loading ? <p role="status" className="m-0 text-sm text-muted">Cargando los datos del reporte…</p>
             : <>
               {incomplete > 0 && <p role="status" className="alert alert-warning m-0">Registros por completar: <span className="font-mono font-semibold">{incomplete}</span>. Abre «Completar detalle» antes de exportar.</p>}
-              {undated.length > 0 && <p role="status" className="alert alert-warning m-0">Hay <span className="font-mono font-semibold">{undated.length}</span> registro(s) sin fecha. Indica la fecha para ubicarlos en su periodo.</p>}
+              {undated.length > 0 && <p role="status" className="alert alert-warning m-0">Hay <span className="font-mono font-semibold">{undated.length}</span> registro(s) sin fecha.</p>}
               {!records.length && !undated.length && <p className="m-0 text-sm text-muted">No hay registros para exportar con estos filtros.</p>}
             </>}
-        </aside>
+          <p className="m-0 text-xs text-muted">El PDF abre el cuadro de impresión: elige «Guardar como PDF».</p>
+        </div>
+      </section>
 
-        <section aria-label="Vista previa del reporte" className="min-w-0 flex-[2_1_560px] rounded-[10px] border border-solid border-border bg-surface shadow-[0_6px_20px_rgba(20,28,46,0.05)] print:border-0 print:shadow-none">
-          <header className="grid gap-1 border-0 border-b-2 border-solid border-ink px-7 pt-7 pb-5">
+      <div className="mx-auto max-w-[980px] print:max-w-none">
+        <section aria-label="Vista previa del reporte" className="min-w-0 rounded-[10px] border border-solid border-border bg-surface shadow-[0_6px_20px_rgba(20,28,46,0.05)] print:border-0 print:shadow-none">
+          <header className="grid gap-1 border-0 border-b-2 border-solid border-ink px-10 pt-10 pb-6">
             <p className="m-0 flex items-center justify-between gap-3 text-[0.68rem] font-semibold tracking-[0.12em] text-muted uppercase"><span>Siscount · Despacho contable</span><span className="font-mono tracking-normal normal-case">Vista previa</span></p>
             <h2 className="m-0 text-[1.6rem]">{TYPE_LABEL[type]}</h2>
             <p className="m-0 text-sm text-muted">
@@ -318,7 +340,7 @@ export default function ReportsPage() {
             </p>
             <p className="m-0 font-mono text-xs text-muted">Generado el {new Date().toLocaleDateString('es-MX', { day: '2-digit', month: 'long', year: 'numeric' })}</p>
           </header>
-          <div className="px-7 py-6 [&_h3]:m-0">
+          <div className="px-10 py-8 [&_h3]:m-0">
 
             {loading || loadFailed || (isProfit && !canProfit) ? null : isProfit ? (
               profitability && <ProfitabilityView report={profitability} clientName={clientName} userName={userName} />

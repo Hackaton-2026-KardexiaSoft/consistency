@@ -31,6 +31,7 @@ import NotificationsPage from './modules/notifications/NotificationsPage'
 import ReportsPage from './modules/reports/ReportsPage'
 import PanelUserPage from './modules/panel_user/PanelUser'
 import FiscalCalendarPage from './modules/calendar/FiscalCalendarPage'
+import SettingsLayout from './modules/settings/SettingsLayout'
 
 function RootRedirect() {
   const { profile, loading } = useAuth()
@@ -123,10 +124,12 @@ export default function App() {
             }
           >
             <Route index element={<DashboardPage />} />
-            <Route path="users" element={<UsersPage />} />
-            <Route path="rates" element={<RatesPage />} />
-            <Route path="costs" element={<CostsPage />} />
-            <Route path="tracked-apps" element={<TrackedAppsPage />} />
+            <Route element={<SettingsLayout />}>
+              <Route path="users" element={<UsersPage />} />
+              <Route path="tracked-apps" element={<TrackedAppsPage />} />
+              <Route path="rates" element={<RatesPage />} />
+              <Route path="costs" element={<CostsPage />} />
+            </Route>
             <Route path="clients" element={<ClientsPage />} />
             <Route path="expedientes/:clientId?" element={<ClientDossier />} />
             <Route path="projects" element={<ProjectsPage />} />

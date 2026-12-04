@@ -1,7 +1,7 @@
 import { PageHeader } from '../../components/PageHeader'
 
 import React, { useEffect, useMemo, useState } from 'react'
-import { CircleCheck, History, LayoutGrid, List, Plus, X } from 'lucide-react'
+import { CircleCheck, LayoutGrid, List, Plus } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import {
   obligationsService,
@@ -19,7 +19,7 @@ import { can } from '../../services/permissions'
 import { Obligation, ObligationStatus, Client } from '../../models'
 import { MONTH_NAMES } from '../../services/period'
 import { StatusBadge, ToneCell } from '../../components/StatusBadge'
-import { Field, FilterBar, FormPanel, SegmentedControl } from '../../components/ui'
+import { DetailPlaceholder, EmptyState, Field, Drawer, FilterBar, MasterDetail, MasterItem, SegmentedControl } from '../../components/ui'
 import { TONE_STYLE } from '../../components/statusTone'
 import { localDateKey, obligationTone, TONE_ORDER } from './obligationTone'
 import { ObligationMatrix } from './ObligationMatrix'
@@ -173,6 +173,7 @@ export default function ObligationsPage() {
       setForm({ ...emptyForm })
 
       setSuccess('¡Obligación fiscal creada correctamente!')
+      setShowForm(false)
     } catch (e) {
       setError(
         e instanceof Error
@@ -241,9 +242,8 @@ export default function ObligationsPage() {
             options={[{ value: 'matriz', label: 'Matriz', icon: LayoutGrid }, { value: 'lista', label: 'Lista', icon: List }]}
           />
           {canManage && (
-            <button type="button" className={`btn ${showForm ? 'btn-ghost' : ''}`} aria-expanded={showForm} onClick={() => setShowForm(v => !v)}>
-              {showForm ? <X size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}
-              {showForm ? 'Cerrar' : 'Nueva obligación'}
+            <button type="button" className="btn" onClick={() => { setSuccess(''); setShowForm(true) }}>
+              <Plus size={16} aria-hidden="true" /> Nueva obligación
             </button>
           )}
         </>}
@@ -266,10 +266,11 @@ export default function ObligationsPage() {
       )}
 
       {canManage && showForm && (
-        <FormPanel
+        <Drawer
           title="Nueva obligación fiscal"
           description="Se asigna a un responsable y aparece en la matriz del mes de su fecha límite."
-          onClose={busyId === 'new' ? undefined : () => setShowForm(false)}
+          onClose={() => setShowForm(false)}
+          busy={busyId === 'new'}
           onSubmit={handleSubmit}
           footer={<>
             <button type="button" className="btn btn-ghost" disabled={busyId === 'new'} onClick={() => setShowForm(false)}>Cancelar</button>
@@ -294,7 +295,7 @@ export default function ObligationsPage() {
               {users.filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </Field>
-        </FormPanel>
+        </Drawer>
       )}
 
       <FilterBar
@@ -351,157 +352,97 @@ export default function ObligationsPage() {
         )
       ) : (<>
       {(agenda || selectedObligation) && (
-        <p className="mt-0 text-sm text-muted">{agenda ? `Agenda de vencimientos: atrasos y próximos ${OBLIGATION_AGENDA_DAYS} días.` : 'Obligación seleccionada desde el panel.'}</p>
+        <p className="mt-0 text-sm text-muted">{agenda ? `Agenda de vencimientos: atrasos y próximos ${OBLIGATION_AGENDA_DAYS} días.` : 'Obligación seleccionada desde otra pantalla.'}</p>
       )}
-      <p className="text-sm text-muted"><span className="font-mono font-semibold text-ink">{filtered.length}</span> obligación(es) encontrada(s)</p>
 
       {loading ? (
         <p role="status" className="text-muted">Cargando…</p>
-      ) : (
-        <div className="min-w-0 overflow-x-auto print:overflow-visible">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th></th>
-                <th>Obligación fiscal</th>
-                <th>Cliente</th>
-                <th>Responsable</th>
-                <th>Fecha límite</th>
-                <th>Estado</th>
-                <th>Cumplimiento / historial</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {filtered.map((o) => {
-                const allowed =
-                  canManage ||
-                  o.assignedUserId === profile?.id
-
-                return (
-                  <tr key={o.id}>
-                    <td>
-                      <ToneCell tone={obligationTone(o, settings, todayKey)} size="sm" />
-                    </td>
-
-                    <td className="font-semibold">{o.name}</td>
-                    <td>{clientName(o.clientId)}</td>
-
-                    <td>
-                      {canManage ? (
-                        <select
-                          aria-label={
-                            'Responsable de ' + o.name
-                          }
-                          disabled={
-                            busyId !== null ||
-                            o.status === 'DONE'
-                          }
-                          value={o.assignedUserId}
-                          onChange={(e) =>
-                            changeAssignee(o, e.target.value)
-                          }
-                        >
-                          <option value="">
-                            Sin responsable
-                          </option>
-                          {users.map((u) => (
-                            <option key={u.id} value={u.id}>
-                              {u.name}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        userName(o.assignedUserId)
-                      )}
-                    </td>
-
-                    <td className="font-mono text-[0.85rem] tabular-nums">{o.dueDate}</td>
-
-                    <td>
-                      {allowed && o.status !== 'DONE' ? (
-                        <select
-                          aria-label={'Estado de ' + o.name}
-                          disabled={busyId !== null}
-                          value={o.status}
-                          onChange={(e) =>
-                            changeStatus(
-                              o,
-                              e.target.value as ObligationStatus
-                            )
-                          }
-                        >
-                          {Object.entries(STATUS_LABEL).map(
-                            ([k, v]) => (
-                              <option key={k} value={k}>
-                                {v}
-                              </option>
-                            )
-                          )}
-                        </select>
-                      ) : (
-                        <StatusBadge tone={obligationTone(o, settings, todayKey)} label={STATUS_LABEL[o.status]} />
-                      )}
-                    </td>
-
-                    <td>
-                      <div className="grid min-w-[13rem] gap-1.5 text-[0.82rem]">
-                        {o.completedAt ? (
-                          <span className="inline-flex flex-wrap items-center gap-x-1.5 text-success-ink">
-                            <CircleCheck size={14} aria-hidden="true" />
-                            <span className="font-mono">{new Date(o.completedAt).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
-                            <span className="text-muted">· {o.completedByName || userName(o.completedBy || '')}</span>
-                          </span>
-                        ) : <span className="text-muted">Sin cumplimiento</span>}
-                        <button
-                          type="button"
-                          className="chip-btn inline-flex w-fit items-center gap-1"
-                          aria-expanded={historyId === o.id}
-                          onClick={() => setHistoryId(historyId === o.id ? null : o.id)}
-                        >
-                          <History size={13} aria-hidden="true" />{historyId === o.id ? 'Ocultar historial' : 'Ver historial'}
-                        </button>
-                        {historyId === o.id && (
-                          <div className="grid gap-2 rounded-lg bg-canvas p-3">
-                            <div className="grid gap-1">
-                              <span className="text-[0.66rem] font-semibold tracking-[0.07em] text-muted uppercase">Reasignaciones</span>
-                              {(o.assignmentHistory || []).length === 0 ? <span className="text-muted">Sin reasignaciones registradas.</span> : (
-                                <ul className="m-0 grid list-none gap-1 p-0">
-                                  {o.assignmentHistory!.map((h, i) => (
-                                    <li key={i}>{userName(h.fromUserId)} → {userName(h.toUserId)} <span className="text-muted">· <span className="font-mono">{new Date(h.changedAt).toLocaleDateString('es-MX')}</span> · por {h.changedByName}</span></li>
-                                  ))}
-                                </ul>
-                              )}
-                            </div>
-                            <div className="grid gap-1">
-                              <span className="text-[0.66rem] font-semibold tracking-[0.07em] text-muted uppercase">Cumplimientos</span>
-                              {(o.completionHistory || []).length === 0 ? <span className="text-muted">Sin registros de cumplimiento.</span> : (
-                                <ul className="m-0 grid list-none gap-1 p-0">
-                                  {o.completionHistory!.map((h, i) => (
-                                    <li key={i}>{h.userName} <span className="text-muted">· <span className="font-mono">{new Date(h.completedAt).toLocaleDateString('es-MX')}</span></span></li>
-                                  ))}
-                                </ul>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-
-              {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={7}>
-                    No hay obligaciones fiscales con estos filtros.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+      ) : (() => {
+        const current = filtered.find(o => o.id === historyId) ?? filtered[0]
+        const allowed = (o: Obligation) => canManage || o.assignedUserId === profile?.id
+        const detail = !current ? <DetailPlaceholder>No hay obligaciones fiscales con estos filtros.</DetailPlaceholder> : (
+          <article aria-label={`Ficha de ${current.name}`} className="grid gap-5 rounded-[10px] border border-solid border-border bg-surface p-6">
+            <header className="flex flex-wrap items-start gap-4">
+              <ToneCell tone={obligationTone(current, settings, todayKey)} />
+              <div className="grid min-w-0 flex-1 gap-1">
+                <p className="eyebrow">{clientName(current.clientId)}</p>
+                <h2 className="m-0 text-[1.4rem]">{current.name}</h2>
+              </div>
+              <span className="grid justify-items-end gap-0.5">
+                <span className="text-[0.66rem] font-semibold tracking-[0.08em] text-muted uppercase">Fecha límite</span>
+                <span className="font-mono text-lg font-semibold">{current.dueDate}</span>
+              </span>
+            </header>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Estado">
+                {allowed(current) && current.status !== 'DONE' ? (
+                  <select className="field w-full" disabled={busyId !== null} value={current.status} onChange={(e) => changeStatus(current, e.target.value as ObligationStatus)}>
+                    {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </select>
+                ) : <StatusBadge tone={obligationTone(current, settings, todayKey)} label={STATUS_LABEL[current.status]} />}
+              </Field>
+              <Field label="Responsable">
+                {canManage ? (
+                  <select className="field w-full" disabled={busyId !== null || current.status === 'DONE'} value={current.assignedUserId} onChange={(e) => changeAssignee(current, e.target.value)}>
+                    <option value="">Sin responsable</option>
+                    {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                  </select>
+                ) : <span className="text-sm">{userName(current.assignedUserId)}</span>}
+              </Field>
+            </div>
+            {current.completedAt ? (
+              <p className="m-0 flex flex-wrap items-center gap-2 rounded-lg bg-success-soft px-4 py-3 text-sm text-success-ink">
+                <CircleCheck size={16} aria-hidden="true" />Cumplida el <span className="font-mono">{new Date(current.completedAt).toLocaleString('es-MX')}</span> por {current.completedByName || userName(current.completedBy || '')}
+              </p>
+            ) : null}
+            <section aria-label="Historial" className="grid gap-4 border-0 border-t border-solid border-border pt-4 sm:grid-cols-2">
+              <div className="grid content-start gap-1.5 text-sm">
+                <h3 className="m-0 text-[0.66rem] font-semibold tracking-[0.08em] text-muted uppercase">Reasignaciones</h3>
+                {(current.assignmentHistory || []).length === 0 ? <span className="text-muted">Sin reasignaciones registradas.</span> : (
+                  <ul className="m-0 grid list-none gap-1.5 p-0">
+                    {current.assignmentHistory!.map((h, i) => (
+                      <li key={i}>{userName(h.fromUserId)} → {userName(h.toUserId)} <span className="text-muted">· <span className="font-mono">{new Date(h.changedAt).toLocaleDateString('es-MX')}</span> · por {h.changedByName}</span></li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="grid content-start gap-1.5 text-sm">
+                <h3 className="m-0 text-[0.66rem] font-semibold tracking-[0.08em] text-muted uppercase">Cumplimientos</h3>
+                {(current.completionHistory || []).length === 0 ? <span className="text-muted">Sin registros de cumplimiento.</span> : (
+                  <ul className="m-0 grid list-none gap-1.5 p-0">
+                    {current.completionHistory!.map((h, i) => (
+                      <li key={i}>{h.userName} <span className="text-muted">· <span className="font-mono">{new Date(h.completedAt).toLocaleDateString('es-MX')}</span></span></li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          </article>
+        )
+        return (
+          <MasterDetail
+            listLabel="Obligaciones fiscales"
+            toolbar={<p className="m-0 text-sm text-muted"><span className="font-mono font-semibold text-ink">{filtered.length}</span> obligación(es) · ordenadas por fecha límite</p>}
+            list={filtered.length === 0 ? (
+              <div className="p-4"><EmptyState compact title="No hay obligaciones fiscales con estos filtros" /></div>
+            ) : (
+              <ul className="m-0 max-h-[70vh] list-none overflow-y-auto p-0">
+                {filtered.map(o => (
+                  <MasterItem key={o.id} selected={current?.id === o.id} onSelect={() => setHistoryId(o.id)}>
+                    <ToneCell tone={obligationTone(o, settings, todayKey)} size="sm" />
+                    <span className="grid min-w-0 flex-1 gap-0.5">
+                      <span className="truncate text-sm font-semibold">{o.name}</span>
+                      <span className="truncate text-xs text-muted">{clientName(o.clientId)} · {userName(o.assignedUserId)}</span>
+                    </span>
+                    <span className="font-mono text-xs text-muted">{o.dueDate}</span>
+                  </MasterItem>
+                ))}
+              </ul>
+            )}
+            detail={detail}
+          />
+        )
+      })()}
       </>)}
     </div>
   )
