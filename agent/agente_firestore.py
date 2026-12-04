@@ -386,6 +386,11 @@ class Agent:
         # Mismos valores por defecto que la web (DEFAULT_PARAMS) mientras no llega trackerSettings/params.
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5}
         self.segment: dict | None = None
+        # Tramos de ventana ya cerrados que terminan después de la última entrada de teclado o ratón.
+        # Se retienen hasta saber si fueron trabajo (vuelve la entrada) o inactividad (se llega al
+        # umbral); así un IDLE que empieza en la última entrada nunca se encima con ellos.
+        self.retenidos: list[dict] = []
+        self.ancla = 0  # ningún tramo IDLE empieza antes de este instante (arranque, fin de pausa, IDLE anterior)
         self.paused = False
         self.online = True
         self.current = {"app": "", "title": "", "url": "", "idle": False}
@@ -414,11 +419,39 @@ class Agent:
     def close_segment(self, end_ms: int) -> None:
         seg = self.segment
         self.segment = None
-        if not seg or seg.get("excluded"):
+        if not seg:
             return
+        if seg["kind"] == "IDLE":
+            self.ancla = max(self.ancla, end_ms)
+        if seg.get("excluded") or end_ms - seg["start"] < 1000:
+            return
+        cerrado = {**seg, "end": end_ms}
+        if seg["kind"] == "IDLE":
+            self._emitir(cerrado)
+        else:
+            self.retenidos.append(cerrado)
+
+    def liberar(self, hasta_ms: int | None = None) -> None:
+        """Encola los tramos retenidos que terminan a más tardar en hasta_ms (todos si es None)."""
+        quedan = []
+        for seg in self.retenidos:
+            if hasta_ms is None or seg["end"] <= hasta_ms:
+                self._emitir(seg)
+            else:
+                quedan.append(seg)
+        self.retenidos = quedan
+
+    def recortar_retenidos(self, inicio_idle: int) -> None:
+        """La inactividad empezó en inicio_idle: lo retenido después de ese instante no fue trabajo."""
+        for seg in self.retenidos:
+            fin = min(seg["end"], inicio_idle)
+            if fin - seg["start"] >= 1000:
+                self._emitir({**seg, "end": fin})
+        self.retenidos = []
+
+    def _emitir(self, seg: dict) -> None:
+        end_ms = seg["end"]
         dur = (end_ms - seg["start"]) // 1000
-        if dur < 1:
-            return
         event_id = f"{self.cfg['deviceId']}_{seg['start']}"
         self.q.put(
             event_id,
@@ -445,22 +478,29 @@ class Agent:
         paused = getattr(self, "tray_pause", False) or PAUSE_FILE.exists()
         if paused != self.paused:
             print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
+            if not paused:
+                self.ancla = max(self.ancla, now)  # la pausa no cuenta como inactividad
         self.paused = paused
         if paused:
             self.close_segment(now)
+            self.liberar()
             return
 
         idle_s = segundos_inactivo()
+        ultima_entrada = now - int(idle_s * 1000)
         inactivo = idle_s >= umbral_inactividad(self.params)
         ventana = None if inactivo else ventana_activa()
         if ventana is None:  # sin teclado ni ratón, o sesión bloqueada / sin ventana al frente
-            start = now - int(idle_s * 1000)
+            # La inactividad empezó con la última entrada (no antes del arranque, de la pausa ni del IDLE anterior).
+            start = max(ultima_entrada, self.ancla)
             if not self.segment or self.segment["kind"] != "IDLE":
                 self.close_segment(start)
+                self.recortar_retenidos(start)
                 self.segment = {"kind": "IDLE", "app": "", "title": "", "url": "", "start": start, "excluded": False}
             self.current = {**self.current, "idle": True}
             return
 
+        self.liberar(ultima_entrada)  # hubo entrada después de estos tramos: fueron trabajo
         app, title = ventana
         url = url_actual if app.lower() in BROWSERS else ""
         kind = "SERVER" if app.lower() in SERVER_APPS else "WINDOW"
@@ -518,6 +558,7 @@ class Agent:
             pass
 
     def run(self) -> None:
+        self.ancla = int(time.time() * 1000)
         self.load_params()
         last_flush = last_beat = last_params = 0.0
         print(f"Agente activo para {self.user.get('name')} en {socket.gethostname()}. Ctrl+C para salir.")
@@ -539,6 +580,7 @@ class Agent:
             pass
         finally:
             self.close_segment(int(time.time() * 1000))
+            self.liberar()
             self.flush()
             self.paused = True
             self.heartbeat()
