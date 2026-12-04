@@ -2,26 +2,50 @@ import { Link, NavLink, useLocation } from 'react-router-dom'
 import type { Role } from '../models'
 import { HOME_ITEM, sectionsFor, type NavItem } from './navigationConfig'
 
+const FIRM = 'Téllez Ponce & Asociados'
+const asset = (file: string) => `${import.meta.env.BASE_URL}${file}`
+
+/**
+ * Marca del despacho. Sobre fondo tinta se muestra el logo dorado sin fondo;
+ * sobre fondo claro, el emblema dentro de un sello tinta (el dorado no contrasta con el papel).
+ */
 export function WorkspaceBrand({ to, onNavigate, tone = 'dark', compact = false }: {
   to?: string
   onNavigate?: () => void
   tone?: 'dark' | 'light'
-  /** Solo el monograma (menú contraído). */
+  /** Solo el emblema (menú contraído). */
   compact?: boolean
 }) {
-  const cls = 'inline-flex min-h-11 shrink-0 items-center gap-2.5 text-inherit no-underline'
-  const content = (
-    <>
-      <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-lg bg-brass font-display text-lg font-semibold text-ink">S</span>
-      <span className={compact ? 'sr-only' : 'grid leading-tight'}>
-        <span className={`font-display text-[1.2rem] font-semibold ${tone === 'dark' ? 'text-white' : 'text-ink'}`}>Siscount</span>
-        <span className={`text-[0.66rem] font-medium tracking-[0.12em] uppercase ${tone === 'dark' ? 'text-nav-label' : 'text-muted'}`}>Despacho contable</span>
+  const label = to ? `${FIRM} · Siscount, ir al inicio` : `${FIRM} · Siscount`
+  let content
+  if (tone === 'dark' && !compact) {
+    content = (
+      <span className="grid w-full justify-items-center gap-2">
+        <img src={asset('logo-despacho.png')} alt="" width={176} height={129} className="h-auto w-[176px] max-w-full" />
+        <span aria-hidden="true" className="flex w-full items-center gap-2 text-[0.62rem] font-semibold tracking-[0.14em] text-nav-label uppercase">
+          <span className="h-px flex-1 bg-white/12" />Siscount<span className="h-px flex-1 bg-white/12" />
+        </span>
       </span>
-    </>
-  )
+    )
+  } else if (tone === 'dark') {
+    content = <img src={asset('logo-despacho-emblema.png')} alt="" width={44} height={44} className="size-11" />
+  } else {
+    content = (
+      <>
+        <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-lg bg-ink">
+          <img src={asset('logo-despacho-emblema.png')} alt="" width={32} height={32} className="size-8" />
+        </span>
+        <span aria-hidden="true" className={compact ? 'hidden' : 'grid leading-tight'}>
+          <span className="font-display text-[1.02rem] font-semibold text-ink">Téllez Ponce</span>
+          <span className="text-[0.62rem] font-medium tracking-[0.12em] text-muted uppercase">& Asociados · Siscount</span>
+        </span>
+      </>
+    )
+  }
+  const cls = `inline-flex min-h-11 shrink-0 items-center gap-2.5 rounded-lg text-inherit no-underline ${tone === 'dark' && !compact ? 'w-full' : ''}`
   return to
-    ? <Link to={to} onClick={onNavigate} className={cls}>{content}</Link>
-    : <span className={cls}>{content}</span>
+    ? <Link to={to} onClick={onNavigate} aria-label={label} title={compact ? FIRM : undefined} className={cls}>{content}</Link>
+    : <span role="img" aria-label={label} className={cls}>{content}</span>
 }
 
 export function AppNavigation({ base, role, onNavigate, collapsed = false }: {
