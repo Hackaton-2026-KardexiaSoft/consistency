@@ -1531,7 +1531,8 @@ class Agent:
             self.s.commit(
                 [
                     (
-                        f"devices/{self.cfg['deviceId']}",
+                        # Un documento por usuario y equipo: las reglas solo dejan escribir el propio y un cambio de cuenta no pisa el del anterior.
+                        f"devices/{self.s.uid}_{self.cfg['deviceId']}",
                         {
                             "userId": self.s.uid,
                             "userName": self.user.get("name", self.cfg.get("email", "")),

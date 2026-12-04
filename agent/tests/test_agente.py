@@ -810,11 +810,22 @@ def test_heartbeat_con_los_campos_de_devices(agente, monkeypatch):
     agente.cfg["consentAt"] = T0
     agente.heartbeat()
     path, d = agente.s.enviados[-1]
-    assert path == f"devices/{DEVICE}"
+    assert path == f"devices/{agente.s.uid}_{DEVICE}"
     assert set(d) == CAMPOS_DEVICE
     assert d["status"] == "CAPTURING" and d["currentApp"] == "brave.exe" and d["currentUrl"] == "https://sat.gob.mx/aplicacion"
     assert d["idle"] is False and d["userName"] == "Ana" and d["consentAt"] == T0
     assert isinstance(d["lastSync"], int) and isinstance(d["queued"], int)
+
+
+def test_heartbeat_con_otra_cuenta_en_el_mismo_equipo_usa_su_propio_documento(agente, monkeypatch):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(10 * SEG)
+    agente.heartbeat()
+    assert agente.s.enviados[-1][0] == f"devices/u1_{DEVICE}"
+    agente.s.uid = "u2"  # otra cuenta inició sesión en esta PC
+    agente.heartbeat()
+    path, d = agente.s.enviados[-1]
+    assert path == f"devices/u2_{DEVICE}" and d["userId"] == "u2"
 
 
 def test_commit_rest_con_integervalue_y_nombre_del_documento(monkeypatch, config_tmp):
