@@ -7,6 +7,7 @@ import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './cos
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
 import { fmtHM, weekKeyOf } from './dates'
 import { isExpiredEvent, retentionCutoff, retentionDue } from './retention'
+import { isSafeEvidence } from './evidence'
 
 const client = (id: string, extra: Partial<Client> = {}): Client => ({
   id,
@@ -262,5 +263,21 @@ describe('retención de eventos crudos (RNF-10)', () => {
     expect(retentionDue(undefined, '2026-12-03')).toBe(true)
     expect(retentionDue('2026-12-02', '2026-12-03')).toBe(true)
     expect(retentionDue('2026-12-03', '2026-12-03')).toBe(false)
+  })
+})
+
+describe('evidencia segura (RF-INA-02, XSS)', () => {
+  it('acepta JPEG y PDF en base64', () => {
+    expect(isSafeEvidence({ mime: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==' })).toBe(true)
+    expect(isSafeEvidence({ mime: 'application/pdf', dataUrl: 'data:application/pdf;base64,JVBERi0xLjQ=' })).toBe(true)
+  })
+
+  it('rechaza javascript:, HTML y tipos que no coinciden', () => {
+    expect(isSafeEvidence({ mime: 'application/pdf', dataUrl: 'javascript:alert(1)' })).toBe(false)
+    expect(isSafeEvidence({ mime: 'image/jpeg', dataUrl: 'data:text/html;base64,PHNjcmlwdD4=' })).toBe(false)
+    expect(isSafeEvidence({ mime: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AAAA"><script>' })).toBe(false)
+    expect(isSafeEvidence({ mime: 'image/png', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' })).toBe(false)
+    expect(isSafeEvidence({ mime: 'image/jpeg', dataUrl: 'data:application/pdf;base64,JVBERi0xLjQ=' })).toBe(false)
+    expect(isSafeEvidence(null)).toBe(false)
   })
 })

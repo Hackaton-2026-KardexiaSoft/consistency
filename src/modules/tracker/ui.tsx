@@ -3,6 +3,7 @@ import { clientsService } from '../clients/clientsService'
 import type { Client } from '../../models'
 import type { BlockStatus, DetectionLevel, ProcessKey } from './types'
 import { BLOCK_STATUS_LABEL, DETECTION_LABEL, PROCESS_KEYS, PROCESS_LABEL } from './types'
+import { isSafeEvidence } from './engine/evidence'
 import './tracker.css'
 
 export function useClients(): { clients: Client[]; byId: Map<string, Client> } {
@@ -131,7 +132,7 @@ export async function fileToEvidence(file: File): Promise<{ name: string; mime: 
     })
   if (file.type === 'application/pdf') {
     if (file.size > 700 * 1024) throw new Error('El PDF debe pesar menos de 700 KB en esta versión. Toma una foto del acuse.')
-    return { name: file.name, mime: file.type, dataUrl: await readAsDataUrl(file), uploadedAt: Date.now() }
+    return { name: file.name.slice(0, 200), mime: file.type, dataUrl: await readAsDataUrl(file), uploadedAt: Date.now() }
   }
   if (!file.type.startsWith('image/')) throw new Error('Solo se aceptan imágenes (JPG, PNG, HEIC) o PDF.')
   const src = await readAsDataUrl(file)
@@ -152,12 +153,13 @@ export async function fileToEvidence(file: File): Promise<{ name: string; mime: 
     quality -= 0.15
     dataUrl = canvas.toDataURL('image/jpeg', quality)
   }
-  return { name: file.name.replace(/\.[^.]+$/, '') + '.jpg', mime: 'image/jpeg', dataUrl, uploadedAt: Date.now() }
+  return { name: file.name.replace(/\.[^.]+$/, '').slice(0, 196) + '.jpg', mime: 'image/jpeg', dataUrl, uploadedAt: Date.now() }
 }
 
 export function EvidenceView({ evidence }: { evidence: { name: string; mime: string; dataUrl: string } | null }) {
   if (!evidence) return <span className="muted">Sin evidencia</span>
-  if (evidence.mime.startsWith('image/'))
+  if (!isSafeEvidence(evidence)) return <span className="muted">Evidencia no válida</span>
+  if (evidence.mime === 'image/jpeg')
     return (
       <a href={evidence.dataUrl} target="_blank" rel="noreferrer" title={evidence.name}>
         <img src={evidence.dataUrl} alt={evidence.name} className="tt-evidence-thumb" />
