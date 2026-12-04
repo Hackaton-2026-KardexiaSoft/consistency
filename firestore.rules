@@ -695,14 +695,23 @@ service cloud.firestore {
         || (isMine(resource.data) && resource.data.status != 'APPROVED' && weekOpen(request.auth.uid, resource.data.weekKey));
     }
 
+    function evidenceOk(d) {
+      return d.evidence == null || (d.evidence.dataUrl is string && d.evidence.dataUrl.size() <= 1000000);
+    }
+
     // Inactividad con motivo y evidencia: solo la ven el colaborador, su coordinador y la administradora (RF-INA-03).
+    // Al editar, el periodo guardado también debe ser suyo y de una semana abierta.
     match /idlePeriods/{periodId} {
       allow read: if reviewer() || isMine(resource.data);
-      allow create, update: if reviewer()
+      allow create: if reviewer()
         || (isMine(request.resource.data)
           && weekOpen(request.auth.uid, request.resource.data.weekKey)
-          && (request.resource.data.evidence == null
-            || (request.resource.data.evidence.dataUrl is string && request.resource.data.evidence.dataUrl.size() <= 1000000)));
+          && evidenceOk(request.resource.data));
+      allow update: if reviewer()
+        || (isMine(resource.data) && isMine(request.resource.data)
+          && weekOpen(request.auth.uid, resource.data.weekKey)
+          && weekOpen(request.auth.uid, request.resource.data.weekKey)
+          && evidenceOk(request.resource.data));
       allow delete: if isAdminRole();
     }
 
