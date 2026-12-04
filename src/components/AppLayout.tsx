@@ -226,18 +226,18 @@ export default function AppLayout() {
         Saltar al contenido
       </a>
       <aside aria-label="Menú lateral" className={`sticky top-0 hidden h-dvh shrink-0 flex-col overflow-y-auto bg-ink text-white transition-[width] duration-200 lg:flex print:hidden ${collapsed ? 'w-[76px]' : 'w-[256px]'}`}>
-        <div className={`flex items-center pt-5 pb-6 ${collapsed ? 'flex-col gap-3 px-2.5' : 'justify-between gap-2 px-5'}`}>
-          <WorkspaceBrand to={base} compact={collapsed} />
+        <div className={`relative flex flex-col items-center pb-6 ${collapsed ? 'gap-3 px-2.5 pt-4' : 'px-6 pt-10'}`}>
           <button
             type="button"
             onClick={toggleCollapsed}
             aria-label={collapsed ? 'Expandir menú' : 'Contraer menú'}
             aria-expanded={!collapsed}
             title={collapsed ? 'Expandir menú' : 'Contraer menú'}
-            className="inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-nav-text hover:bg-white/10 hover:text-white"
+            className={`inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg border-0 bg-transparent text-nav-text hover:bg-white/10 hover:text-white ${collapsed ? 'order-last' : 'absolute top-2 right-2'}`}
           >
             {collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
           </button>
+          <WorkspaceBrand to={base} compact={collapsed} />
         </div>
         <AppNavigation base={base} role={profile.role} collapsed={collapsed} />
         {sidebarFooter(collapsed)}
@@ -317,8 +317,8 @@ export default function AppLayout() {
         className="inset-y-0 right-auto left-0 m-0 h-dvh max-h-none w-[min(20rem,calc(100%-1rem))] max-w-none border-0 bg-ink p-0 text-white backdrop:bg-ink/55"
       >
         <div className="flex min-h-full flex-col">
-          <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-5">
-            <WorkspaceBrand to={base} onNavigate={() => menu.current?.close()} />
+          <div className="flex items-start justify-between gap-2 px-5 pt-4 pb-5">
+            <span className="w-[200px]"><WorkspaceBrand to={base} onNavigate={() => menu.current?.close()} /></span>
             <button type="button" autoFocus aria-label="Cerrar menú" className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border-0 bg-white/10 text-white hover:bg-white/18" onClick={() => menu.current?.close()}>
               <X size={20} aria-hidden="true" />
             </button>
