@@ -1,77 +1,86 @@
-import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useEffect, useRef } from 'react'
+import { useRegisterSW } from 'virtual:pwa-register/react'
+import { RefreshCw, WifiOff, X } from 'lucide-react'
 
-const checkInterval = 30_000
+const checkInterval = 60_000
 const idleTime = 15_000
 const editable = 'input, select, textarea, [contenteditable]:not([contenteditable="false"])'
 
+/**
+ * Registra el service worker de la PWA y aplica las versiones nuevas sin
+ * interrumpir: si la persona está inactiva y no edita nada, actualiza solo;
+ * si no, muestra un aviso para que guarde antes de actualizar.
+ */
 export function VersionUpdate() {
-  const { pathname } = useLocation()
-  const [available, setAvailable] = useState(false)
+  const interaction = useRef({ last: 0, edited: false })
+
+  const { needRefresh: [needRefresh], offlineReady: [offlineReady, setOfflineReady], updateServiceWorker } = useRegisterSW({
+    onRegisteredSW(_url, registration) {
+      if (!registration) return
+      // Busca versiones nuevas cada minuto y al volver a la pestaña.
+      const check = () => { if (!document.hidden && navigator.onLine) void registration.update() }
+      window.setInterval(check, checkInterval)
+      document.addEventListener('visibilitychange', check)
+      window.addEventListener('focus', check)
+    },
+  })
 
   useEffect(() => {
-    if (!__SISCOUNT_BUILD_ID__) return
-
-    const request = new AbortController()
-    let checking = false
-    let lastInteraction = Date.now()
-    let edited = false
-
-    const recordInteraction = () => { lastInteraction = Date.now() }
+    interaction.current.last = Date.now()
+    const recordInteraction = () => { interaction.current.last = Date.now() }
     const recordEdit = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest(editable)) edited = true
+      if (event.target instanceof Element && event.target.closest(editable)) interaction.current.edited = true
     }
-
-    const check = async () => {
-      if (document.hidden || checking) return
-      checking = true
-      try {
-        const response = await fetch(`${import.meta.env.BASE_URL}version.json`, {
-          cache: 'no-store', signal: request.signal,
-        })
-        if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return
-        const { id } = await response.json()
-        if (request.signal.aborted || typeof id !== 'string' || !id || id === __SISCOUNT_BUILD_ID__) return
-
-        const inUse = edited || document.activeElement?.matches(editable) || document.querySelector('dialog[open]')
-        if (!document.hidden && !inUse && Date.now() - lastInteraction >= idleTime) {
-          window.location.reload()
-        } else {
-          setAvailable(true)
-        }
-      } catch {
-        // Una desconexión temporal no interrumpe la sesión. Se vuelve a comprobar más tarde.
-      } finally {
-        checking = false
-      }
-    }
-
     document.addEventListener('input', recordEdit, true)
     document.addEventListener('change', recordEdit, true)
     document.addEventListener('pointerdown', recordInteraction, true)
     document.addEventListener('keydown', recordInteraction, true)
-    document.addEventListener('visibilitychange', check)
-    window.addEventListener('focus', check)
-    const interval = window.setInterval(check, checkInterval)
-    void check()
-
     return () => {
-      request.abort()
-      window.clearInterval(interval)
       document.removeEventListener('input', recordEdit, true)
       document.removeEventListener('change', recordEdit, true)
       document.removeEventListener('pointerdown', recordInteraction, true)
       document.removeEventListener('keydown', recordInteraction, true)
-      document.removeEventListener('visibilitychange', check)
-      window.removeEventListener('focus', check)
     }
-  }, [pathname])
+  }, [])
 
-  if (!available) return null
-  return (
-    <aside className="no-print fixed right-4 bottom-4 left-4 z-40 ml-auto flex max-w-sm flex-wrap items-center gap-3 rounded-xl border border-solid border-border bg-surface p-4 shadow-lg">
-      <p role="status" className="m-0 flex-1 text-sm">Hay una versión nueva de Siscount. Guarda tus cambios antes de actualizar.</p>
-      <button type="button" className="btn btn-sm" onClick={() => window.location.reload()}>Actualizar</button>
-    </aside>
-  )
+  // Versión nueva lista: se aplica sola en cuanto es seguro hacerlo.
+  useEffect(() => {
+    if (!needRefresh) return
+    const tryApply = () => {
+      const { last, edited } = interaction.current
+      const inUse = edited || document.activeElement?.matches(editable) || document.querySelector('dialog[open]')
+      if (!document.hidden && !inUse && Date.now() - last >= idleTime) void updateServiceWorker(true)
+    }
+    tryApply()
+    const timer = window.setInterval(tryApply, 5_000)
+    return () => window.clearInterval(timer)
+  }, [needRefresh, updateServiceWorker])
+
+  useEffect(() => {
+    if (!offlineReady) return
+    const timer = window.setTimeout(() => setOfflineReady(false), 6_000)
+    return () => window.clearTimeout(timer)
+  }, [offlineReady, setOfflineReady])
+
+  if (needRefresh) {
+    return (
+      <aside aria-label="Actualización disponible" className="no-print fixed right-4 bottom-4 left-4 z-50 ml-auto flex max-w-sm flex-wrap items-center gap-3 rounded-xl border border-solid border-border bg-surface p-4 shadow-[0_16px_40px_rgba(20,28,46,0.18)]">
+        <RefreshCw size={18} aria-hidden="true" className="shrink-0 text-action" />
+        <p role="status" className="m-0 flex-1 text-sm">Hay una versión nueva de Siscount. Guarda tus cambios antes de actualizar.</p>
+        <button type="button" className="btn btn-sm" onClick={() => void updateServiceWorker(true)}>Actualizar</button>
+      </aside>
+    )
+  }
+
+  if (offlineReady) {
+    return (
+      <aside aria-label="Uso sin conexión" className="no-print fixed right-4 bottom-4 left-4 z-50 ml-auto flex max-w-sm items-center gap-3 rounded-xl bg-ink p-4 text-white shadow-[0_16px_40px_rgba(20,28,46,0.25)]">
+        <WifiOff size={18} aria-hidden="true" className="shrink-0 text-brass" />
+        <p role="status" className="m-0 flex-1 text-sm">Siscount ya puede abrirse sin conexión.</p>
+        <button type="button" aria-label="Cerrar aviso" className="inline-grid size-8 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-nav-text hover:bg-white/10" onClick={() => setOfflineReady(false)}><X size={15} aria-hidden="true" /></button>
+      </aside>
+    )
+  }
+
+  return null
 }

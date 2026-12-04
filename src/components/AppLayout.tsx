@@ -1,6 +1,6 @@
 
 import { useEffect, useRef, useState } from 'react'
-import { Bell, ChevronRight, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, TriangleAlert, X } from 'lucide-react'
+import { Bell, ChevronRight, Download, LogOut, Menu, PanelLeftClose, PanelLeftOpen, Plus, TriangleAlert, X } from 'lucide-react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { where, getFirestore, doc, getDoc } from 'firebase/firestore'
 import { useAuth, homeRouteForRole } from '../hooks/useAuth'
@@ -14,6 +14,7 @@ import PanelUser from '../modules/panel_user/PanelUser'
 import { AppNavigation, WorkspaceBrand } from './AppNavigation'
 import { Avatar } from './ui'
 import { GlobalSearch } from './GlobalSearch'
+import { useInstallPrompt } from '../hooks/useInstallPrompt'
 import { routeMeta } from './navigationConfig'
 
 const ROLE_LABEL: Record<Role, string> = {
@@ -52,6 +53,7 @@ export default function AppLayout() {
   }, [])
 
   const [notifications, setNotifications] = useState<AppNotification[]>([])
+  const { canInstall, install } = useInstallPrompt()
   const unread = notifications.filter((n) => !n.read).length
   const [panelOpen, setPanelOpen] = useState(false)
   const [mustChangePassword, setMustChangePassword] = useState(false)
@@ -174,6 +176,18 @@ export default function AppLayout() {
   const sidebarFooter = (compact: boolean, onNavigate?: () => void) => (
     <div className={`mt-auto grid gap-3 border-0 border-t border-solid border-white/10 ${compact ? 'px-2.5 py-4' : 'px-4 py-4'}`}>
       <QuickTimer compact={compact} />
+      {canInstall && (
+        <button
+          type="button"
+          onClick={() => void install()}
+          title="Instalar Siscount como aplicación"
+          aria-label={compact ? 'Instalar Siscount como aplicación' : undefined}
+          className={`inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-solid border-white/15 bg-transparent font-semibold text-nav-text hover:border-brass hover:text-white ${compact ? 'size-10 p-0' : 'w-full px-3 text-sm'}`}
+        >
+          <Download size={15} aria-hidden="true" className="text-brass" />
+          {!compact && 'Instalar app'}
+        </button>
+      )}
       <div className={`flex items-center ${compact ? 'flex-col gap-2' : 'gap-2'}`}>
         <Link
           to={`${base}/panel-user`}
