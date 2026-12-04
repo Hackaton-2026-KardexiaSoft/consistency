@@ -569,6 +569,11 @@ test('Costos, reglas, órdenes y parámetros', async (t) => {
     await assertFails(deleteDoc(doc(db, 'workOrders', 'o-adhoc')))
     await assertSucceeds(deleteDoc(doc(as('admin'), 'workOrders', 'o-adhoc')))
   })
+  await t.test('generar lee las órdenes que ya existen en el mes, por periodo (RN-09)', async () => {
+    const periods = where('period', 'in', ['2026-12', '2026-12-Q1', '2026-12-Q2'])
+    await assertSucceeds(getDocs(query(collection(as('admin'), 'workOrders'), periods)))
+    await assertSucceeds(getDocs(query(collection(as('sup1'), 'workOrders'), periods)))
+  })
   await t.test('los parámetros los cambia solo la administradora', async () => {
     await assertSucceeds(getDoc(doc(as('op1'), 'trackerSettings', 'params')))
     await assertFails(updateDoc(doc(as('op1'), 'trackerSettings', 'params'), { idleThresholdMin: 10 }))

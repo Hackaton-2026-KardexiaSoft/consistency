@@ -1,6 +1,6 @@
 // CU-08 Planear y asignar órdenes + CU-09 Generar órdenes del periodo (RF-PLA-01 a 08, HU-30, HU-31).
 import React, { useMemo, useState } from 'react'
-import { doc } from 'firebase/firestore'
+import { collection, doc, getDocsFromServer, query } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import { useAuth } from '../../../hooks/useAuth'
 import { useUsers } from '../../users/useUsers'
@@ -64,9 +64,13 @@ export default function PlanningPage() {
     }
   }
 
+  // Las órdenes que ya existen se leen del servidor, no de la lista en pantalla (que puede no haber cargado):
+  // solo se crean las que faltan y nunca se reemplaza una orden con su asignación, estado u horas (RN-09).
   const generate = () =>
     wrap(async () => {
-      const existing = new Set(ordersQ.items.map((o) => o.id))
+      const periods = [month, `${month}-Q1`, `${month}-Q2`]
+      const snap = await getDocsFromServer(query(collection(db, COL.orders), where('period', 'in', periods)))
+      const existing = new Set(snap.docs.map((d) => d.id))
       const fresh = generateOrders(clients, month, users).filter((o) => !existing.has(o.id))
       await commitInChunks(
         fresh.map((o) => (b) => {
@@ -99,6 +103,8 @@ export default function PlanningPage() {
       await ordersService.update(o.id, { standardHours: hours, updatedAt: Date.now() })
     })
 
+  // Generar espera a las órdenes, los clientes y el equipo: sin ellos no se sabe qué falta ni a quién asignar (RN-11).
+  const loadingData = ordersQ.loading || !clients.length || !users.length
   const overdue = monthOrders.filter((o) => o.status !== 'DONE' && o.dueDate < today)
   const red = monthOrders.filter((o) => o.status !== 'DONE' && o.dueDate >= today && orderSemaphore(o.dueDate, today) === 'red')
   const unassigned = monthOrders.filter((o) => !o.assignedUserId)
@@ -148,7 +154,12 @@ export default function PlanningPage() {
             <button className="btn btn-ghost btn-sm" onClick={() => setAdHoc(true)}>
               + Orden ad hoc
             </button>
-            <button className="btn btn-sm" disabled={busy} onClick={generate}>
+            <button
+              className="btn btn-sm"
+              disabled={busy || loadingData}
+              title={loadingData ? 'Espera a que carguen las órdenes, los clientes y el equipo.' : undefined}
+              onClick={generate}
+            >
               Generar órdenes de {fmtMonth(month)}
             </button>
           </div>
