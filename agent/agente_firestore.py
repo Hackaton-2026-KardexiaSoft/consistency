@@ -43,6 +43,7 @@ import json
 import math
 import os
 import platform
+import re
 import socket
 import sqlite3
 import subprocess
@@ -615,7 +616,7 @@ MAX_CUERPO = 16 * 1024  # la extensión manda {"url": ...}; nada legítimo pesa 
 
 
 def limpiar_url(valor: str) -> str:
-    """Sitio y ruta, sin usuario, query ni fragmento: pueden traer tokens o datos de clientes.
+    """Sitio y ruta, sin usuario, query, fragmento ni ;parámetros: pueden traer tokens o datos de clientes.
 
     La extensión ya los quita; se repite aquí por si llega una versión vieja o un cliente
     distinto, porque el contrato con la web es que trackerEvents.url nunca los lleve.
@@ -626,7 +627,8 @@ def limpiar_url(valor: str) -> str:
         return ""
     if u.scheme in ("http", "https") and u.netloc:
         sitio = u.netloc.rsplit("@", 1)[-1].lower()
-        return f"{u.scheme}://{sitio}{u.path or '/'}"[:1000]
+        ruta = re.sub(r";[^/]*", "", u.path)  # parámetros de ruta: ;jsessionid=… es un token de sesión
+        return f"{u.scheme}://{sitio}{ruta or '/'}"[:1000]
     return f"{u.scheme}:" if u.scheme else ""
 
 

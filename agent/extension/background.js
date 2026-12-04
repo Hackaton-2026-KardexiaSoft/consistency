@@ -8,8 +8,8 @@ function reportar(url) {
 function sinParametros(texto) {
   try {
     const u = new URL(texto);
-    // Sin query ni fragmento: pueden traer tokens o datos de clientes
-    return u.protocol.startsWith("http") ? u.origin + u.pathname : u.protocol;
+    // Sin query, fragmento ni parámetros de ruta (;jsessionid=…): pueden traer tokens o datos de clientes
+    return u.protocol.startsWith("http") ? u.origin + u.pathname.replace(/;[^/]*/g, "") : u.protocol;
   } catch {
     return "";
   }

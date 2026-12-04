@@ -967,6 +967,8 @@ def test_receptor_rechaza_sin_cortar_la_conexion(monkeypatch):
     ("https://sat.gob.mx", "https://sat.gob.mx/"),
     ("https://Usuario:Clave@Portal.SAT.gob.mx:8443/a/b?token=1#f", "https://portal.sat.gob.mx:8443/a/b"),
     ("http://127.0.0.1:3000/app?x=1", "http://127.0.0.1:3000/app"),
+    ("https://portal.ejemplo.gob.mx/app/inicio.do;jsessionid=0000AbCd:1a2b?x=1#y", "https://portal.ejemplo.gob.mx/app/inicio.do"),
+    ("https://a.mx/uno;v=2/dos;sid=9/tres", "https://a.mx/uno/dos/tres"),
     ("chrome://settings/", "chrome:"),
     ("file:///C:/Clientes/ACME/balanza.xlsx", "file:"),
     ("", ""),
