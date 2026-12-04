@@ -89,7 +89,7 @@ El agente para Windows está en `agent/` (detalle en `agent/README.md`). Escribe
 En la PC de cada colaborador:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .gent\instalar.ps1
+powershell -ExecutionPolicy Bypass -File .\agent\instalar.ps1
 ```
 
 Para las URLs y títulos de pestaña, carga la extensión en `brave://extensions` → *Modo de desarrollador* → *Cargar descomprimida* → carpeta `agent\extension`. Si ya estaba cargada, pulsa ↻ en su tarjeta para pasar a la versión 1.2.
