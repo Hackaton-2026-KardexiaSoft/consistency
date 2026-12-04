@@ -25,3 +25,59 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  desplegar:
+    name: Publicar en Render
+    needs: compilar
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency:
+      group: render-siscount-main
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION_URL: https://siscount-frontend.onrender.com/version.json
+    steps:
+      - name: Publicar el commit validado
+        id: publicar
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        shell: bash
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo 'main avanzó. El despliegue corresponde a la ejecución del commit más reciente.'
+            exit 0
+          fi
+          if [[ "$RENDER_DEPLOY_HOOK" != https://api.render.com/deploy/srv-* ]]; then
+            echo '::error::Configura el secreto RENDER_DEPLOY_HOOK con el deploy hook del sitio estático.'
+            exit 1
+          fi
+          live=$(curl --silent --fail --max-time 15 "$VERSION_URL" | jq -r .id) || live=''
+          if [[ "$live" == "$GITHUB_SHA" ]]; then
+            echo 'Este commit ya está publicado.'
+            exit 0
+          fi
+          curl --silent --fail --max-time 30 --output /dev/null --request POST \
+            --url "$RENDER_DEPLOY_HOOK" --url-query "ref=$GITHUB_SHA" || {
+              echo '::error::Render rechazó la solicitud de despliegue.'
+              exit 1
+            }
+          echo 'solicitado=true' >> "$GITHUB_OUTPUT"
+
+      - name: Confirmar la versión pública
+        if: steps.publicar.outputs.solicitado == 'true'
+        shell: bash
+        run: |
+          for intento in {1..40}; do
+            live=$(curl --silent --fail --max-time 10 -H 'Cache-Control: no-cache' \
+              "$VERSION_URL?commit=$GITHUB_SHA" | jq -r .id) || live=''
+            if [[ "$live" == "$GITHUB_SHA" ]]; then
+              echo "Render está sirviendo $GITHUB_SHA."
+              exit 0
+            fi
+            sleep 12
+          done
+          echo '::error::Render todavía no sirve el commit esperado. Revisa los logs del sitio.'
+          exit 1
