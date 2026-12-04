@@ -87,6 +87,12 @@ HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
 PARAMS_SECONDS = 600  # relee exclusiones, umbral y si el usuario sigue activo (RF-ADM-05: < 15 min)
 DIAS_APARTADOS = 7  # filas apartadas de la cola (otra cuenta, ilegibles, rechazadas): se borran a los 7 días
 MAX_ENVIOS_AISLAR = 40  # tope de envíos por vuelta para encontrar las filas que Firestore rechaza
+# Límites de las reglas de Firestore, en unidades UTF-16 como las cuentan ellas (TT-11).
+MAX_APP = 300
+MAX_TITULO = 2000
+MAX_URL = 2000
+MAX_RUTA = 1000  # las reglas no la limitan; se acota igual
+MAX_NOMBRE = 200  # devices.userName
 PUERTO_EXTENSION = 8765  # la extensión del navegador manda aquí la URL de la pestaña activa
 MAX_SEGMENT_SECONDS = 300  # ningún evento dura más de 5 min, de ningún tipo, para que llegue pronto (RNF-02)
 MAX_SEGMENT_MS = MAX_SEGMENT_SECONDS * 1000
@@ -814,6 +820,21 @@ def titulo_menciona_dominio(titulo: str, dominios: list) -> bool:
     return False
 
 
+def recortar_utf16(texto: str, maximo: int) -> str:
+    """Corta a `maximo` unidades UTF-16, como cuentan las reglas de Firestore, sin partir un carácter (TT-11).
+
+    len() de Python cuenta caracteres: un emoji o un carácter fuera del plano básico vale 1 aquí y 2 en las reglas.
+    """
+    if len(texto) * 2 <= maximo:
+        return texto
+    unidades = 0
+    for i, c in enumerate(texto):
+        unidades += 2 if ord(c) > 0xFFFF else 1
+        if unidades > maximo:
+            return texto[:i]
+    return texto
+
+
 def limpiar_url(valor: str) -> str:
     """Sitio y ruta, sin usuario, query, fragmento ni ;parámetros: pueden traer tokens o datos de clientes.
 
@@ -1367,10 +1388,10 @@ class Agent:
                     "userId": seg.get("uid") or self.s.uid,  # uid: tramo recuperado de otra corrida
                     "deviceId": self.cfg["deviceId"],
                     "deviceName": socket.gethostname(),
-                    "app": seg["app"][:300],
-                    "title": seg["title"][:1000],
-                    "url": (seg["url"] or "")[:1000],
-                    "path": seg.get("path", "")[:1000],
+                    "app": recortar_utf16(seg["app"], MAX_APP),
+                    "title": recortar_utf16(seg["title"], MAX_TITULO),
+                    "url": recortar_utf16(seg["url"] or "", MAX_URL),
+                    "path": recortar_utf16(seg.get("path", ""), MAX_RUTA),
                     "start": ini,
                     "end": fin,
                     "durationSec": int(dur),
@@ -1654,15 +1675,15 @@ class Agent:
                         f"devices/{self.s.uid}_{self.cfg['deviceId']}",
                         {
                             "userId": self.s.uid,
-                            "userName": self.user.get("name", self.cfg.get("email", "")),
+                            "userName": recortar_utf16(str(self.user.get("name") or self.cfg.get("email") or ""), MAX_NOMBRE),
                             "name": socket.gethostname(),
                             "os": f"{platform.system()} {platform.release()}",
                             "agentVersion": VERSION,
                             "lastSync": int(time.time() * 1000),
                             "status": status,
-                            "currentApp": cur["app"][:300],
-                            "currentTitle": cur["title"][:500],
-                            "currentUrl": (cur["url"] or "")[:500],
+                            "currentApp": recortar_utf16(cur["app"], MAX_APP),
+                            "currentTitle": recortar_utf16(cur["title"], 500),
+                            "currentUrl": recortar_utf16(cur["url"] or "", 500),
                             "idle": bool(cur["idle"]),
                             "consentAt": self.cfg.get("consentAt"),
                             "queued": self.q.size(),

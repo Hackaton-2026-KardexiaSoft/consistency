@@ -226,8 +226,8 @@ python agente_firestore.py --configurar --pausar   # igual, pero espera Enter al
 | `deviceId` | string | `equipo-usuario` en minúsculas |
 | `deviceName` | string | nombre del equipo |
 | `app` | string ≤ 300 | proceso al frente; vacío en `IDLE` |
-| `title` | string ≤ 1000 | título de la ventana; vacío en `IDLE` |
-| `url` | string ≤ 1000 | origen + ruta, sin query; vacío si no es navegador o en `IDLE` |
+| `title` | string ≤ 2000 | título de la ventana; vacío en `IDLE` |
+| `url` | string ≤ 2000 | origen + ruta, sin query; vacío si no es navegador o en `IDLE` |
 | `path` | string ≤ 1000 | ruta completa del documento activo si se pudo obtener (Office por COM u otro programa por su línea de comandos; OneDrive sin query); vacío en `IDLE`, `SERVER`, navegadores y apps sin documento |
 | `start`, `end` | int (ms) | `end ≥ start`, `end − start ≤ 300 000` |
 | `durationSec` | int | segundos completos del trozo |
@@ -235,6 +235,9 @@ python agente_firestore.py --configurar --pausar   # igual, pero espera Enter al
 | `date` | string | `YYYY-MM-DD`, fecha local del `start` |
 | `source` | string | `AGENT` |
 | `createdAt` | int (ms) | cuándo se encoló |
+
+Los largos se cuentan en unidades UTF-16, como en las reglas: un emoji vale 2. El agente recorta
+sin partir caracteres, así un título largo nunca hace que Firestore rechace el evento.
 
 ### `devices/{uid}_{deviceId}` (heartbeat cada ~15 s)
 

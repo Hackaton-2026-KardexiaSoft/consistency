@@ -796,12 +796,35 @@ def test_formato_del_evento_e_id_deviceid_start(agente, monkeypatch):
         assert type(d[campo]) is int
 
 
+def unidades_utf16(texto: str) -> int:
+    return len(texto.encode("utf-16-le")) // 2
+
+
 def test_campos_largos_se_recortan_a_lo_que_aceptan_las_reglas(agente):
-    agente.segment = {"kind": "WINDOW", "app": "a" * 400, "title": "t" * 1500, "url": "u" * 1500, "start": T0, "excluded": False}
+    agente.segment = {"kind": "WINDOW", "app": "a" * 400, "title": "t" * 2500, "url": "u" * 2500, "start": T0, "excluded": False}
     agente.close_segment(T0 + MIN)
     agente.liberar()
     [(_, d)] = agente.q.take()
-    assert (len(d["app"]), len(d["title"]), len(d["url"])) == (300, 1000, 1000)
+    assert (len(d["app"]), len(d["title"]), len(d["url"])) == (300, 2000, 2000)
+
+
+def test_los_recortes_cuentan_unidades_utf16_como_las_reglas(agente):
+    """TT-11: un emoji vale 2 en las reglas; recortar por caracteres dejaba pasar títulos de más."""
+    agente.segment = {"kind": "WINDOW", "app": "𝔸" * 200, "title": "x" + "😀" * 1500, "url": "https://a.mx/" + "é" * 2500, "start": T0, "excluded": False}
+    agente.close_segment(T0 + MIN)
+    agente.liberar()
+    [(_, d)] = agente.q.take()
+    assert unidades_utf16(d["app"]) == 300 and unidades_utf16(d["url"]) == 2000
+    assert d["title"] == "x" + "😀" * 999 and unidades_utf16(d["title"]) == 1999  # sin partir el último emoji
+    json.dumps(d, ensure_ascii=False).encode("utf-8")  # sin mitades de pares sustitutos
+
+
+@pytest.mark.parametrize(
+    "texto,maximo,esperado",
+    [("abc", 2, "ab"), ("a😀b", 2, "a"), ("a😀b", 3, "a😀"), ("a😀b", 4, "a😀b"), ("", 5, ""), ("ñandú", 5, "ñandú")],
+)
+def test_recortar_utf16(texto, maximo, esperado):
+    assert af.recortar_utf16(texto, maximo) == esperado
 
 
 def test_tramos_de_menos_de_1_s_no_se_envian(agente):
@@ -823,6 +846,14 @@ def test_heartbeat_con_los_campos_de_devices(agente, monkeypatch):
     assert d["status"] == "CAPTURING" and d["currentApp"] == "brave.exe" and d["currentUrl"] == "https://sat.gob.mx/aplicacion"
     assert d["idle"] is False and d["userName"] == "Ana" and d["consentAt"] == T0
     assert isinstance(d["lastSync"], int) and isinstance(d["queued"], int)
+
+
+def test_heartbeat_recorta_el_nombre_a_lo_que_aceptan_las_reglas(agente, monkeypatch):
+    agente.user = {"name": "Ñ" * 150 + "😀" * 40}
+    Escena(agente, monkeypatch).muestrear(10 * SEG)
+    agente.heartbeat()
+    _, d = agente.s.enviados[-1]
+    assert unidades_utf16(d["userName"]) <= 200 and d["userName"].startswith("Ñ" * 150)
 
 
 def test_heartbeat_con_otra_cuenta_en_el_mismo_equipo_usa_su_propio_documento(agente, monkeypatch):
