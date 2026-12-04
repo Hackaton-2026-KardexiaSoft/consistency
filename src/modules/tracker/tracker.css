@@ -72,23 +72,30 @@
 .tt-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
 
 @media (max-width: 900px) {
-  .tt-block-head { grid-template-columns: 24px 1fr 1fr; }
+  /* Fila 1: casilla · hora · minutos; luego cada selector a todo lo ancho; al final las acciones. */
+  .tt-block-head { grid-template-columns: 24px 1fr auto; }
+  .tt-block-head > select, .tt-block-head > .field { grid-column: 1 / -1; }
+  .tt-block-head > .tt-minutes { grid-row: 1; grid-column: 3; }
+  .tt-block-head > .tt-block-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .tt-date { flex-wrap: wrap; min-width: 0; }
+  .tt-date strong { min-width: 0; flex: 1 1 auto; }
+  .tt-date input[type=date].field { flex: 1 1 140px; min-width: 0; max-width: 100%; }
   .tt-idle-grid { grid-template-columns: 1fr; }
 }
 
-/* Avisos de la bandeja (RF-CON-07) */
-.alert-warning { background: #fef3c7; color: #92400e; line-height: 1.5; }
+/* Avisos de la bandeja (RF-CON-07): los colores los pone el tema de Siscount (.alert-warning en styles.css). */
+.module-page .alert-warning { line-height: 1.5; }
 .alert-warning .chip-btn { margin: 0 .1rem; }
 
 /* ===== Clases que el rediseño (Tailwind, Siscount 0.5.0) ya no define y que usan las pantallas del tracker ===== */
-.module-page > h1 { font-family: var(--font-heading); font-size: 1.65rem; font-weight: 600; line-height: 1.2; margin: 0 0 .3rem; color: var(--text); }
+.module-page > h1 { margin: 0 0 .3rem; } /* tamaño, fuente y color: el h1 global de Siscount */
 .module-page h2 { font-size: 1.1rem; font-weight: 600; margin: 0 0 .5rem; }
 .module-page h3 { font-size: .98rem; font-weight: 600; margin: 0 0 .4rem; }
 .module-page ul.tt-list, .module-page .card ul { list-style: disc; padding-left: 1.2rem; }
 .muted { color: var(--muted); }
 .page-subtitle { color: var(--muted); font-size: .88rem; margin: 0 0 1.1rem; }
 .tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
-.tab { padding: .5rem 1rem; border: 1px solid var(--border); background: var(--card); border-radius: 8px; cursor: pointer; font-size: .85rem; color: var(--text); }
+.tab { font-family: inherit; padding: .5rem 1rem; border: 1px solid var(--border); background: var(--card); border-radius: 8px; cursor: pointer; font-size: .85rem; color: var(--text); }
 .tab.active { background: var(--primary); color: #fff; border-color: var(--primary); }
 .empty-state { color: var(--muted); padding: 1.5rem; text-align: center; background: var(--card); border: 1px dashed var(--border); border-radius: 12px; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(20, 28, 46, .45); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 1rem; }
