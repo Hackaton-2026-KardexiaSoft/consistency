@@ -10,7 +10,7 @@ import { can } from '../services/permissions'
 import QuickTimer from '../modules/timeTracker/QuickTimer'
 import { Role } from '../models'
 import PanelUser from '../modules/panel_user/PanelUser'
-import { runDailyRetention } from '../modules/tracker/data'
+import { runAdminMaintenance } from '../modules/tracker/data'
 
 interface NavItem {
   label: string
@@ -197,12 +197,13 @@ export default function AppLayout() {
     mustChangePassword
   ])
 
-  // ===== RETENCIÓN DEL TIME TRACKER (RNF-10) =====
-  // La primera sesión de administración del día borra los eventos crudos de más de 90 días.
+  // ===== MANTENIMIENTO DEL TIME TRACKER =====
+  // La primera sesión de administración del día borra los eventos crudos de más de 90 días (RNF-10)
+  // y saca de clients las igualas que hayan quedado ahí (solo administración, PRIV-05).
   useEffect(() => {
     if (!profile?.active || loadingCheck || mustChangePassword) return
-    void runDailyRetention(profile).catch((err) => {
-      console.warn('No se pudo aplicar la retención de eventos:', err)
+    void runAdminMaintenance(profile).catch((err) => {
+      console.warn('No se pudo aplicar el mantenimiento del tracker:', err)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.id, profile?.role, profile?.active, loadingCheck, mustChangePassword])

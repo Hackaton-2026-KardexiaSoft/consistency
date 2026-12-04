@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   collection,
+  deleteField,
   doc,
   getCountFromServer,
   getDoc,
@@ -22,6 +23,7 @@ import type { AppUser, Client } from '../../models'
 import type {
   AuditEntry,
   ClassificationRule,
+  ClientFee,
   Device,
   IdlePeriod,
   LevelCost,
@@ -48,6 +50,7 @@ export const COL = {
   audit: 'auditLog',
   devices: 'devices',
   settings: 'trackerSettings',
+  fees: 'clientFees',
 } as const
 
 export const eventsService = createFirestoreService<TrackerEvent>(COL.events)
@@ -284,6 +287,81 @@ export function runDailyRetention(actor: AppUser): Promise<void> {
     })
   }
   return dailyRetention
+}
+
+// ===== Igualas (RF-COB-01): solo administración (PRIV-05) =====
+// clients lo leen todos los contadores; la iguala, el paquete, la tarifa de extras y el ajuste anual
+// viven aparte en clientFees/{clientId}, que solo lee y escribe la administradora.
+export const FEE_FIELDS = ['monthlyFee', 'feePackage', 'extraHourlyRate', 'annualAdjustment'] as const
+export type FeeData = Pick<ClientFee, 'monthlyFee' | 'feePackage' | 'extraHourlyRate' | 'annualAdjustment'>
+
+export function useClientFees(enabled: boolean): { fees: Map<string, ClientFee>; error: string } {
+  const q = useLive<ClientFee>(COL.fees, enabled ? [] : null, [enabled])
+  const fees = useMemo(() => new Map(q.items.map((f) => [f.id, f])), [q.items])
+  return { fees, error: q.error }
+}
+
+// El cliente con su iguala, para el margen y la configuración. Sin documento en clientFees se usa lo que
+// tenga el cliente (datos anteriores a esta separación, que migrateClientFees mueve).
+export function withFees(clients: Client[], fees: Map<string, ClientFee>): Client[] {
+  return clients.map((c) => {
+    const f = fees.get(c.id)
+    return f ? { ...c, monthlyFee: f.monthlyFee, feePackage: f.feePackage, extraHourlyRate: f.extraHourlyRate, annualAdjustment: f.annualAdjustment } : c
+  })
+}
+
+export function feeDoc(data: Partial<FeeData>, actor: AppUser): Omit<ClientFee, 'id'> {
+  return {
+    monthlyFee: data.monthlyFee ?? 0,
+    feePackage: data.feePackage ?? '',
+    extraHourlyRate: data.extraHourlyRate ?? 0,
+    annualAdjustment: data.annualAdjustment ?? '',
+    updatedAt: Date.now(),
+    updatedBy: actor.id,
+  }
+}
+
+// Quita del cliente los campos de iguala (los lee cualquier contador).
+export const clearClientFeeFields = () => Object.fromEntries(FEE_FIELDS.map((k) => [k, deleteField()]))
+
+// Guarda la iguala aparte y la borra del cliente en el mismo lote.
+export async function saveClientFee(actor: AppUser, clientId: string, data: FeeData): Promise<void> {
+  const batch = writeBatch(db)
+  batch.set(doc(db, COL.fees, clientId), feeDoc(data, actor))
+  batch.update(doc(db, 'clients', clientId), clearClientFeeFields())
+  await batch.commit()
+}
+
+// Mueve a clientFees las igualas que quedaron guardadas en clients (datos de prueba anteriores).
+export async function migrateClientFees(actor: AppUser): Promise<number> {
+  const [clientsSnap, feesSnap] = await Promise.all([getDocs(collection(db, 'clients')), getDocs(collection(db, COL.fees))])
+  const have = new Set(feesSnap.docs.map((d) => d.id))
+  const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = []
+  let moved = 0
+  for (const d of clientsSnap.docs) {
+    const c = d.data() as Partial<FeeData>
+    if (!FEE_FIELDS.some((k) => c[k] !== undefined)) continue
+    moved += 1
+    if (!have.has(d.id)) ops.push((b) => b.set(doc(db, COL.fees, d.id), feeDoc(c, actor)))
+    ops.push((b) => b.update(d.ref, clearClientFeeFields()))
+  }
+  if (!ops.length) return 0
+  await commitInChunks(ops)
+  await audit(actor, 'igualas', 'clientFees', 'separar de clientes', null, { clientes: moved })
+  return moved
+}
+
+let adminMaintenance: Promise<void> | null = null
+
+// Tareas de la primera sesión de administración: retención diaria (RNF-10) e igualas fuera de clients.
+export function runAdminMaintenance(actor: AppUser): Promise<void> {
+  if (actor.role !== 'ADMIN' && actor.role !== 'SUPERUSER') return Promise.resolve()
+  if (!adminMaintenance) {
+    adminMaintenance = Promise.allSettled([runDailyRetention(actor), migrateClientFees(actor)]).then((results) => {
+      results.forEach((r) => r.status === 'rejected' && console.warn('Mantenimiento del tracker:', r.reason))
+    })
+  }
+  return adminMaintenance
 }
 
 // ===== Procesar el día: clasificar, englobar y detectar inactividad (CU-02) =====

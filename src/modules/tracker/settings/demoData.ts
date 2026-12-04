@@ -4,7 +4,7 @@ import { doc, getDocs, collection, query, where } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import type { AppUser, Client } from '../../../models'
 import type { LevelCost, ProcessKey, TaxpayerType, TrackerBlock, TrackerParams } from '../types'
-import { audit, COL, commitInChunks, saveParams } from '../data'
+import { audit, clearClientFeeFields, COL, commitInChunks, feeDoc, saveParams } from '../data'
 import { emptyBlock } from '../engine/consolidate'
 import { lastDayOfMonth, parseDateKey } from '../engine/dates'
 import { freezeCost, levelCostAt } from '../engine/costing'
@@ -27,6 +27,7 @@ export const DEFAULT_LEVEL_COSTS: [number, number][] = [
   [6, 750],
 ]
 
+// clients debe venir con su iguala (withFees): la iguala se guarda aparte en clientFees (PRIV-05).
 export async function seedDemoData(actor: AppUser, clients: Client[], users: AppUser[], params: TrackerParams): Promise<string> {
   const ops: Parameters<typeof commitInChunks>[0] = []
   const operators = users.filter((u) => u.active && u.role === 'OPERATOR')
@@ -34,6 +35,7 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
   const usedAliases = new Set(clients.flatMap((c) => (c.aliases ?? []).map((a) => a.toLowerCase())))
   const usedRfc = new Set(clients.map((c) => c.rfc).filter(Boolean))
   let changedClients = 0
+  let changedFees = 0
 
   clients.forEach((c, i) => {
     const data: Partial<Client> = {}
@@ -65,10 +67,19 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
     }
     if (!c.monthlyFee) {
       // Uno de cada siete queda sin iguala para mostrar el aviso (HU-32); otro con iguala baja para el margen negativo.
-      if (i % 7 !== 6) data.monthlyFee = i % 7 === 0 ? 1800 : c.type === 'LEGAL_ENTITY' ? 6500 + ((i * 1300) % 9000) : 2500 + ((i * 700) % 3000)
-      data.feePackage = c.type === 'LEGAL_ENTITY' ? 'Contabilidad, impuestos y nómina' : 'Contabilidad e impuestos'
-      data.extraHourlyRate = 650
-      data.cfdiPerMonth = 20 + ((i * 13) % 300)
+      const fee = feeDoc(
+        {
+          monthlyFee: i % 7 !== 6 ? (i % 7 === 0 ? 1800 : c.type === 'LEGAL_ENTITY' ? 6500 + ((i * 1300) % 9000) : 2500 + ((i * 700) % 3000)) : 0,
+          feePackage: c.type === 'LEGAL_ENTITY' ? 'Contabilidad, impuestos y nómina' : 'Contabilidad e impuestos',
+          extraHourlyRate: 650,
+          annualAdjustment: c.annualAdjustment ?? '',
+        },
+        actor
+      )
+      ops.push((b) => b.set(doc(db, COL.fees, c.id), fee))
+      ops.push((b) => b.update(doc(db, 'clients', c.id), clearClientFeeFields()))
+      changedFees += 1
+      if (!c.cfdiPerMonth) data.cfdiPerMonth = 20 + ((i * 13) % 300)
     }
     // Cartera fija (RF-PLA-07): si el responsable general ya es un contador se respeta; si es un coordinador, se reparte.
     if (!c.accountantId && operators.length) data.accountantId = operators.find((o) => o.id === c.responsibleUserId)?.id ?? operators[i % operators.length].id
@@ -108,8 +119,8 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
   if (!params.excludedDomains.length && !params.excludedApps.length) {
     await saveParams({ ...params, excludedDomains: ['mibanco-personal.com', 'facebook.com', 'netflix.com'], excludedApps: ['spotify.exe'] }, actor)
   }
-  await audit(actor, 'datos de prueba', 'demo', 'completar', null, { clientes: changedClients, usuarios: changedUsers, costos: newCosts })
-  return `Listo: ${changedClients} clientes y ${changedUsers} colaboradores completados${newCosts ? `, ${newCosts} costos por nivel creados` : ''}.`
+  await audit(actor, 'datos de prueba', 'demo', 'completar', null, { clientes: changedClients, igualas: changedFees, usuarios: changedUsers, costos: newCosts })
+  return `Listo: ${changedClients} clientes, ${changedFees} igualas y ${changedUsers} colaboradores completados${newCosts ? `, ${newCosts} costos por nivel creados` : ''}.`
 }
 
 // Mes simulado con horas ya aprobadas (anexo A.4, frente 1): da contenido al tablero de margen.

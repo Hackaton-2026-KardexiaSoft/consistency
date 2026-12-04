@@ -8,7 +8,7 @@ import { clientsService } from '../../clients/clientsService'
 import type { AppUser, Client } from '../../../models'
 import type { AuditEntry, ClassificationRule, LevelCost, ProcessKey, RuleKind, TaxpayerType } from '../types'
 import { PROCESS_LABEL, TAXPAYER_LABEL } from '../types'
-import { audit, COL, countExpiredEvents, levelCostsService, purgeRawEvents, rulesService, saveParams, useLive, useParams, useRetentionRun, validateParams } from '../data'
+import { audit, COL, countExpiredEvents, levelCostsService, purgeRawEvents, rulesService, saveClientFee, saveParams, useClientFees, useLive, useParams, useRetentionRun, validateParams, withFees } from '../data'
 import { validateLevelCost } from '../engine/costing'
 import { ClientSelect, ErrorNote, money, ProcessSelect } from '../ui'
 import { useClients } from '../ui'
@@ -89,7 +89,9 @@ function useFeedback() {
 
 function ParamsTab({ actor }: { actor: AppUser }) {
   const params = useParams()
-  const { clients } = useClients()
+  const { clients: plainClients } = useClients()
+  const { fees } = useClientFees(true)
+  const clients = useMemo(() => withFees(plainClients, fees), [plainClients, fees])
   const users = useUsers()
   const [idle, setIdle] = useState(String(params.idleThresholdMin))
   const [inherit, setInherit] = useState(String(params.inheritWindowMin))
@@ -219,7 +221,10 @@ function RetentionCard({ actor }: { actor: AppUser }) {
 }
 
 function ClientsTab({ actor }: { actor: AppUser }) {
-  const { clients } = useClients()
+  const { clients: plainClients } = useClients()
+  // PRIV-05: la iguala se guarda aparte (clientFees, solo administración).
+  const { fees, error: feesError } = useClientFees(true)
+  const clients = useMemo(() => withFees(plainClients, fees), [plainClients, fees])
   const users = useUsers()
   const staff = users.filter((u) => u.active && u.role !== 'ADMIN' && u.role !== 'SUPERUSER')
   const [editing, setEditing] = useState<Client | null>(null)
@@ -230,6 +235,7 @@ function ClientsTab({ actor }: { actor: AppUser }) {
   return (
     <>
       {view}
+      <ErrorNote text={feesError} />
       <div className="tt-toolbar">
         <input className="field" placeholder="Buscar cliente, RFC o alias" value={search} onChange={(e) => setSearch(e.target.value)} />
         <span className="muted">Los clientes se dan de alta en el módulo Clientes; aquí se capturan los datos que usa el tracker.</span>
@@ -276,7 +282,9 @@ function ClientsTab({ actor }: { actor: AppUser }) {
           onClose={() => setEditing(null)}
           onSave={(data) =>
             run(async () => {
-              await clientsService.update(editing.id, { ...data, updatedAt: Date.now() })
+              const { monthlyFee, feePackage, extraHourlyRate, annualAdjustment, ...rest } = data
+              await clientsService.update(editing.id, { ...rest, updatedAt: Date.now() })
+              await saveClientFee(actor, editing.id, { monthlyFee: monthlyFee ?? 0, feePackage: feePackage ?? '', extraHourlyRate: extraHourlyRate ?? 0, annualAdjustment: annualAdjustment ?? '' })
               await audit(actor, 'cliente', editing.id, 'editar clasificación/iguala', { rfc: editing.rfc, aliases: editing.aliases, paths: editing.paths, monthlyFee: editing.monthlyFee }, data)
               setEditing(null)
               return `Cliente ${editing.name} actualizado. Los cambios se usan en la siguiente clasificación.`

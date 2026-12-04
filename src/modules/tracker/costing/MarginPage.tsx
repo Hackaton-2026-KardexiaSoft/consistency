@@ -6,7 +6,7 @@ import { useUsers } from '../../users/useUsers'
 import type { ClientRate } from '../../../models'
 import type { LevelCost, TrackerBlock, WorkOrder } from '../types'
 import { PROCESS_LABEL } from '../types'
-import { COL, useLive } from '../data'
+import { COL, useClientFees, useLive, withFees } from '../data'
 import { fmtDay, fmtHM, fmtMonth, monthOf, shiftMonth, todayKey } from '../engine/dates'
 import { clientMargins, orderProgress, processBreakdown, suggestedFee } from '../engine/costing'
 import { ErrorNote, money, Stat, useClients } from '../ui'
@@ -27,7 +27,7 @@ const csv = (rows: (string | number | null)[][]) => rows.map((r) => r.map((v) =>
 export default function MarginPage() {
   const { profile } = useAuth()
   const users = useUsers()
-  const { clients, byId } = useClients()
+  const { clients: plainClients, byId } = useClients()
   const [month, setMonth] = useState(monthOf(todayKey()))
   const [tab, setTab] = useState<Tab>('clients')
   const [evidenceClient, setEvidenceClient] = useState('')
@@ -37,6 +37,9 @@ export default function MarginPage() {
   const ordersQ = useLive<WorkOrder>(COL.orders, allowed ? [] : null, [allowed])
   const costsQ = useLive<LevelCost>(COL.levelCosts, allowed ? [] : null, [allowed])
   const ratesQ = useLive<ClientRate>('clientRates', allowed ? [] : null, [allowed])
+  // PRIV-05: la iguala vive en clientFees, que solo lee la administradora.
+  const { fees, error: feesError } = useClientFees(allowed)
+  const clients = useMemo(() => withFees(plainClients, fees), [plainClients, fees])
 
   const rows = useMemo(() => clientMargins(blocksQ.items, clients, ratesQ.items), [blocksQ.items, clients, ratesQ.items])
   const monthOrders = useMemo(() => ordersQ.items.filter((o) => o.period.startsWith(month)), [ordersQ.items, month])
@@ -191,7 +194,7 @@ export default function MarginPage() {
           </button>
         </div>
       </div>
-      <ErrorNote text={blocksQ.error} />
+      <ErrorNote text={blocksQ.error || feesError} />
 
       <div className="tt-stats">
         <Stat label="Ingreso del mes" value={money(income)} sub="igualas + extras" />

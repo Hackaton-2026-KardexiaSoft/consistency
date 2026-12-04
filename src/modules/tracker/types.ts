@@ -318,6 +318,8 @@ export interface ClientTracking {
   rfc?: string
   aliases?: string[]
   paths?: string[]
+  // Iguala, paquete, ajuste anual y tarifa de extras: se guardan en clientFees (solo administración, PRIV-05)
+  // y withFees los pone en el cliente para el margen y la configuración.
   monthlyFee?: number // iguala mensual
   feePackage?: string
   taxpayerTypes?: TaxpayerType[]
@@ -327,6 +329,17 @@ export interface ClientTracking {
   extraHourlyRate?: number // tarifa por hora de extras
   responsibleUserId?: string // responsable general de la plataforma (puede ser un coordinador)
   accountantId?: string // contador de cartera fija: dueño por defecto de sus órdenes (RF-PLA-07)
+}
+
+// ===== Iguala del cliente (RF-COB-01): dato confidencial, solo administración (PRIV-05) =====
+export interface ClientFee {
+  id: string // = id del cliente
+  monthlyFee: number // 0 = sin iguala
+  feePackage: string
+  extraHourlyRate: number // 0 = sin tarifa de extras
+  annualAdjustment: string // YYYY-MM-DD o ''
+  updatedAt: number
+  updatedBy: string
 }
 
 // ===== Campos del usuario que usa el tracker =====
