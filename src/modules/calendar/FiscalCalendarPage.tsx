@@ -1,4 +1,5 @@
 import { PageHeader } from '../../components/PageHeader'
+import { Field, SegmentedControl } from '../../components/ui'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { Calendar, dateFnsLocalizer, Views } from 'react-big-calendar'
@@ -46,7 +47,7 @@ const TONE_CHIP: Record<EventTone, string> = {
   progress: 'bg-info-soft text-info-ink',
   soon: 'bg-warning-soft text-warning-ink',
   late: 'bg-danger-soft text-danger-ink font-semibold',
-  project: 'bg-[#ECEAE3] text-ink',
+  project: 'bg-segment text-ink',
 }
 const TONE_DOT: Record<EventTone, string> = {
   done: 'bg-success', progress: 'bg-action', soon: 'bg-warning', late: 'bg-danger', project: 'bg-muted',
@@ -78,19 +79,7 @@ function CalendarToolbar({ label, onNavigate, onView, view }: ToolbarProps<Fisca
         <button type="button" className="btn btn-ghost size-10 p-0" aria-label="Anterior" onClick={() => onNavigate('PREV')}><ChevronLeft size={17} aria-hidden="true" /></button>
         <button type="button" className="btn btn-ghost" onClick={() => onNavigate('TODAY')}>Hoy</button>
         <button type="button" className="btn btn-ghost size-10 p-0" aria-label="Siguiente" onClick={() => onNavigate('NEXT')}><ChevronRight size={17} aria-hidden="true" /></button>
-        <div role="group" aria-label="Vista" className="ml-1 inline-flex gap-0.5 rounded-[9px] bg-[#ECEAE3] p-[3px]">
-          {views.map(([key, text]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={view === key}
-              onClick={() => onView(key)}
-              className={`min-h-9 cursor-pointer rounded-[7px] border-0 px-3.5 text-sm font-semibold ${view === key ? 'bg-white text-ink shadow-[0_1px_2px_rgba(20,28,46,.15)]' : 'bg-transparent text-muted hover:text-ink'}`}
-            >
-              {text}
-            </button>
-          ))}
-        </div>
+        <span className="ml-1"><SegmentedControl label="Vista" value={view} onChange={onView} options={views.map(([value, text]) => ({ value, label: text }))} /></span>
       </div>
     </div>
   )
@@ -409,53 +398,30 @@ export default function FiscalCalendarPage() {
         }
       />
 
-      {settingsError && <p role="alert">{settingsError}</p>}
+      {settingsError && <p role="alert" className="alert alert-error">{settingsError}</p>}
 
       {canConfigure && (
-        <details className="mb-4 rounded-xl border border-solid border-border bg-surface px-4">
-          <summary className="cursor-pointer py-3 text-sm font-semibold">Configurar semáforo</summary>
-          <form
-          className="toolbar items-end"
-          onSubmit={handleSaveSettings}
-        >
-          <label className="form-field">
-            Rojo: hasta cuántos días antes
-            <input
-              type="number"
-              min={0}
-              max={364}
-              required
-              value={currentDraft.redDays}
-              onChange={(e) => setDraft({
-                ...currentDraft,
-                redDays: Number(e.target.value),
-              })}
-            />
-          </label>
-          <label className="form-field">
-            Amarillo: hasta cuántos días antes
-            <input
-              type="number"
-              min={1}
-              max={365}
-              required
-              value={currentDraft.yellowDays}
-              onChange={(e) => setDraft({
-                ...currentDraft,
-                yellowDays: Number(e.target.value),
-              })}
-            />
-          </label>
-          <button type="submit" className="btn" disabled={saving}>
-            {saving ? 'Guardando…' : 'Guardar configuración'}
-          </button>
-          {saveMessage && <p role="status">{saveMessage}</p>}
+        <details className="group mb-4 rounded-[10px] border border-solid border-border bg-surface">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={15} aria-hidden="true" className="text-muted transition-transform group-open:rotate-90" />
+            Configurar semáforo
+            <span className="ml-auto font-normal text-muted">Rojo ≤ <span className="font-mono">{settings.redDays}</span> días · Amarillo ≤ <span className="font-mono">{settings.yellowDays}</span> días</span>
+          </summary>
+          <form className="flex flex-wrap items-end gap-3 border-0 border-t border-solid border-border px-4 py-4" onSubmit={handleSaveSettings}>
+            <Field label="Rojo: días antes o menos">
+              <input className="field w-40 font-mono" type="number" min={0} max={364} required value={currentDraft.redDays} onChange={(e) => setDraft({ ...currentDraft, redDays: Number(e.target.value) })} />
+            </Field>
+            <Field label="Amarillo: días antes o menos">
+              <input className="field w-40 font-mono" type="number" min={1} max={365} required value={currentDraft.yellowDays} onChange={(e) => setDraft({ ...currentDraft, yellowDays: Number(e.target.value) })} />
+            </Field>
+            <button type="submit" className="btn" disabled={saving}>{saving ? 'Guardando…' : 'Guardar configuración'}</button>
+            {saveMessage && <p role="status" className="m-0 text-sm text-muted">{saveMessage}</p>}
           </form>
         </details>
       )}
 
-      {loading && <p role="status">Cargando eventos…</p>}
-      {error && <p role="alert">{error}</p>}
+      {loading && <p role="status" className="text-sm text-muted">Cargando eventos…</p>}
+      {error && <p role="alert" className="alert alert-error">{error}</p>}
 
       <section className="rounded-xl border border-solid border-border bg-surface md:hidden" aria-label="Agenda del mes">
         <div className="flex flex-wrap items-center justify-between gap-2 p-3">
@@ -547,7 +513,7 @@ export default function FiscalCalendarPage() {
                 <li key={w.label} className="flex items-center gap-2.5 text-[0.82rem]">
                   <span className="w-16 font-mono text-muted">{w.label}</span>
                   <span aria-hidden="true" className="h-2.5 flex-1 overflow-hidden rounded-sm bg-subtle">
-                    <span className={`block h-full ${w.count === maxLoad && w.count > 2 ? 'bg-brass' : 'bg-[#8FA6D3]'}`} style={{ width: `${(w.count / maxLoad) * 100}%` }} />
+                    <span className={`block h-full ${w.count === maxLoad && w.count > 2 ? 'bg-brass' : 'bg-info-mid'}`} style={{ width: `${(w.count / maxLoad) * 100}%` }} />
                   </span>
                   <span className="w-6 text-right font-mono font-semibold">{w.count}</span>
                 </li>

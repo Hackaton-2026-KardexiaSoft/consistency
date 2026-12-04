@@ -6,12 +6,12 @@ import { where, getFirestore, doc, getDoc } from 'firebase/firestore'
 import { useAuth, homeRouteForRole } from '../hooks/useAuth'
 import { notificationsService } from '../modules/notifications/notificationsService'
 import { checkMyDeadlines } from '../modules/notifications/deadlineAlerts'
-import { initials } from '../services/period'
 import { can } from '../services/permissions'
 import QuickTimer from '../modules/timeTracker/QuickTimer'
 import { Role } from '../models'
 import PanelUser from '../modules/panel_user/PanelUser'
 import { AppNavigation, WorkspaceBrand } from './AppNavigation'
+import { Avatar } from './ui'
 
 const ROLE_LABEL: Record<Role, string> = {
   SUPERUSER: 'Superusuario',
@@ -124,10 +124,8 @@ export default function AppLayout() {
 
   if (loadingCheck) {
     return (
-      <div
-        className="text-center mt-12.5"
-      >
-        Verificando seguridad de la cuenta...
+      <div role="status" className="grid min-h-dvh place-items-center bg-canvas text-sm text-muted">
+        Verificando la seguridad de la cuenta…
       </div>
     )
   }
@@ -135,23 +133,16 @@ export default function AppLayout() {
   // ===== CAMBIO OBLIGATORIO DE CONTRASEÑA =====
   if (mustChangePassword) {
     return (
-      <main
-        className="main-content max-w-[700px] my-10 mx-auto p-5"
-      >
-        <div
-          className="alert alert-warning mb-5 flex items-start gap-2"
-        >
-          <TriangleAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
-          <span><strong>Cambio de contraseña obligatorio:</strong>{' '}
-          Esta es una cuenta nueva. Por seguridad, debes
-          cambiar tu contraseña temporal para poder utilizar
-          el sistema.</span>
+      <main className="grid min-h-dvh place-items-center bg-canvas px-4 py-10">
+        <div className="grid w-full max-w-[560px] gap-5">
+          <WorkspaceBrand tone="light" />
+          <h1 className="sr-only">Cambio de contraseña obligatorio</h1>
+          <div className="alert alert-warning m-0 flex items-start gap-2">
+            <TriangleAlert size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+            <span><strong>Cambio de contraseña obligatorio.</strong> Es una cuenta nueva: por seguridad, cambia tu contraseña temporal para usar el sistema.</span>
+          </div>
+          <PanelUser isForced={true} onSuccessChange={() => setMustChangePassword(false)} />
         </div>
-
-        <PanelUser
-          isForced={true}
-          onSuccessChange={() => setMustChangePassword(false)}
-        />
       </main>
     )
   }
@@ -224,7 +215,7 @@ export default function AppLayout() {
                 )}
               </Link>
               <Link to={`${base}/panel-user`} aria-label="Mi perfil" className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-1 text-ink no-underline hover:bg-subtle sm:px-2">
-                <span className="avatar" aria-hidden="true">{initials(profile.name)}</span>
+                <Avatar name={profile.name} size={34} />
                 <span className="hidden max-w-36 truncate text-sm font-semibold xl:inline">{profile.name}</span>
               </Link>
               <button type="button" aria-label="Salir" onClick={handleLogout} className="inline-flex min-h-11 min-w-10 cursor-pointer items-center justify-center gap-2 rounded-lg border-0 bg-transparent px-2 text-muted hover:bg-subtle hover:text-ink">

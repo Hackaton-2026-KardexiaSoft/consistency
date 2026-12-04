@@ -6,6 +6,8 @@ import { activitiesService } from './activitiesService'
 import { subscribeCaptureSettings, saveCaptureSettings } from './captureSettingsService'
 import { normalizeDomain, isValidDomain, matchesDomain } from '../../services/domains'
 import { CaptureSettings } from '../../models'
+import { Globe, Plus, ShieldOff, X } from 'lucide-react'
+import { EmptyState, Field, SectionCard } from '../../components/ui'
 
 export default function CaptureSettingsPage() {
   const { profile } = useAuth()
@@ -21,7 +23,7 @@ export default function CaptureSettingsPage() {
   }, [profile])
 
   if (!profile) return null
-  if (!settings) return <div className="min-w-0"><p>Cargando…</p></div>
+  if (!settings) return <div className="min-w-0"><p role="status" className="text-muted">Cargando…</p></div>
 
   // ---------- HU-58: dominios excluidos ----------
   const addDomain = async (e: React.FormEvent) => {
@@ -52,27 +54,30 @@ export default function CaptureSettingsPage() {
   }
 
   return (
-    <div className="min-w-0">
-      <PageHeader title="Mi captura" description="Decide qué sitios nunca se registran con Lea Memory" />
+    <div className="mx-auto min-w-0 max-w-[760px]">
+      <PageHeader eyebrow="Captura automática" title="Mi captura" description="Decide qué sitios nunca se registran con Lea Memory." />
 
-      {notice && <div className="alert alert-success">{notice}</div>}
+      {notice && <div role="status" className="alert alert-success">{notice}</div>}
 
-      <div className="card">
-        <h2>Sitios excluidos</h2>
-        <p className="text-[0.85rem] text-muted mt-0">
-          Aunque el Administrador haya autorizado una aplicación, nunca se registrará la actividad en estos sitios (ni en sus subdominios).
-          Los cambios llegan a tu extensión de Chrome en un máximo de 5 minutos.
-        </p>
-        <form className="add-row" onSubmit={addDomain}>
-          <input placeholder="Dominio (ej. facebook.com)" value={domainInput} onChange={(e) => setDomainInput(e.target.value)} required />
-          <button className="btn btn-sm" type="submit">+ Excluir</button>
+      <SectionCard
+        title="Sitios excluidos"
+        description="Aunque el Administrador haya autorizado una aplicación, nunca se registrará la actividad en estos sitios ni en sus subdominios. Los cambios llegan a tu extensión en un máximo de 5 minutos."
+      >
+        <form className="mb-4 flex flex-wrap items-end gap-2 rounded-lg bg-canvas p-3.5" onSubmit={addDomain}>
+          <Field label="Dominio" className="min-w-0 flex-1">
+            <span className="relative block">
+              <Globe size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+              <input className="field w-full pl-9 font-mono" placeholder="facebook.com" value={domainInput} onChange={(e) => setDomainInput(e.target.value)} required />
+            </span>
+          </Field>
+          <button className="btn" type="submit"><Plus size={16} aria-hidden="true" /> Excluir</button>
         </form>
-        {error && <div className="alert alert-error mt-[0.7rem]">{error}</div>}
+        {error && <div role="alert" className="alert alert-error">{error}</div>}
 
         {pending && (
-          <div className="alert alert-info mt-[0.7rem]">
-            Ya hay <strong>{pending.ids.length}</strong> actividad(es) capturada(s) de <strong>{pending.domain}</strong>. ¿Quieres eliminarlas?
-            <div className="add-row">
+          <div className="alert alert-warning grid gap-3">
+            <span>Ya hay <strong className="font-mono">{pending.ids.length}</strong> actividad(es) capturada(s) de <strong className="font-mono">{pending.domain}</strong>. ¿Quieres eliminarlas?</span>
+            <div className="flex flex-wrap gap-2">
               <button className="btn btn-danger btn-sm" onClick={deleteCaptured}>Eliminarlas</button>
               <button className="btn btn-ghost btn-sm" onClick={() => { setNotice(`Se excluyó ${pending.domain}; se conservaron tus actividades anteriores.`); setPending(null) }}>Conservarlas</button>
             </div>
@@ -80,15 +85,19 @@ export default function CaptureSettingsPage() {
         )}
 
         {settings.excludedDomains.length === 0 ? (
-          <p className="text-[0.85rem] text-muted">No has excluido ningún sitio.</p>
+          <EmptyState compact icon={ShieldOff} title="No has excluido ningún sitio">Agrega un dominio para que la extensión nunca lo registre.</EmptyState>
         ) : (
-          <div className="mb-4 flex flex-wrap items-center gap-[0.4rem] text-[0.85rem] mt-[0.8rem]">
+          <ul className="m-0 list-none p-0">
             {settings.excludedDomains.map((d) => (
-              <span key={d} className="chip-btn inline-flex items-center gap-[0.4rem]">{d} <button className="cursor-pointer border-0 bg-transparent p-0 text-base leading-none text-muted hover:text-danger" aria-label={`Quitar ${d}`} onClick={() => removeDomain(d)}>×</button></span>
+              <li key={d} className="flex items-center gap-3 border-0 border-t border-solid border-subtle py-2.5 first:border-t-0">
+                <span aria-hidden="true" className="grid size-8 place-items-center rounded-lg bg-subtle text-muted"><ShieldOff size={15} strokeWidth={1.75} /></span>
+                <span className="flex-1 font-mono text-sm">{d}</span>
+                <button className="btn btn-ghost btn-sm" aria-label={`Quitar ${d}`} onClick={() => removeDomain(d)}><X size={14} aria-hidden="true" /> Quitar</button>
+              </li>
             ))}
-          </div>
+          </ul>
         )}
-      </div>
+      </SectionCard>
     </div>
   )
 }
