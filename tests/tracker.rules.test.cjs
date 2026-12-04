@@ -6,7 +6,7 @@ const fs = require('node:fs')
 
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing')
 
-const { doc, getDoc, setDoc, updateDoc, deleteDoc, writeBatch } = require('firebase/firestore')
+const { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where, writeBatch } = require('firebase/firestore')
 
 const projectId = 'demo-tracker-rules'
 let env
@@ -223,6 +223,8 @@ before(async () => {
     await setDoc(doc(db, 'trackerEvents', 'ev-op1'), event('op1'))
     await setDoc(doc(db, 'trackerEvents', 'ev-op1-cerrado'), event('op1', { date: '2026-11-24', start: Date.UTC(2026, 10, 24, 15), end: Date.UTC(2026, 10, 24, 15, 1) }))
     await setDoc(doc(db, 'trackerEvents', 'ev-op2'), event('op2'))
+    await setDoc(doc(db, 'trackerEvents', 'ev-op2-b'), event('op2', { start: T0 + 600000, end: T0 + 660000 }))
+    await setDoc(doc(db, 'trackerBlocks', 'b-op3'), block('op3', { status: 'CONFIRMED' }))
     await setDoc(doc(db, 'trackerBlocks', 'b-op1'), block('op1'))
     await setDoc(doc(db, 'trackerBlocks', 'b-op1-descartado'), block('op1', { status: 'DISCARDED', eventIds: ['ev-op1'] }))
     await setDoc(doc(db, 'trackerBlocks', 'b-op1-aprobado'), block('op1', { status: 'APPROVED', frozenLevel: 2, frozenHourlyCost: 240, frozenCost: 120, approvedBy: 'sup1', approvedAt: 1 }))
@@ -592,5 +594,47 @@ test('Bitácora y equipos', async (t) => {
     await assertFails(setDoc(doc(as('op1'), 'devices', 'pc-sin-uid'), device('op1')))
     await assertFails(setDoc(doc(as('op1'), 'devices', 'op1_'), device('op1')))
     await assertSucceeds(setDoc(doc(as('op1'), 'devices', 'op1_laptop'), device('op1')))
+  })
+})
+
+test('Lecturas por equipo (TT-14)', async (t) => {
+  const list = (uid, col, ...filters) => getDocs(query(collection(as(uid), col), ...filters))
+  await t.test('el coordinador lee a su equipo filtrando por persona', async () => {
+    await assertSucceeds(list('sup1', 'trackerBlocks', where('userId', '==', 'op1'), where('weekKey', '==', OPEN_WEEK)))
+    await assertSucceeds(list('sup1', 'idlePeriods', where('userId', '==', 'op1'), where('weekKey', '==', OPEN_WEEK)))
+    await assertSucceeds(list('sup1', 'weekApprovals', where('userId', '==', 'op1'), where('weekKey', '==', CLOSED_WEEK)))
+    await assertSucceeds(list('sup1', 'devices', where('userId', '==', 'op1')))
+    await assertSucceeds(list('sup1', 'trackerBlocks', where('userId', '==', 'op3'), where('weekKey', '==', OPEN_WEEK)))
+    await assertSucceeds(list('sup1', 'trackerBlocks', where('userId', '==', 'sup1'), where('weekKey', '==', OPEN_WEEK)))
+  })
+  await t.test('sin filtrar por persona la consulta del coordinador se rechaza', async () => {
+    await assertFails(list('sup1', 'trackerBlocks', where('weekKey', '==', OPEN_WEEK)))
+    await assertFails(list('sup1', 'idlePeriods', where('weekKey', '==', OPEN_WEEK)))
+    await assertFails(list('sup1', 'weekApprovals', where('weekKey', '==', OPEN_WEEK)))
+    await assertFails(list('sup1', 'devices'))
+  })
+  await t.test('el coordinador no lee a otro equipo: eventos, bloques, inactividad, semanas ni equipos', async () => {
+    await assertFails(getDoc(doc(as('sup1'), 'trackerEvents', 'ev-op2-b')))
+    await assertFails(getDoc(doc(as('sup1'), 'trackerBlocks', 'b-op2')))
+    await assertFails(list('sup1', 'trackerBlocks', where('userId', '==', 'op2'), where('weekKey', '==', OPEN_WEEK)))
+    await assertFails(list('sup1', 'idlePeriods', where('userId', '==', 'op2'), where('weekKey', '==', OPEN_WEEK)))
+    await assertFails(getDoc(doc(as('sup2'), 'weekApprovals', `op1_${CLOSED_WEEK}`)))
+    await assertFails(getDoc(doc(as('sup2'), 'devices', 'op1_pc-op1')))
+    await assertFails(getDoc(doc(as('sup2'), 'trackerBlocks', 'b-sup1')))
+  })
+  await t.test('el coordinador del otro equipo sí lo lee', async () => {
+    await assertSucceeds(getDoc(doc(as('sup2'), 'trackerEvents', 'ev-op2-b')))
+    await assertSucceeds(getDoc(doc(as('sup2'), 'trackerBlocks', 'b-op2')))
+  })
+  await t.test('la administradora lee todo con una sola consulta', async () => {
+    await assertSucceeds(list('admin', 'trackerBlocks', where('weekKey', '==', OPEN_WEEK)))
+    await assertSucceeds(list('admin', 'trackerBlocks', where('month', '==', '2026-12')))
+    await assertSucceeds(list('admin', 'devices'))
+    await assertSucceeds(list('admin', 'weekApprovals', where('weekKey', '==', OPEN_WEEK)))
+  })
+  await t.test('el contador solo se lee a sí mismo', async () => {
+    await assertSucceeds(list('op1', 'trackerBlocks', where('userId', '==', 'op1'), where('date', '==', DAY)))
+    await assertFails(list('op1', 'trackerBlocks', where('userId', '==', 'op3'), where('date', '==', DAY)))
+    await assertFails(list('op1', 'trackerBlocks', where('date', '==', DAY)))
   })
 })

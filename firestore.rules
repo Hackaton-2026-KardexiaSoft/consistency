@@ -693,6 +693,12 @@ service cloud.firestore {
               || (owner.role == 'OPERATOR' && owner.get('coordinatorId', '') in ['', null]))));
     }
 
+    // TT-14: cada quien lee lo suyo; el coordinador, a su equipo (canReview); la administradora, a todos.
+    // En consultas de lista la app filtra por userId (useLiveFor) para que la regla se pueda evaluar.
+    function canSee(userId) {
+      return isSignedIn() && isActive() && (userId == request.auth.uid || isAdminRole() || canReview(userId));
+    }
+
     // Eventos crudos: los escribe el agente (o el simulador) con la sesión del propio colaborador.
     function validEvent(e) {
       return e.kind in ['WINDOW', 'IDLE', 'SERVER']
@@ -708,7 +714,7 @@ service cloud.firestore {
     }
 
     match /trackerEvents/{eventId} {
-      allow read: if reviewer() || isMine(resource.data);
+      allow read: if canSee(resource.data.userId);
       allow create: if isMine(request.resource.data) && validEvent(request.resource.data);
       // Reenvío idempotente siempre. Con la semana abierta, el agente (tramo recuperado tras un cierre
       // brusco) o el simulador pueden reescribir el mismo evento sin cambiar dueño, equipo, inicio, fecha ni origen.
@@ -792,7 +798,7 @@ service cloud.firestore {
 
     // Bloques: el colaborador concilia los suyos; el coordinador aprueba, devuelve o reabre.
     match /trackerBlocks/{blockId} {
-      allow read: if reviewer() || isMine(resource.data);
+      allow read: if canSee(resource.data.userId);
       allow create: if isAdminRole()
         || (isMine(request.resource.data)
           && request.resource.data.status in ['SUGGESTED', 'UNCLASSIFIED', 'PENDING']
@@ -834,7 +840,7 @@ service cloud.firestore {
 
     // Inactividad con motivo y evidencia: la escribe solo el colaborador (RF-INA-01 a 05).
     match /idlePeriods/{periodId} {
-      allow read: if reviewer() || isMine(resource.data);
+      allow read: if canSee(resource.data.userId);
       allow create: if isMine(request.resource.data)
         && periodId == request.auth.uid + '_' + string(request.resource.data.start)
         && datesOk(request.resource.data)
@@ -851,7 +857,7 @@ service cloud.firestore {
     }
 
     match /weekApprovals/{approvalId} {
-      allow read: if reviewer() || isMine(resource.data);
+      allow read: if canSee(resource.data.userId);
       allow create: if isDateKey(request.resource.data.weekKey)
         && approvalId == request.resource.data.userId + '_' + request.resource.data.weekKey
         && dayOf(request.resource.data.weekKey).dayOfWeek() == 1
@@ -937,7 +943,7 @@ service cloud.firestore {
     }
 
     match /devices/{deviceId} {
-      allow read: if reviewer() || isMine(resource.data);
+      allow read: if canSee(resource.data.userId);
       allow create: if isMine(request.resource.data) && deviceId.matches(request.auth.uid + '_.+')
         && validDevice(request.resource.data);
       allow update: if isMine(resource.data) && isMine(request.resource.data) && deviceId.matches(request.auth.uid + '_.+')
