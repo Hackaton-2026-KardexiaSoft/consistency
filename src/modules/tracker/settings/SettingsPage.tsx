@@ -99,7 +99,6 @@ function ParamsTab({ actor }: { actor: AppUser }) {
   const [domains, setDomains] = useState(params.excludedDomains.join(', '))
   const { busy, run, view } = useFeedback()
   const [simMonth, setSimMonth] = useState(shiftMonth(monthOf(todayKey()), -1))
-  const costs = useLive<LevelCost>(COL.levelCosts, [], [])
   useEffect(() => {
     setIdle(String(params.idleThresholdMin))
     setInherit(String(params.inheritWindowMin))
@@ -155,7 +154,7 @@ function ParamsTab({ actor }: { actor: AppUser }) {
         <p className="muted">
           {clients.length} clientes · {users.length} usuarios
         </p>
-        <button className="btn btn-ghost" disabled={busy} onClick={() => run(() => seedDemoData(actor, clients, users, params))}>
+        <button className="btn btn-ghost" disabled={busy} onClick={() => run(() => seedDemoData(actor))}>
           1. Completar datos de prueba
         </button>
         <p className="muted" style={{ marginTop: '1rem' }}>
@@ -163,7 +162,7 @@ function ParamsTab({ actor }: { actor: AppUser }) {
         </p>
         <div className="tt-toolbar">
           <input type="month" className="field" value={simMonth} onChange={(e) => setSimMonth(e.target.value)} />
-          <button className="btn btn-ghost" disabled={busy || !simMonth} onClick={() => run(() => simulateApprovedMonth(actor, simMonth, clients, users, costs.items))}>
+          <button className="btn btn-ghost" disabled={busy || !simMonth} onClick={() => run(() => simulateApprovedMonth(actor, simMonth))}>
             2. Simular mes aprobado
           </button>
         </div>

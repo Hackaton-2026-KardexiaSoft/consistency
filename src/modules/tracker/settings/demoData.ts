@@ -1,10 +1,11 @@
 // Datos de prueba para la demo (ERS: "Todos los datos son de prueba").
 // Solo completa campos vacíos; no sobrescribe nada que ya tenga valor.
-import { doc, getDocs, collection, query, where } from 'firebase/firestore'
+import { doc, getDoc, getDocs, collection, query, where } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import type { AppUser, Client } from '../../../models'
-import type { LevelCost, ProcessKey, TaxpayerType, TrackerBlock, TrackerParams } from '../types'
-import { audit, clearClientFeeFields, COL, commitInChunks, feeDoc, saveParams } from '../data'
+import type { ClientFee, LevelCost, ProcessKey, TaxpayerType, TrackerBlock, TrackerParams } from '../types'
+import { DEFAULT_PARAMS } from '../types'
+import { audit, clearClientFeeFields, COL, commitInChunks, feeDoc, saveParams, withFees } from '../data'
 import { emptyBlock } from '../engine/consolidate'
 import { lastDayOfMonth, parseDateKey } from '../engine/dates'
 import { freezeCost, levelCostAt } from '../engine/costing'
@@ -27,8 +28,29 @@ export const DEFAULT_LEVEL_COSTS: [number, number][] = [
   [6, 750],
 ]
 
-// clients debe venir con su iguala (withFees): la iguala se guarda aparte en clientFees (PRIV-05).
-export async function seedDemoData(actor: AppUser, clients: Client[], users: AppUser[], params: TrackerParams): Promise<string> {
+// Se lee todo al pulsar el botón, no lo que tenga la pantalla: si las igualas (clientFees) aún no
+// cargaban, se verían vacías y se reemplazarían con valores de prueba.
+async function loadDemoContext(): Promise<{ clients: Client[]; users: AppUser[]; costs: LevelCost[] }> {
+  const [clientsSnap, feesSnap, usersSnap, costsSnap] = await Promise.all([
+    getDocs(collection(db, 'clients')),
+    getDocs(collection(db, COL.fees)),
+    getDocs(collection(db, 'users')),
+    getDocs(collection(db, COL.levelCosts)),
+  ])
+  // Mismo orden que la pantalla (useClients ordena por nombre): de él salen los valores de prueba.
+  const plain = clientsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as Client).sort((a, b) => a.name.localeCompare(b.name))
+  const fees = new Map(feesSnap.docs.map((d) => [d.id, { id: d.id, ...d.data() } as ClientFee]))
+  return {
+    clients: withFees(plain, fees), // la iguala se guarda aparte en clientFees (PRIV-05)
+    users: usersSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as AppUser),
+    costs: costsSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as LevelCost),
+  }
+}
+
+export async function seedDemoData(actor: AppUser): Promise<string> {
+  const [{ clients, users, costs }, paramsSnap] = await Promise.all([loadDemoContext(), getDoc(doc(db, COL.settings, 'params'))])
+  // Los parámetros también se leen ahora: la pantalla empieza con los de omisión mientras carga.
+  const params: TrackerParams = { ...DEFAULT_PARAMS, ...(paramsSnap.data() as Partial<TrackerParams> | undefined) }
   const ops: Parameters<typeof commitInChunks>[0] = []
   const operators = users.filter((u) => u.active && u.role === 'OPERATOR')
   const supervisors = users.filter((u) => u.active && u.role === 'SUPERVISOR')
@@ -103,9 +125,8 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
       }
     })
 
-  const existingCosts = await getDocs(collection(db, COL.levelCosts))
   let newCosts = 0
-  if (existingCosts.empty) {
+  if (!costs.length) {
     const year = new Date().getFullYear()
     for (const [level, hourlyCost] of DEFAULT_LEVEL_COSTS) {
       newCosts += 1
@@ -126,7 +147,8 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
 // Mes simulado con horas ya aprobadas (anexo A.4, frente 1): da contenido al tablero de margen.
 const PROCESS_MIX: ProcessKey[] = ['CONTABILIDAD', 'CONTABILIDAD', 'IMPUESTOS', 'NOMINAS', 'FACTURACION', 'COMUNICACION', 'IMPUESTOS', 'NOMINAS']
 
-export async function simulateApprovedMonth(actor: AppUser, month: string, clients: Client[], users: AppUser[], costs: LevelCost[]): Promise<string> {
+export async function simulateApprovedMonth(actor: AppUser, month: string): Promise<string> {
+  const { clients, users, costs } = await loadDemoContext()
   const staff = users.filter((u) => u.active && u.role === 'OPERATOR')
   const active = clients.filter((c) => c.status === 'ACTIVE')
   if (!staff.length || !active.length) throw new Error('Se necesitan contadores y clientes activos.')
