@@ -572,6 +572,8 @@ class Queue:
         # descifrar: se apartan para que no bloqueen el envío de todo lo demás.
         self.db.execute("CREATE TABLE IF NOT EXISTS otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")
         self.db.execute("CREATE TABLE IF NOT EXISTS ilegibles (id TEXT PRIMARY KEY, payload BLOB)")
+        # Respaldo del tramo abierto (una sola fila): si Windows se apaga sin cerrar el agente.
+        self.db.execute("CREATE TABLE IF NOT EXISTS abierto (id INTEGER PRIMARY KEY CHECK (id = 1), payload BLOB)")
         self.db.commit()
         self.lock = threading.Lock()
 
@@ -631,6 +633,24 @@ class Queue:
         if mios:
             self._mover(mios, "cola", origen="otra_cuenta")
         return len(mios)
+
+    def guardar_abierto(self, estado: dict | None) -> None:
+        with self.lock:
+            if estado is None:
+                self.db.execute("DELETE FROM abierto")
+            else:
+                self.db.execute("INSERT OR REPLACE INTO abierto VALUES (1, ?)", (self._seal(estado),))
+            self.db.commit()
+
+    def leer_abierto(self) -> dict | None:
+        with self.lock:
+            fila = self.db.execute("SELECT payload FROM abierto WHERE id = 1").fetchone()
+        if not fila:
+            return None
+        try:
+            return self._open(fila[0])
+        except Exception:  # noqa: BLE001 - ilegible: se pierde ese tramo, como antes
+            return None
 
     def descartar_desde(self, uid: str, desde_ms: int) -> int:
         """Borra los eventos de esta cuenta encolados desde desde_ms. Devuelve cuántos."""
@@ -1040,6 +1060,7 @@ class Agent:
         self.ancla = 0  # ningún tramo IDLE empieza antes de este instante (arranque, fin de pausa, IDLE anterior)
         self.ultima_muestra: int | None = None
         self.ultima_entrada_vista: int | None = None
+        self.respaldo_guardado = True  # al arrancar puede haber uno de la corrida anterior
         self.paused = False
         self.tray_pause = False  # pausa privada pedida desde la bandeja; sample() hace el cambio
         self.online = True
@@ -1261,7 +1282,7 @@ class Agent:
             self.q.put(
                 f"{self.cfg['deviceId']}_{ini}",
                 {
-                    "userId": self.s.uid,
+                    "userId": seg.get("uid") or self.s.uid,  # uid: tramo recuperado de otra corrida
                     "deviceId": self.cfg["deviceId"],
                     "deviceName": socket.gethostname(),
                     "app": seg["app"][:300],
@@ -1277,6 +1298,46 @@ class Agent:
                     "createdAt": int(time.time() * 1000),
                 },
             )
+
+    def guardar_abierto(self) -> None:
+        """Respalda en la cola cifrada el tramo abierto y lo retenido.
+
+        Al apagar, reiniciar o cerrar la sesión de Windows (o con Stop-Process) el proceso muere
+        sin pasar por el cierre normal y se perdía el tramo abierto, hasta 5 min. Con el
+        respaldo de cada muestra se pierden como mucho 5 s.
+        """
+        if not self.segment and not self.retenidos:
+            if self.respaldo_guardado:
+                self.q.guardar_abierto(None)
+                self.respaldo_guardado = False
+            return
+        self.q.guardar_abierto({
+            "uid": self.s.uid,
+            "segment": self.segment,
+            "retenidos": self.retenidos,
+            "ultima_muestra": self.ultima_muestra,
+            "ultima_entrada": self.ultima_entrada_vista,
+        })
+        self.respaldo_guardado = True
+
+    def recuperar_abierto(self, now: int) -> None:
+        """Al arrancar: lo que quedó abierto se cierra como tras una suspensión (revisar_salto)."""
+        estado = self.q.leer_abierto()
+        self.q.guardar_abierto(None)
+        if not estado:
+            return
+        try:
+            uid = estado.get("uid") or self.s.uid
+            seg = estado.get("segment")
+            self.segment = {**seg, "uid": uid} if seg else None
+            self.retenidos = [{**r, "uid": uid} for r in estado.get("retenidos") or []]
+            self.ultima_entrada_vista = estado.get("ultima_entrada")
+            self.ultima_muestra = estado.get("ultima_muestra")
+            self.revisar_salto(now)  # si pasó más de 1 min, se cierra en la última muestra + 5 s
+            print("Se recuperó lo que quedó abierto la última vez que el agente se cerró sin despedirse.")
+        except Exception as e:  # noqa: BLE001 - un respaldo dañado no impide arrancar
+            print("No se pudo recuperar el tramo abierto anterior:", str(e)[:200])
+            self.segment, self.retenidos = None, []
 
     def revisar_salto(self, now: int) -> None:
         """Si entre dos muestras pasó más de 1 min (o el reloj retrocedió), el equipo estuvo dormido.
@@ -1493,6 +1554,7 @@ class Agent:
             print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
         if self.online:
             self.load_params()  # sin red, el hilo de sincronización los lee cuando vuelva
+        self.recuperar_abierto(self.ancla)
         hilo = threading.Thread(target=self.sincronizar, name="sincronizar", daemon=True)
         hilo.start()
         quien = self.user.get("name") or self.cfg.get("email") or self.s.uid
@@ -1500,10 +1562,12 @@ class Agent:
         try:
             while not self.detener.is_set():
                 self.sample()
+                self.guardar_abierto()
                 self.detener.wait(SAMPLE_SECONDS)  # «Salir» en la bandeja no espera la siguiente muestra
         except KeyboardInterrupt:
             pass
         finally:
+            fin = int(time.time() * 1000)  # antes de esperar al hilo de sincronización (hasta 45 s)
             self.detener.set()
             hilo.join(timeout=45)
             if self.inactivo:
@@ -1515,11 +1579,12 @@ class Agent:
                     n = self.q.descartar_desde(self.s.uid, self.inicio_ms)
                     print(f"Se descartaron {n} eventos capturados antes de confirmar el usuario.")
             else:
-                self.close_segment(int(time.time() * 1000))
+                self.close_segment(fin)
                 self.liberar()
                 self.flush()
                 self.paused = True
                 self.heartbeat()
+            self.q.guardar_abierto(None)  # todo quedó en la cola (o se descartó): no hay nada abierto
             print("Agente detenido.")
 
 

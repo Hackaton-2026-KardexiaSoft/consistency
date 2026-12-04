@@ -645,6 +645,50 @@ def test_reloj_que_retrocede_no_deja_duraciones_negativas(agente, monkeypatch):
     assert all(d["end"] > d["start"] and d["durationSec"] >= 1 for d in e.eventos())
 
 
+# ------------------------------------------------------------------ apagado sin cerrar el agente
+def test_al_apagar_windows_el_tramo_abierto_se_recupera_al_arrancar(agente, monkeypatch, cola):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(4 * MIN)  # el tramo de Excel sigue abierto
+    agente.guardar_abierto()  # run() lo hace después de cada muestra
+    ultima = e.now
+    # Windows se apaga y mata al proceso sin pasar por el cierre; al día siguiente arranca otro.
+    nuevo = af.Agent(SesionFalsa(), cola, agente.cfg, {"name": "Ana"})
+    nuevo.recuperar_abierto(ultima + 14 * 60 * MIN)
+    eventos = sorted((d for _, d in cola.take()), key=lambda d: d["start"])
+    assert eventos[0]["start"] == T0 + 5 * SEG and eventos[-1]["end"] == ultima + af.SAMPLE_SECONDS * SEG
+    assert sin_enciman(eventos) and all(d["userId"] == "u1" for d in eventos)
+    assert cola.leer_abierto() is None and nuevo.segment is None
+
+
+def test_reinicio_rapido_continua_el_mismo_tramo(agente, monkeypatch, cola):
+    """instalar.ps1 detiene el agente con Stop-Process y lo vuelve a arrancar enseguida."""
+    e = Escena(agente, monkeypatch)
+    e.muestrear(2 * MIN)
+    agente.guardar_abierto()
+    nuevo = af.Agent(SesionFalsa(), cola, agente.cfg, {"name": "Ana"})
+    nuevo.params_cargados = True
+    e.now += 20 * SEG
+    nuevo.ancla = e.now
+    nuevo.recuperar_abierto(e.now)
+    assert nuevo.segment["start"] == T0 + 5 * SEG  # sigue abierto: no se parte ni se pierde
+    e.a = nuevo
+    e.muestrear(MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    assert eventos[0]["start"] == T0 + 5 * SEG and eventos[-1]["end"] == e.now and sin_enciman(eventos)
+
+
+def test_sin_nada_abierto_no_queda_respaldo(agente, monkeypatch, cola):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    agente.guardar_abierto()
+    assert cola.leer_abierto() is not None
+    af.PAUSE_FILE.write_text("")  # la pausa cierra y libera todo
+    e.muestrear(10 * SEG)
+    agente.guardar_abierto()
+    assert cola.leer_abierto() is None
+
+
 # ------------------------------------------------------------------ pausa privada
 def test_pausa_privada_no_registra_y_no_cuenta_como_inactividad(agente, monkeypatch):
     e = Escena(agente, monkeypatch)
@@ -1176,7 +1220,7 @@ def test_run_con_usuario_inactivo_no_guarda_lo_abierto(monkeypatch, con_firebase
     a.segment = {"kind": "WINDOW", "app": "excel.exe", "title": "x", "url": "", "start": T0, "excluded": False}
     a.run()  # load_params detecta al usuario inactivo y run() termina sin capturar
     assert a.segment is None and a.q.size() == 0
-    assert fb.eventos() == []
+    assert fb.eventos() == [] and a.q.leer_abierto() is None
 
 
 # ------------------------------------------------------------------ config.json
