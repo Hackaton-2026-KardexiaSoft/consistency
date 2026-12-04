@@ -1010,6 +1010,78 @@ def test_un_403_al_enviar_adelanta_la_revision_del_usuario(con_firebase):
     assert a.revisar_ya and a.q.size() == 1
 
 
+def sin_red_hasta(monkeypatch, fb):
+    """requests.post/get fallan como sin red mientras red["hay"] sea False."""
+    red = {"hay": False}
+
+    def con_red(fn):
+        def envuelta(*a, **k):
+            if not red["hay"]:
+                raise af.requests.ConnectionError("sin red")
+            return fn(*a, **k)
+
+        return envuelta
+
+    monkeypatch.setattr(af.requests, "post", con_red(fb.post))
+    monkeypatch.setattr(af.requests, "get", con_red(fb.get))
+    return red
+
+
+def test_intentar_al_arrancar_no_espera_sin_consola(monkeypatch):
+    esperas = []
+    monkeypatch.setattr(af.time, "sleep", esperas.append)
+
+    def sin_red():
+        raise af.requests.ConnectionError("sin red")
+
+    assert af.intentar_al_arrancar(sin_red) == (None, False) and esperas == []
+    assert af.intentar_al_arrancar(sin_red, 3) == (None, False) and esperas == [5, 10]  # consola: poco y sigue
+    assert af.intentar_al_arrancar(lambda: "ok") == ("ok", True)
+    with pytest.raises(af.SesionVencida):
+        af.intentar_al_arrancar(lambda: (_ for _ in ()).throw(af.SesionVencida("x")))
+
+
+def test_sin_red_al_arrancar_captura_a_la_cola_y_envia_al_volver(monkeypatch, tmp_path, config_tmp, cola):
+    sin_consola(monkeypatch)
+    monkeypatch.setattr(af, "PAUSE_FILE", tmp_path / "PAUSA")
+    fb = FirebaseFalso()
+    red = sin_red_hasta(monkeypatch, fb)
+    cfg = {"apiKey": "k", "projectId": "p", "refreshToken": "bueno", "uid": "u1", "email": "ana@x.mx", "deviceId": DEVICE}
+    af.save_config(cfg)
+    s = af.Session(cfg)
+    _, conectado = af.intentar_al_arrancar(s.token)  # como ejecutar() con pythonw: no espera
+    assert conectado is False and not s.necesita_login
+    a = af.Agent(s, cola, cfg, {})
+    a.online = conectado
+    a.ancla = T0
+    e = Escena(a, monkeypatch)
+    e.muestrear(7 * MIN)  # captura sin red ni parámetros
+    a.flush()
+    a.heartbeat()
+    assert a.q.size() >= 1 and fb.escrituras == []
+    red["hay"] = True
+    a.flush()  # vuelve la red: confirma el usuario, lee exclusiones y envía
+    assert a.usuario_verificado and a.params_cargados
+    assert a.q.size() == 0 and len(fb.eventos()) >= 1
+
+
+def test_arranco_sin_red_y_el_usuario_resulta_inactivo(monkeypatch, config_tmp, cola):
+    """RF-CAP-08: lo capturado en esa corrida se descarta; lo de antes (usuario activo) se queda."""
+    fb = FirebaseFalso()
+    fb.usuarios["u1"]["active"] = False
+    monkeypatch.setattr(af.requests, "post", fb.post)
+    monkeypatch.setattr(af.requests, "get", fb.get)
+    cfg = {"apiKey": "k", "projectId": "p", "refreshToken": "bueno", "uid": "u1", "deviceId": DEVICE}
+    af.save_config(cfg)
+    a = af.Agent(af.Session(cfg), cola, cfg, {})
+    a.online = False
+    monkeypatch.setattr(a, "sample", lambda now=None: None)
+    cola.put("viejo", evento(createdAt=T0))  # de un día anterior
+    cola.put("de-esta-corrida", evento(createdAt=int(time.time() * 1000) + 3_600_000))
+    a.run()  # el hilo de sincronización conecta, ve al usuario inactivo y detiene el agente
+    assert a.inactivo and [i for i, _ in cola.take()] == ["viejo"]
+
+
 def test_run_con_usuario_inactivo_no_guarda_lo_abierto(monkeypatch, con_firebase):
     fb, _s, a = con_firebase
     fb.usuarios["u1"]["active"] = False

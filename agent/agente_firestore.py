@@ -521,18 +521,27 @@ def es_transitorio(e: Exception) -> bool:
     return isinstance(e, (requests.RequestException, RuntimeError))
 
 
-def con_reintentos(fn):
-    """Al arrancar sin red (p. ej. al entrar a Windows antes de que conecte el Wi-Fi) espera y reintenta."""
-    espera = 10
-    while True:
+def intentar_al_arrancar(fn, intentos: int = 1, espera: float = 5):
+    """(resultado, True), o (None, False) si no hubo conexión con Firebase.
+
+    Al arrancar sin red (al entrar a Windows antes de que conecte el Wi-Fi, o en la oficina de
+    un cliente) el agente no espera: captura a la cola cifrada y verifica la sesión, el usuario
+    y las exclusiones desde el hilo de sincronización cuando vuelva la red. En consola
+    (--configurar, --login) se reintenta un poco y luego se sigue con un aviso.
+    """
+    for n in range(1, intentos + 1):
         try:
-            return fn()
+            return fn(), True
         except Exception as e:  # noqa: BLE001
             if not es_transitorio(e):
                 raise
-            print(f"Sin conexión con Firebase ({str(e)[:150]}); reintento en {espera} s.")
-            time.sleep(espera)
-            espera = min(espera * 2, 300)
+            if n < intentos:
+                print(f"Sin conexión con Firebase ({str(e)[:150]}); reintento en {espera:.0f} s.")
+                time.sleep(espera)
+                espera *= 2
+            else:
+                print(f"Sin conexión con Firebase ({str(e)[:150]}).")
+    return None, False
 
 
 # ---------------------------------------------------------------- cola local cifrada
@@ -603,6 +612,21 @@ class Queue:
         if mios:
             self._mover(mios, "cola", origen="otra_cuenta")
         return len(mios)
+
+    def descartar_desde(self, uid: str, desde_ms: int) -> int:
+        """Borra los eventos de esta cuenta encolados desde desde_ms. Devuelve cuántos."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, payload FROM cola").fetchall()
+        borrar = []
+        for i, p in rows:
+            try:
+                d = self._open(p)
+            except Exception:  # noqa: BLE001
+                continue
+            if d.get("userId") == uid and d.get("createdAt", 0) >= desde_ms:
+                borrar.append(i)
+        self.drop(borrar)
+        return len(borrar)
 
     def drop(self, ids: list[str]) -> None:
         with self.lock:
@@ -910,6 +934,9 @@ class Agent:
         # Mismos valores por defecto que la web (DEFAULT_PARAMS) mientras no llega trackerSettings/params.
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5}
         self.params_cargados = False  # RN-08: sin conocer las exclusiones no sale nada de la PC
+        # RF-CAP-08: si se arrancó sin red, el usuario se confirma activo cuando vuelve la conexión.
+        self.usuario_verificado = bool(user.get("active"))
+        self.inicio_ms = 0
         self.params_leidos_en = -math.inf  # reloj monótono de la última lectura exitosa
         self.segment: dict | None = None
         # Tramos de ventana ya cerrados que terminan después de la última entrada de teclado o ratón.
@@ -1020,6 +1047,7 @@ class Agent:
                 self.desactivar("tu usuario está inactivo o ya no existe")
                 return False
             self.user = user
+            self.usuario_verificado = True
             p = self.s.get_doc("trackerSettings/params")
             if p:
                 self.params = {**self.params, **p}  # se reemplaza entero: el muestreo lo lee desde otro hilo
@@ -1278,7 +1306,8 @@ class Agent:
         manual o de w32time), con time.time() las restas quedaban negativas y no se enviaba nada.
         """
         last_flush = last_beat = -math.inf
-        last_params = time.monotonic()  # run() ya los leyó al arrancar
+        # run() ya los leyó al arrancar; si no pudo (sin red), se intenta en la primera vuelta.
+        last_params = time.monotonic() if self.params_cargados else -math.inf
         while not self.detener.is_set():
             t = time.monotonic()
             try:
@@ -1297,13 +1326,15 @@ class Agent:
             self.detener.wait(1)
 
     def run(self) -> None:
-        self.ancla = int(time.time() * 1000)
+        self.ancla = self.inicio_ms = int(time.time() * 1000)
         if self.s.uid and (n := self.q.recuperar(self.s.uid)):
             print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
-        self.load_params()
+        if self.online:
+            self.load_params()  # sin red, el hilo de sincronización los lee cuando vuelva
         hilo = threading.Thread(target=self.sincronizar, name="sincronizar", daemon=True)
         hilo.start()
-        print(f"Agente activo para {self.user.get('name')} en {socket.gethostname()}. Ctrl+C para salir.")
+        quien = self.user.get("name") or self.cfg.get("email") or self.s.uid
+        print(f"Agente activo para {quien} en {socket.gethostname()}. Ctrl+C para salir.")
         try:
             while not self.detener.is_set():
                 self.sample()
@@ -1317,6 +1348,10 @@ class Agent:
                 # RF-CAP-08: lo abierto desde que el usuario quedó inactivo no se guarda ni se envía.
                 self.segment = None
                 self.retenidos = []
+                if not self.usuario_verificado and self.s.uid:
+                    # Arrancó sin red y al conectar resultó inactivo: nada de esta corrida cuenta.
+                    n = self.q.descartar_desde(self.s.uid, self.inicio_ms)
+                    print(f"Se descartaron {n} eventos capturados antes de confirmar el usuario.")
             else:
                 self.close_segment(int(time.time() * 1000))
                 self.liberar()
@@ -1520,6 +1555,8 @@ def ejecutar(args: argparse.Namespace) -> None:
         save_config(cfg)
 
     session = Session(cfg)
+    intentos = 3 if interactivo else 1  # sin consola no se espera: se captura a la cola
+    conectado = True
     if args.login or not cfg.get("refreshToken"):
         if not interactivo:
             salir_con_aviso(
@@ -1529,7 +1566,7 @@ def ejecutar(args: argparse.Namespace) -> None:
         session.login()
     else:
         try:
-            con_reintentos(session.token)
+            _, conectado = intentar_al_arrancar(session.token, intentos)
         except SesionVencida:
             if interactivo:
                 print("La sesión guardada ya no es válida.")
@@ -1539,10 +1576,19 @@ def ejecutar(args: argparse.Namespace) -> None:
             salir_con_aviso(f"Tu cuenta del Time Tracker está deshabilitada ({e}): no se captura nada (RF-CAP-08).")
 
     user: dict = {}
-    if not session.necesita_login:
-        user = con_reintentos(lambda: session.get_doc(f"users/{session.uid}")) or {}
-        if not user.get("active"):
+    if conectado and not session.necesita_login:
+        try:
+            user, conectado = intentar_al_arrancar(lambda: session.get_doc(f"users/{session.uid}"), intentos)
+        except SesionVencida:
+            pass  # se revocó justo ahora: el agente captura a la cola y avisa
+        if conectado and not (user or {}).get("active"):
             salir_con_aviso("Tu usuario del Time Tracker no existe o está inactivo: no se captura nada (RF-CAP-08).")
+        user = user or {}
+    if not conectado:
+        print(
+            "Sin conexión: la sesión guardada se verificará cuando vuelva la red. Mientras, los eventos "
+            "se guardan en la cola cifrada y no se envía nada."
+        )
 
     if args.configurar:
         libre = abrir_receptor()
@@ -1563,6 +1609,7 @@ def ejecutar(args: argparse.Namespace) -> None:
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
 
     agent = Agent(session, Queue(), cfg, user)
+    agent.online = conectado
     if session.necesita_login:
         agent.aviso_sesion()
     bandeja = Bandeja(agent)
