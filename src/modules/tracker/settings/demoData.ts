@@ -7,7 +7,7 @@ import type { LevelCost, ProcessKey, TaxpayerType, TrackerBlock, TrackerParams }
 import { audit, COL, commitInChunks, saveParams } from '../data'
 import { emptyBlock } from '../engine/consolidate'
 import { lastDayOfMonth, parseDateKey } from '../engine/dates'
-import { freezeCost } from '../engine/costing'
+import { freezeCost, levelCostAt } from '../engine/costing'
 
 const STOP = new Set(['grupo', 'comercializadora', 'servicios', 'sa', 'de', 'cv', 'sc', 'la', 'el', 'los', 'las', 'y', 'del', 'cia', 'industrias', 'distribuidora', 'constructora', 'despacho', 'sapi', 'srl', 's.a.', 'c.v.'])
 
@@ -121,51 +121,53 @@ export async function simulateApprovedMonth(actor: AppUser, month: string, clien
   const existing = await getDocs(query(collection(db, COL.blocks), where('month', '==', month)))
   const already = new Set(existing.docs.map((d) => d.id))
   const ops: Parameters<typeof commitInChunks>[0] = []
-  const days = lastDayOfMonth(month)
+  const workdays = Array.from({ length: lastDayOfMonth(month) }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`).filter((d) => {
+    const dow = parseDateKey(d).getDay()
+    return dow !== 0 && dow !== 6
+  })
+  const cursor = new Map<string, number>() // usuario+día → siguiente hora libre
   let count = 0
-  staff.forEach((u, ui) => {
-    const portfolio = active.filter((c) => c.responsibleUserId === u.id)
-    const mine = portfolio.length ? portfolio : active.filter((_, i) => i % staff.length === ui)
-    const pool = mine.length ? mine : active
-    for (let d = 1; d <= days; d++) {
-      const date = `${month}-${String(d).padStart(2, '0')}`
-      const dow = parseDateKey(date).getDay()
-      if (dow === 0 || dow === 6) continue
-      let t = parseDateKey(date).getTime() + 9 * 3600000
-      const perDay = 6 + ((ui + d) % 4)
-      for (let k = 0; k < perDay; k++) {
-        // El primer cliente de la cartera concentra más horas: así aparece un margen negativo.
-        const client = k < 3 ? pool[0] : pool[(d + k) % pool.length]
-        const minutes = 25 + (((ui + 3) * (d + 5) * (k + 7)) % 70)
-        const id = `simblk_${u.id}_${date}_${k}`
-        if (already.has(id)) continue
-        const base = emptyBlock(u.id, date)
-        const block: Omit<TrackerBlock, 'id'> = {
-          ...base,
-          clientId: client.id,
-          process: PROCESS_MIX[(d + k + ui) % PROCESS_MIX.length],
-          start: t,
-          end: t + minutes * 60000,
-          minutes,
-          minutesMeasured: minutes,
-          status: 'APPROVED',
-          detection: (['PATH', 'ALIAS', 'HEADER', 'LEARNED'] as const)[(k + d) % 4],
-          tools: [{ app: 'EXCEL.EXE', title: `Papel de trabajo ${client.aliases?.[0] ?? client.name}.xlsx`, minutes }],
-          isRework: (d + k) % 23 === 0,
-          reworkCause: (d + k) % 23 === 0 ? 'Información del cliente fuera de plazo' : '',
-          isExtra: (d + k + ui) % 29 === 0,
-          approvedBy: actor.id,
-          approvedAt: Date.now(),
-          ...freezeCost({ minutes, date }, u.level ?? 1, costs),
-        }
-        t += (minutes + 5) * 60000
-        count += 1
-        ops.push((b) => b.set(doc(db, COL.blocks, id), block))
+  active.forEach((client, ci) => {
+    const user = staff.find((u) => u.id === client.responsibleUserId) ?? staff[ci % staff.length]
+    const hourly = levelCostAt(costs, user.level ?? 1, workdays[0]) ?? 300
+    const fee = client.monthlyFee || 4000
+    // La mayoría deja margen; uno de cada cinco consume más horas de las que paga (margen negativo).
+    const factor = ci % 5 === 0 ? 1.4 : 0.45 + (ci % 4) * 0.1
+    let remaining = Math.max(120, Math.round((fee / hourly) * 60 * factor))
+    let k = 0
+    while (remaining > 0) {
+      const date = workdays[(ci * 3 + k * 2) % workdays.length]
+      const minutes = Math.min(remaining, 30 + ((ci * 17 + k * 23) % 75))
+      remaining -= minutes
+      const id = `simblk_${client.id}_${month}_${k}`
+      k += 1
+      if (already.has(id)) continue
+      const slot = `${user.id}_${date}`
+      const t = cursor.get(slot) ?? parseDateKey(date).getTime() + 9 * 3600000
+      cursor.set(slot, t + (minutes + 10) * 60000)
+      const block: Omit<TrackerBlock, 'id'> = {
+        ...emptyBlock(user.id, date),
+        clientId: client.id,
+        process: PROCESS_MIX[(ci + k) % PROCESS_MIX.length],
+        start: t,
+        end: t + minutes * 60000,
+        minutes,
+        minutesMeasured: minutes,
+        status: 'APPROVED',
+        detection: (['PATH', 'ALIAS', 'HEADER', 'LEARNED'] as const)[(ci + k) % 4],
+        tools: [{ app: 'EXCEL.EXE', title: `Papel de trabajo ${client.aliases?.[0] ?? client.name}.xlsx`, minutes }],
+        isRework: (ci + k) % 13 === 0,
+        reworkCause: (ci + k) % 13 === 0 ? 'Información del cliente fuera de plazo' : '',
+        isExtra: (ci + k) % 17 === 0,
+        approvedBy: actor.id,
+        approvedAt: Date.now(),
+        ...freezeCost({ minutes, date }, user.level ?? 1, costs),
       }
+      count += 1
+      ops.push((b) => b.set(doc(db, COL.blocks, id), block))
     }
   })
   await commitInChunks(ops)
   await audit(actor, 'datos de prueba', month, 'simular mes aprobado', null, { bloques: count })
   return count ? `Se simularon ${count} bloques aprobados de ${month}.` : `El mes ${month} ya estaba simulado.`
 }
-

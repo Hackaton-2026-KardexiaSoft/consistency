@@ -1,0 +1,553 @@
+"""
+Agente de captura del Time Tracker (ERS v0.3, CU-01).
+
+Basado en el agente de Monitoreo-Contadores: toma la ventana activa con win32,
+la URL desde la extensión del navegador (Brave, Chrome o Edge) y el tiempo de
+inactividad con GetLastInputInfo. En lugar de mandar cada muestra a un backend
+propio, arma eventos (aplicación + título + URL + inicio + fin) y los escribe
+directo en Firestore con la sesión del colaborador, igual que la app web.
+
+- RF-CAP-01/02: eventos con app, título, URL, inicio y fin; usuario y equipo.
+- RF-CAP-03: la conexión de Escritorio Remoto (mstsc.exe) se marca como SERVER.
+- RF-CAP-04: cola local en SQLite, cifrada con DPAPI de Windows; reenvío sin
+  duplicados (el id del evento es equipo + inicio).
+- RF-CAP-05 / RN-08: apps y dominios excluidos nunca salen de la PC.
+- RF-CAP-06: pausa privada desde la bandeja del sistema (si hay pystray) o con
+  el archivo PAUSA en la carpeta de configuración.
+- RF-CAP-07: la inactividad se envía como evento IDLE; la web pide el motivo.
+- RF-CAP-08: registra el equipo; un usuario inactivo no captura nada.
+- RNF-11 / HU-34: no captura hasta que el colaborador acepta el aviso.
+- RN-01: no toma capturas de pantalla ni registra teclas.
+
+Uso:
+    pip install -r requirements.txt
+    python agente_firestore.py            # la primera vez pide correo y contraseña
+    python agente_firestore.py --logout   # olvida la sesión guardada
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import ctypes
+import getpass
+import json
+import os
+import platform
+import socket
+import sqlite3
+import sys
+import threading
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import psutil
+import requests
+import win32gui
+import win32process
+
+try:
+    import win32crypt  # parte de pywin32: DPAPI para cifrar la cola local
+except ImportError:  # pragma: no cover
+    win32crypt = None
+
+VERSION = "1.0.0"
+SAMPLE_SECONDS = 5  # muestreo de la ventana activa
+FLUSH_SECONDS = 60  # envío de eventos cerrados (CU-01: cada 60 s)
+HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
+PARAMS_SECONDS = 600  # relee exclusiones y umbral (RF-ADM-05: < 15 min)
+MAX_SEGMENT_SECONDS = 300  # un evento largo se corta cada 5 min para que llegue pronto (RNF-02)
+IDLE_START_SECONDS = 60  # a partir de 1 min sin teclado ni ratón se abre un tramo inactivo
+SERVER_APPS = {"mstsc.exe"}
+BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
+
+CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "TimeTrackerAgent"
+CONFIG_FILE = CONFIG_DIR / "config.json"
+QUEUE_FILE = CONFIG_DIR / "cola.db"
+PAUSE_FILE = CONFIG_DIR / "PAUSA"
+
+AVISO = """
+================= AVISO DE PRIVACIDAD (resumen) =================
+Este agente registra, mientras trabajas, el nombre de la aplicación activa,
+el título de la ventana, la dirección del sitio (sin parámetros) y los
+periodos de inactividad. NO toma capturas de pantalla ni registra teclas.
+Los datos se usan para conciliar tus horas por cliente y calcular el costo
+de los servicios. Puedes pausar la captura en cualquier momento (pausa
+privada) y los sitios o aplicaciones excluidos nunca se envían.
+Tú revisas y confirmas tus horas antes de que tu coordinador las apruebe.
+==================================================================
+"""
+
+
+# ---------------------------------------------------------------- configuración
+def read_env_file() -> dict:
+    """Toma apiKey y projectId del .env de la app web si el agente corre dentro del repo."""
+    env = {}
+    for candidate in (Path(__file__).resolve().parent.parent / ".env", Path.cwd() / ".env"):
+        if candidate.exists():
+            for line in candidate.read_text(encoding="utf-8").splitlines():
+                if "=" in line and not line.strip().startswith("#"):
+                    k, v = line.split("=", 1)
+                    env[k.strip()] = v.strip()
+            break
+    return env
+
+
+def load_config() -> dict:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+    env = read_env_file()
+    cfg.setdefault("apiKey", env.get("VITE_FIREBASE_API_KEY", ""))
+    cfg.setdefault("projectId", env.get("VITE_FIREBASE_PROJECT_ID", ""))
+    cfg.setdefault("deviceId", f"{socket.gethostname()}-{getpass.getuser()}".lower().replace(" ", "-"))
+    if os.environ.get("FIRESTORE_EMULATOR_HOST"):
+        cfg["projectId"] = os.environ.get("GCLOUD_PROJECT", "demo-contability-test")
+        cfg["apiKey"] = cfg["apiKey"] or "emulador"
+    if not cfg["apiKey"] or not cfg["projectId"]:
+        sys.exit(f"Falta apiKey/projectId. Créalos en {CONFIG_FILE} (ver config.example.json).")
+    return cfg
+
+
+def save_config(cfg: dict) -> None:
+    CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+# ---------------------------------------------------------------- Firebase REST
+def auth_base() -> str:
+    host = os.environ.get("FIREBASE_AUTH_EMULATOR_HOST")
+    return f"http://{host}/" if host else "https://"
+
+
+def firestore_base(project: str) -> str:
+    host = os.environ.get("FIRESTORE_EMULATOR_HOST")
+    root = f"http://{host}" if host else "https://firestore.googleapis.com"
+    return f"{root}/v1/projects/{project}/databases/(default)/documents"
+
+
+def to_value(v):
+    if v is None:
+        return {"nullValue": None}
+    if isinstance(v, bool):
+        return {"booleanValue": v}
+    if isinstance(v, int):
+        return {"integerValue": str(v)}
+    if isinstance(v, float):
+        return {"doubleValue": v}
+    if isinstance(v, dict):
+        return {"mapValue": {"fields": {k: to_value(x) for k, x in v.items()}}}
+    if isinstance(v, (list, tuple)):
+        return {"arrayValue": {"values": [to_value(x) for x in v]}}
+    return {"stringValue": str(v)}
+
+
+def from_value(v: dict):
+    if "stringValue" in v:
+        return v["stringValue"]
+    if "integerValue" in v:
+        return int(v["integerValue"])
+    if "doubleValue" in v:
+        return float(v["doubleValue"])
+    if "booleanValue" in v:
+        return v["booleanValue"]
+    if "arrayValue" in v:
+        return [from_value(x) for x in v["arrayValue"].get("values", [])]
+    if "mapValue" in v:
+        return {k: from_value(x) for k, x in v["mapValue"].get("fields", {}).items()}
+    return None
+
+
+class Session:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.id_token = ""
+        self.uid = cfg.get("uid", "")
+        self.expires = 0.0
+        self.lock = threading.Lock()
+
+    def login(self) -> None:
+        print("Inicia sesión con tu cuenta del Time Tracker.")
+        email = input("Correo: ").strip()
+        password = getpass.getpass("Contraseña: ")
+        r = requests.post(
+            f"{auth_base()}identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={self.cfg['apiKey']}",
+            json={"email": email, "password": password, "returnSecureToken": True},
+            timeout=15,
+        )
+        if r.status_code != 200:
+            sys.exit("Credenciales inválidas: no se captura nada (RF-CAP-08).")
+        data = r.json()
+        self.cfg.update({"email": email, "uid": data["localId"], "refreshToken": data["refreshToken"]})
+        save_config(self.cfg)
+        self.uid = data["localId"]
+        self.id_token = data["idToken"]
+        self.expires = time.time() + int(data.get("expiresIn", 3600)) - 120
+
+    def token(self) -> str:
+        with self.lock:
+            if self.id_token and time.time() < self.expires:
+                return self.id_token
+            if not self.cfg.get("refreshToken"):
+                self.login()
+                return self.id_token
+            r = requests.post(
+                f"{auth_base()}securetoken.googleapis.com/v1/token?key={self.cfg['apiKey']}",
+                data={"grant_type": "refresh_token", "refresh_token": self.cfg["refreshToken"]},
+                timeout=15,
+            )
+            if r.status_code != 200:
+                print("La sesión expiró; vuelve a iniciar sesión.")
+                self.cfg.pop("refreshToken", None)
+                self.login()
+                return self.id_token
+            data = r.json()
+            self.id_token = data["id_token"]
+            self.uid = data["user_id"]
+            self.cfg["refreshToken"] = data["refresh_token"]
+            save_config(self.cfg)
+            self.expires = time.time() + int(data.get("expires_in", 3600)) - 120
+            return self.id_token
+
+    def headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.token()}"}
+
+    def get_doc(self, path: str) -> dict | None:
+        r = requests.get(f"{firestore_base(self.cfg['projectId'])}/{path}", headers=self.headers(), timeout=15)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return {k: from_value(v) for k, v in r.json().get("fields", {}).items()}
+
+    def commit(self, docs: list[tuple[str, dict]], merge_fields: bool = False) -> None:
+        base = firestore_base(self.cfg["projectId"])
+        name_root = base.split("/v1/", 1)[1]
+        writes = []
+        for path, data in docs:
+            w = {"update": {"name": f"{name_root}/{path}", "fields": {k: to_value(v) for k, v in data.items()}}}
+            if merge_fields:
+                w["updateMask"] = {"fieldPaths": list(data.keys())}
+            writes.append(w)
+        r = requests.post(f"{base}:commit", json={"writes": writes}, headers=self.headers(), timeout=20)
+        if r.status_code >= 300:
+            raise RuntimeError(f"Firestore respondió {r.status_code}: {r.text[:300]}")
+
+
+# ---------------------------------------------------------------- cola local cifrada
+class Queue:
+    def __init__(self):
+        self.db = sqlite3.connect(QUEUE_FILE, check_same_thread=False)
+        self.db.execute("CREATE TABLE IF NOT EXISTS cola (id TEXT PRIMARY KEY, payload BLOB)")
+        self.db.commit()
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def _seal(data: dict) -> bytes:
+        raw = json.dumps(data).encode("utf-8")
+        if win32crypt:
+            return win32crypt.CryptProtectData(raw, "tt-agent", None, None, None, 0)
+        return base64.b64encode(raw)
+
+    @staticmethod
+    def _open(blob: bytes) -> dict:
+        if win32crypt:
+            return json.loads(win32crypt.CryptUnprotectData(blob, None, None, None, 0)[1].decode("utf-8"))
+        return json.loads(base64.b64decode(blob))
+
+    def put(self, event_id: str, data: dict) -> None:
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO cola VALUES (?, ?)", (event_id, self._seal(data)))
+            self.db.commit()
+
+    def take(self, limit: int = 200) -> list[tuple[str, dict]]:
+        with self.lock:
+            rows = self.db.execute("SELECT id, payload FROM cola LIMIT ?", (limit,)).fetchall()
+        return [(i, self._open(p)) for i, p in rows]
+
+    def drop(self, ids: list[str]) -> None:
+        with self.lock:
+            self.db.executemany("DELETE FROM cola WHERE id = ?", [(i,) for i in ids])
+            self.db.commit()
+
+    def size(self) -> int:
+        with self.lock:
+            return self.db.execute("SELECT COUNT(*) FROM cola").fetchone()[0]
+
+
+# ---------------------------------------------------------------- sensores (del agente original)
+url_actual = ""
+
+
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+
+def segundos_inactivo() -> float:
+    info = LASTINPUTINFO()
+    info.cbSize = ctypes.sizeof(info)
+    ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info))
+    return (ctypes.windll.kernel32.GetTickCount() - info.dwTime) / 1000
+
+
+def ventana_activa() -> tuple[str, str]:
+    hwnd = win32gui.GetForegroundWindow()
+    _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    try:
+        app = psutil.Process(pid).name()
+    except (psutil.Error, ValueError):
+        app = "desconocido"
+    return app, win32gui.GetWindowText(hwnd)
+
+
+class Receptor(BaseHTTPRequestHandler):
+    """Recibe la URL de la pestaña activa desde la extensión (Brave/Chrome/Edge)."""
+
+    def do_POST(self):
+        global url_actual
+        if not self.headers.get("Origin", "").startswith("chrome-extension://"):
+            self.send_response(403)
+        else:
+            try:
+                largo = int(self.headers.get("Content-Length", 0))
+                url_actual = json.loads(self.rfile.read(largo))["url"]
+                self.send_response(204)
+            except (ValueError, KeyError, TypeError):
+                self.send_response(400)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+# ---------------------------------------------------------------- agente
+class Agent:
+    def __init__(self, session: Session, queue: Queue, cfg: dict, user: dict):
+        self.s = session
+        self.q = queue
+        self.cfg = cfg
+        self.user = user
+        self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5}
+        self.segment: dict | None = None
+        self.paused = False
+        self.online = True
+        self.current = {"app": "", "title": "", "url": "", "idle": False}
+
+    # RF-CAP-05 / RN-08
+    def excluded(self, app: str, url: str) -> bool:
+        if app.lower() in {a.lower() for a in self.params.get("excludedApps", [])}:
+            return True
+        if not url:
+            return False
+        host = urlparse(url if "://" in url else f"https://{url}").hostname or ""
+        for d in self.params.get("excludedDomains", []):
+            d = d.lower().lstrip("*.")
+            if d and (host == d or host.endswith("." + d)):
+                return True
+        return False
+
+    def load_params(self) -> None:
+        try:
+            p = self.s.get_doc("trackerSettings/params")
+            if p:
+                self.params.update(p)
+        except Exception as e:  # noqa: BLE001
+            print("No se pudieron leer los parámetros:", e)
+
+    def close_segment(self, end_ms: int) -> None:
+        seg = self.segment
+        self.segment = None
+        if not seg or seg.get("excluded"):
+            return
+        dur = (end_ms - seg["start"]) // 1000
+        if dur < 1:
+            return
+        event_id = f"{self.cfg['deviceId']}_{seg['start']}"
+        self.q.put(
+            event_id,
+            {
+                "userId": self.s.uid,
+                "deviceId": self.cfg["deviceId"],
+                "deviceName": socket.gethostname(),
+                "app": seg["app"][:300],
+                "title": seg["title"][:1000],
+                "url": seg["url"][:1000],
+                "path": "",
+                "start": seg["start"],
+                "end": end_ms,
+                "durationSec": int(dur),
+                "kind": seg["kind"],
+                "date": datetime.fromtimestamp(seg["start"] / 1000).strftime("%Y-%m-%d"),
+                "source": "AGENT",
+                "createdAt": int(time.time() * 1000),
+            },
+        )
+
+    def sample(self) -> None:
+        now = int(time.time() * 1000)
+        paused = getattr(self, "tray_pause", False) or PAUSE_FILE.exists()
+        if paused != self.paused:
+            print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
+        self.paused = paused
+        if paused:
+            self.close_segment(now)
+            return
+
+        idle_s = segundos_inactivo()
+        if idle_s >= IDLE_START_SECONDS:
+            start = now - int(idle_s * 1000)
+            if not self.segment or self.segment["kind"] != "IDLE":
+                self.close_segment(start)
+                self.segment = {"kind": "IDLE", "app": "", "title": "", "url": "", "start": start, "excluded": False}
+            self.current = {**self.current, "idle": True}
+            return
+
+        app, title = ventana_activa()
+        url = url_actual if app.lower() in BROWSERS else ""
+        kind = "SERVER" if app.lower() in SERVER_APPS else "WINDOW"
+        excluded = self.excluded(app, url)
+        self.current = {"app": "" if excluded else app, "title": "" if excluded else title, "url": "" if excluded else url, "idle": False}
+        seg = self.segment
+        same = seg and seg["kind"] == kind and seg["app"] == app and seg["title"] == title and seg["url"] == url
+        too_long = seg and (now - seg["start"]) / 1000 >= MAX_SEGMENT_SECONDS
+        if not same or too_long:
+            self.close_segment(now)
+            self.segment = {"kind": kind, "app": app, "title": title, "url": url, "start": now, "excluded": excluded}
+
+    def flush(self) -> None:
+        pending = self.q.take()
+        if not pending:
+            return
+        try:
+            self.s.commit([(f"trackerEvents/{i}", d) for i, d in pending])
+            self.q.drop([i for i, _ in pending])
+            if not self.online:
+                print("Conexión recuperada: se reenviaron los eventos en cola.")
+            self.online = True
+        except Exception as e:  # noqa: BLE001
+            if self.online:
+                print("Sin conexión con Firestore; los eventos quedan en la cola cifrada:", str(e)[:200])
+            self.online = False
+
+    def heartbeat(self) -> None:
+        status = "PAUSED" if self.paused else "CAPTURING"
+        cur = self.current if not self.paused else {"app": "", "title": "", "url": "", "idle": False}
+        try:
+            self.s.commit(
+                [
+                    (
+                        f"devices/{self.cfg['deviceId']}",
+                        {
+                            "userId": self.s.uid,
+                            "userName": self.user.get("name", self.cfg.get("email", "")),
+                            "name": socket.gethostname(),
+                            "os": f"{platform.system()} {platform.release()}",
+                            "agentVersion": VERSION,
+                            "lastSync": int(time.time() * 1000),
+                            "status": status,
+                            "currentApp": cur["app"][:300],
+                            "currentTitle": cur["title"][:500],
+                            "currentUrl": cur["url"][:500],
+                            "idle": bool(cur["idle"]),
+                            "consentAt": self.cfg.get("consentAt"),
+                            "queued": self.q.size(),
+                        },
+                    )
+                ]
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    def run(self) -> None:
+        self.load_params()
+        last_flush = last_beat = last_params = 0.0
+        print(f"Agente activo para {self.user.get('name')} en {socket.gethostname()}. Ctrl+C para salir.")
+        try:
+            while True:
+                self.sample()
+                t = time.time()
+                if t - last_flush >= FLUSH_SECONDS:
+                    self.flush()
+                    last_flush = t
+                if t - last_beat >= HEARTBEAT_SECONDS:
+                    self.heartbeat()
+                    last_beat = t
+                if t - last_params >= PARAMS_SECONDS:
+                    self.load_params()
+                    last_params = t
+                time.sleep(SAMPLE_SECONDS)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.close_segment(int(time.time() * 1000))
+            self.flush()
+            self.paused = True
+            self.heartbeat()
+            print("Agente detenido.")
+
+
+def start_tray(agent: Agent) -> None:
+    """Ícono en la bandeja con pausa privada (RF-CAP-06, IE-06). Opcional: requiere pystray y Pillow."""
+    try:
+        import pystray
+        from PIL import Image, ImageDraw
+    except ImportError:
+        print(f"(Sin bandeja del sistema: instala pystray y Pillow. Para pausar crea el archivo {PAUSE_FILE})")
+        return
+
+    def icon_image(color):
+        img = Image.new("RGB", (64, 64), "white")
+        ImageDraw.Draw(img).ellipse((8, 8, 56, 56), fill=color)
+        return img
+
+    def toggle(icon, _item):
+        agent.tray_pause = not getattr(agent, "tray_pause", False)
+        agent.paused = agent.tray_pause
+        icon.icon = icon_image("#9ca3af" if agent.paused else "#059669")
+        icon.title = "Time Tracker: en pausa" if agent.paused else "Time Tracker: capturando"
+
+    icon = pystray.Icon(
+        "time-tracker",
+        icon_image("#059669"),
+        "Time Tracker: capturando",
+        menu=pystray.Menu(pystray.MenuItem("Pausa privada", toggle, checked=lambda _i: getattr(agent, "tray_pause", False))),
+    )
+    threading.Thread(target=icon.run, daemon=True).start()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Agente de captura del Time Tracker")
+    parser.add_argument("--logout", action="store_true", help="olvidar la sesión guardada")
+    args = parser.parse_args()
+
+    cfg = load_config()
+    if args.logout:
+        for k in ("refreshToken", "uid", "email"):
+            cfg.pop(k, None)
+        save_config(cfg)
+        print("Sesión olvidada.")
+        return
+
+    # RNF-11 / HU-34: consentimiento antes de capturar.
+    if not cfg.get("consentAt"):
+        print(AVISO)
+        if input("¿Aceptas el aviso y la captura? (s/n): ").strip().lower() not in ("s", "si", "sí"):
+            sys.exit("Sin consentimiento no se captura nada.")
+        cfg["consentAt"] = int(time.time() * 1000)
+        save_config(cfg)
+
+    session = Session(cfg)
+    session.token()
+    user = session.get_doc(f"users/{session.uid}") or {}
+    if not user or not user.get("active"):
+        sys.exit("El usuario no existe o está inactivo: no se captura nada (RF-CAP-08).")
+
+    servidor = HTTPServer(("127.0.0.1", 8765), Receptor)
+    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+
+    agent = Agent(session, Queue(), cfg, user)
+    start_tray(agent)
+    agent.run()
+
+
+if __name__ == "__main__":
+    main()
