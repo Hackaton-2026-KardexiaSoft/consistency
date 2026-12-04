@@ -4,6 +4,7 @@ import type { Evidence, IdlePeriod, IdleReason, IdleResolution, ProcessKey } fro
 import { IDLE_REASON_LABEL, IDLE_RESOLUTION_LABEL, OUTSIDE_REASONS } from '../types'
 import { ClientSelect, EvidenceView, fileToEvidence, ProcessSelect } from '../ui'
 import { fmtClock, fmtHM } from '../engine/dates'
+import { errorText } from './errors'
 
 interface Props {
   period: IdlePeriod
@@ -40,7 +41,7 @@ export default function IdleCard({ period, clients, locked, hasConfirmed, onSave
     try {
       setEvidence(await fileToEvidence(file))
     } catch (e) {
-      setError((e as Error).message)
+      setError(errorText(e, 'No se pudo leer el archivo.'))
     }
   }
 
@@ -52,7 +53,7 @@ export default function IdleCard({ period, clients, locked, hasConfirmed, onSave
       await onSave({ reason, reasonNote: note, evidence, resolution, clientId: resolution === 'ACTIVITY' ? clientId : '', process: resolution === 'ACTIVITY' ? process : '' })
       setEditing(false)
     } catch (e) {
-      setError((e as Error).message)
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }

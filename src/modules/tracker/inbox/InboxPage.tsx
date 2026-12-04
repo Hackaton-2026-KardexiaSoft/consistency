@@ -13,6 +13,7 @@ import BlockCard from './BlockCard'
 import IdleCard from './IdleCard'
 import { AdjustModal, FlagsModal, ManualModal, RuleModal, SplitModal } from './Modals'
 import * as act from './actions'
+import { errorText } from './errors'
 import { buildSimulatedDay, writeSimulatedDay } from '../simulator'
 
 type ModalState =
@@ -71,14 +72,14 @@ export default function InboxPage() {
     idlePlan.create.length +
     idlePlan.extend.length
 
+  // Las validaciones solo se muestran; errorText manda a la consola únicamente lo inesperado.
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setError('')
     try {
       await fn()
       if (ok) setMsg(ok)
     } catch (e) {
-      console.error(e)
-      setError((e as Error).message || 'No se pudo completar la acción.')
+      setError(errorText(e))
     }
   }
 
@@ -91,8 +92,7 @@ export default function InboxPage() {
       const r = await processDay(profile.id, date, { clients, rules: rulesQ.items, orders: ordersQ.items, params: trackerParams })
       if (manual || r.events) setMsg(r.events ? `Procesados ${r.events} eventos: ${r.created} bloque(s) nuevo(s), ${r.updated} actualizado(s), ${r.idle} inactividad(es).` : 'No hay actividad nueva por procesar.')
     } catch (e) {
-      console.error(e)
-      setError('No se pudo procesar la actividad. ' + ((e as Error).message ?? ''))
+      setError('No se pudo procesar la actividad. ' + errorText(e, ''))
     } finally {
       lock.current = false
       setProcessing(false)

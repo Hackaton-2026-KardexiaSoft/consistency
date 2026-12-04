@@ -3,6 +3,7 @@ import type { Client } from '../../../models'
 import type { ProcessKey, RuleKind, TrackerBlock, WorkOrder } from '../types'
 import { ClientSelect, Modal, ProcessSelect } from '../ui'
 import { fmtHM } from '../engine/dates'
+import { errorText } from './errors'
 
 function useRun(onClose: () => void) {
   const [busy, setBusy] = useState(false)
@@ -14,7 +15,7 @@ function useRun(onClose: () => void) {
       await fn()
       onClose()
     } catch (e) {
-      setError((e as Error).message)
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
