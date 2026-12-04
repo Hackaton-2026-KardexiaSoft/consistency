@@ -384,6 +384,10 @@ class Queue:
     def __init__(self, path: Path | str | None = None):
         self.db = sqlite3.connect(path or QUEUE_FILE, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS cola (id TEXT PRIMARY KEY, payload BLOB)")
+        # Eventos de otra cuenta (se cambió de sesión en este equipo) y filas que ya no se pueden
+        # descifrar: se apartan para que no bloqueen el envío de todo lo demás.
+        self.db.execute("CREATE TABLE IF NOT EXISTS otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS ilegibles (id TEXT PRIMARY KEY, payload BLOB)")
         self.db.commit()
         self.lock = threading.Lock()
 
@@ -408,7 +412,41 @@ class Queue:
     def take(self, limit: int = 200) -> list[tuple[str, dict]]:
         with self.lock:
             rows = self.db.execute("SELECT id, payload FROM cola LIMIT ?", (limit,)).fetchall()
-        return [(i, self._open(p)) for i, p in rows]
+        eventos, malos = [], []
+        for i, p in rows:
+            try:
+                eventos.append((i, self._open(p)))
+            except Exception:  # noqa: BLE001 - p. ej. DPAPI ya no puede descifrar (se restableció la contraseña)
+                malos.append(i)
+        if malos:
+            self._mover(malos, "ilegibles")
+        return eventos
+
+    def _mover(self, ids: list[str], tabla: str, origen: str = "cola") -> None:
+        with self.lock:
+            for i in ids:
+                self.db.execute(f"INSERT OR REPLACE INTO {tabla} SELECT id, payload FROM {origen} WHERE id = ?", (i,))
+                self.db.execute(f"DELETE FROM {origen} WHERE id = ?", (i,))
+            self.db.commit()
+
+    def apartar(self, ids: list[str]) -> None:
+        """Aparta eventos de otra cuenta: se envían si esa cuenta vuelve a iniciar sesión aquí."""
+        self._mover(ids, "otra_cuenta")
+
+    def recuperar(self, uid: str) -> int:
+        """Regresa a la cola los eventos apartados de esta cuenta. Devuelve cuántos."""
+        with self.lock:
+            rows = self.db.execute("SELECT id, payload FROM otra_cuenta").fetchall()
+        mios = []
+        for i, p in rows:
+            try:
+                if self._open(p).get("userId") == uid:
+                    mios.append(i)
+            except Exception:  # noqa: BLE001
+                continue
+        if mios:
+            self._mover(mios, "cola", origen="otra_cuenta")
+        return len(mios)
 
     def drop(self, ids: list[str]) -> None:
         with self.lock:
@@ -727,6 +765,12 @@ class Agent:
         if not self.puede_enviar():
             return  # sin sesión: los eventos esperan en la cola cifrada
         pending = self.q.take()
+        ajenos = [i for i, d in pending if d.get("userId") != self.s.uid]
+        if ajenos:
+            # Un solo evento de otra cuenta hace que Firestore rechace todo el lote (isMine).
+            self.q.apartar(ajenos)
+            print(f"Se apartan {len(ajenos)} eventos de otra cuenta; se envían si esa cuenta vuelve a iniciar sesión aquí.")
+            pending = [(i, d) for i, d in pending if d.get("userId") == self.s.uid]
         if not pending:
             return
         try:
@@ -804,6 +848,8 @@ class Agent:
 
     def run(self) -> None:
         self.ancla = int(time.time() * 1000)
+        if self.s.uid and (n := self.q.recuperar(self.s.uid)):
+            print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
         self.load_params()
         hilo = threading.Thread(target=self.sincronizar, name="sincronizar", daemon=True)
         hilo.start()
