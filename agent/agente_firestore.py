@@ -563,6 +563,7 @@ class Agent:
         self.user = user
         # Mismos valores por defecto que la web (DEFAULT_PARAMS) mientras no llega trackerSettings/params.
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5}
+        self.params_cargados = False  # RN-08: sin conocer las exclusiones no sale nada de la PC
         self.segment: dict | None = None
         # Tramos de ventana ya cerrados que terminan después de la última entrada de teclado o ratón.
         # Se retienen hasta saber si fueron trabajo (vuelve la entrada) o inactividad (se llega al
@@ -630,6 +631,7 @@ class Agent:
             p = self.s.get_doc("trackerSettings/params")
             if p:
                 self.params = {**self.params, **p}  # se reemplaza entero: el muestreo lo lee desde otro hilo
+            self.params_cargados = True
         except SesionVencida:
             self.aviso_sesion()
         except UsuarioInactivo as e:
@@ -764,7 +766,16 @@ class Agent:
     def flush(self) -> None:
         if not self.puede_enviar():
             return  # sin sesión: los eventos esperan en la cola cifrada
+        if not self.params_cargados:
+            self.load_params()
+            if not self.params_cargados:
+                return  # RN-08: sin exclusiones conocidas no se envía nada
         pending = self.q.take()
+        # Lo capturado antes de conocer las exclusiones (p. ej. con la sesión vencida) se filtra aquí.
+        excluidos = [i for i, d in pending if d.get("kind") != "IDLE" and self.excluded(d.get("app", ""), d.get("url", ""))]
+        if excluidos:
+            self.q.drop(excluidos)
+            pending = [(i, d) for i, d in pending if i not in set(excluidos)]
         ajenos = [i for i, d in pending if d.get("userId") != self.s.uid]
         if ajenos:
             # Un solo evento de otra cuenta hace que Firestore rechace todo el lote (isMine).
@@ -791,7 +802,7 @@ class Agent:
             self.online = False
 
     def heartbeat(self) -> None:
-        if self.s.necesita_login or self.inactivo:
+        if self.s.necesita_login or self.inactivo or not self.params_cargados:
             return
         status = "PAUSED" if self.paused else "CAPTURING"
         cur = self.current if not self.paused else {"app": "", "title": "", "url": "", "idle": False}
