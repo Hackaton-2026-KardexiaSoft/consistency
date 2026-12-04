@@ -1094,6 +1094,17 @@ def test_lo_apartado_se_borra_a_los_7_dias(cola):
     assert [i for i, _ in cola.take()] == ["c"]
 
 
+def test_el_cambio_de_cuenta_descarta_tambien_los_rechazados_de_la_anterior(cola):
+    for i, uid in (("a", "u1"), ("b", "u1"), ("c", "u2"), ("d", "u2")):
+        cola.put(i, {"userId": uid})
+    cola.rechazar(["a", "c"], "Firestore respondió 403: PERMISSION_DENIED")
+    with cola.lock:  # rechazado que ya no se puede descifrar
+        cola.db.execute("INSERT INTO rechazados (id, payload) VALUES ('ilegible', x'00')")
+        cola.db.commit()
+    assert cola.descartar_ajenos("u2") == 3  # a y b de u1, y el rechazado ilegible
+    assert cola.apartadas("rechazados") == ["c"] and [i for i, _ in cola.take()] == ["d"]
+
+
 def test_cola_de_una_version_anterior_recibe_la_fecha_de_apartado(tmp_path, monkeypatch):
     import sqlite3
 
@@ -1654,6 +1665,21 @@ def windows_sin_pywin32(monkeypatch, dpapi=dpapi_falso) -> None:
     monkeypatch.setattr(af, "win32crypt", None)
     monkeypatch.setattr(af, "hay_dpapi", lambda: True)
     monkeypatch.setattr(af, "_dpapi_ctypes", dpapi)
+
+
+def test_config_con_token_cifrado_que_ya_no_abre_y_otro_en_texto_plano(monkeypatch, config_tmp):
+    """Los dos campos a la vez (config editado a mano): no truena; se pide el login otra vez."""
+
+    def no_abre(datos, proteger):
+        if proteger:
+            return dpapi_falso(datos, True)
+        raise OSError("la clave de DPAPI ya no abre")
+
+    windows_sin_pywin32(monkeypatch, dpapi=no_abre)
+    crudo = {"apiKey": "k", "projectId": "p", "refreshTokenDpapi": "QUJD", "refreshToken": "plano", "uid": "u1"}
+    config_tmp.write_text(json.dumps(crudo), encoding="utf-8")
+    cfg = af.load_config()
+    assert "refreshToken" not in cfg
 
 
 def test_sin_pywin32_el_token_se_cifra_con_la_api_de_windows(monkeypatch, config_tmp):

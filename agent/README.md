@@ -147,7 +147,8 @@ capturar y termina (RF-CAP-08).
 ### Ícono en la bandeja del sistema
 
 El color dice qué está haciendo el agente: **verde** capturando, **gris** en pausa privada,
-**ámbar** sin sesión o sin conexión (los eventos esperan en la cola) y **rojo** detenido por
+**ámbar** sin sesión o sin conexión (los eventos esperan en la cola) o con eventos que
+Firestore rechazó (se apartan con su motivo; ver `agente.log`) y **rojo** detenido por
 usuario inactivo. Al pasar el ratón se ve el detalle. Con clic derecho:
 
 - **Pausa privada:** no se registra nada mientras está marcada; el monitor muestra `PAUSED` y

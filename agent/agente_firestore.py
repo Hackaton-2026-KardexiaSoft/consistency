@@ -252,7 +252,7 @@ def load_config() -> dict:
     crudo = _leer_disco()
     en_texto_plano = bool(crudo.get("refreshToken")) and hay_dpapi()
     cfg = _desde_disco(crudo)
-    if en_texto_plano:
+    if en_texto_plano and cfg.get("refreshToken"):  # sin token si además había uno cifrado que ya no abre
         actualizar_config({"refreshToken": cfg["refreshToken"]})  # config viejo: se cifra el token
     env = read_env_file()
     # Un valor vacío en config.json no tapa al .env.
@@ -765,16 +765,17 @@ class Queue:
             return self.db.execute(f"SELECT COUNT(*) FROM {tabla}").fetchone()[0]
 
     def descartar_ajenos(self, uid: str) -> int:
-        """Tras un cambio de cuenta (C3): borra los eventos de otras cuentas, en la cola y apartados."""
+        """Tras un cambio de cuenta (C3): borra los eventos de otras cuentas, en la cola, apartados y rechazados."""
+        tablas = ("cola", "otra_cuenta", "rechazados")
         with self.lock:
-            filas = {t: self.db.execute(f"SELECT id, payload FROM {t}").fetchall() for t in ("cola", "otra_cuenta")}
-        borrar: dict[str, list[str]] = {"cola": [], "otra_cuenta": []}
+            filas = {t: self.db.execute(f"SELECT id, payload FROM {t}").fetchall() for t in tablas}
+        borrar: dict[str, list[str]] = {t: [] for t in tablas}
         for tabla, rows in filas.items():
             for i, p in rows:
                 try:
                     ajeno = self._open(p).get("userId") != uid
                 except Exception:  # noqa: BLE001 - ilegible: en la cola lo aparta take(); apartado, se borra
-                    ajeno = tabla == "otra_cuenta"
+                    ajeno = tabla != "cola"
                 if ajeno:
                     borrar[tabla].append(i)
         with self.lock:
