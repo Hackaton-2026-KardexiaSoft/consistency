@@ -424,6 +424,24 @@ def test_una_ventana_se_corta_cada_5_min_exactos(agente, monkeypatch):
     assert all(a["end"] == b["start"] for a, b in zip(eventos, eventos[1:]))
 
 
+def test_con_entrada_al_cambiar_de_ventana_el_tramo_se_encola_en_esa_muestra(agente, monkeypatch):
+    """Lo cerrado que termina en la última entrada (o antes) ya fue trabajo: no espera otra muestra."""
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    e.ventana = ("notepad.exe", "nota")
+    e.muestrear(5 * SEG)  # una sola muestra, con entrada justo al cambiar
+    assert [(d["app"], d["durationSec"]) for d in e.eventos()] == [("EXCEL.EXE", 60)]
+    e.ventana = ("WINWORD.EXE", "Contrato.docx - Word")
+    e.muestrear(5 * SEG, entrada=False)  # se abrió sola, sin teclado ni ratón: todavía no se sabe
+    assert len(e.eventos()) == 1 and [d["app"] for d in agente.retenidos] == ["notepad.exe"]
+
+
+def test_el_corte_de_5_min_se_encola_en_la_misma_muestra(agente, monkeypatch):
+    e = Escena(agente, monkeypatch)
+    e.muestrear(5 * MIN + 5 * SEG)  # la muestra de T0+305 s corta el primer tramo de 5 min
+    assert [d["durationSec"] for d in e.eventos()] == [300] and agente.retenidos == []
+
+
 @pytest.mark.parametrize("app", ["mstsc.exe", "MSTSC.EXE", "msrdc.exe", "Msrdc.exe"])
 def test_escritorio_remoto_es_server_con_el_titulo_tal_cual_y_corte_de_5_min(agente, monkeypatch, app):
     titulo = "SRV-CONTA01 - Conexión a Escritorio remoto  [Cliente: Ferretería López]"
@@ -1114,6 +1132,18 @@ def test_usuario_inactivo_al_releer_parametros_deja_de_capturar(con_firebase, ca
     a.load_params()
     assert a.inactivo and a.detener.is_set()
     assert "deja de capturar" in capsys.readouterr().out
+
+
+def test_con_el_usuario_desactivado_sample_ya_no_encola_nada(agente, monkeypatch):
+    """RF-CAP-08: aunque el ciclo alcance a muestrear otra vez antes de detenerse."""
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    agente.desactivar("prueba")
+    e.ventana = ("notepad.exe", "nota")
+    e.muestrear(MIN)
+    e.ventana = ("EXCEL.EXE", "Libro1.xlsx - Excel")
+    e.muestrear(6 * MIN)
+    assert e.eventos() == [] and agente.segment is None and agente.retenidos == []
 
 
 def test_usuario_borrado_deja_de_capturar(con_firebase):

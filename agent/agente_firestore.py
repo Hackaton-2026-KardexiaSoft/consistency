@@ -1398,6 +1398,12 @@ class Agent:
         print(f"El equipo estuvo suspendido o el reloj cambió ({(now - previa) // 60000} min): ese lapso no se cuenta.")
 
     def sample(self, now: int | None = None) -> None:
+        if self.inactivo:
+            # RF-CAP-08: el usuario quedó inactivo o deshabilitado; aunque el ciclo alcance a muestrear
+            # otra vez antes de detenerse, nada de lo abierto se encola (como al salir de run()).
+            self.segment = None
+            self.retenidos = []
+            return
         now = int(time.time() * 1000) if now is None else now
         self.revisar_salto(now)
         self.atender_sesion(now)
@@ -1437,7 +1443,6 @@ class Agent:
 
         if self.segment and self.segment["kind"] == "IDLE":
             self.aviso_inactividad(self.idle_desde, now)
-        self.liberar(ultima_entrada)  # hubo entrada después de estos tramos: fueron trabajo
         app, title = ventana[0], ventana[1]
         pid = ventana[2] if len(ventana) > 2 else 0
         url = self.url_navegador(app, title)
@@ -1455,15 +1460,19 @@ class Agent:
             excluded = self.es_excluido(app, title, url)
             path = self.rutas(app, title, pid) if kind == "WINDOW" and not excluded else ""
             self.segment = {"kind": kind, "app": app, "title": title, "url": url, "path": path, "start": now, "excluded": excluded}
-            return
-        if seg["url"] is None and url is not None:
-            seg["url"] = url  # llegó la URL de una ventana que se abrió sin ella: vale para todo el tramo
-        seg["excluded"] = self.es_excluido(app, title, seg["url"])  # con las exclusiones vigentes
-        if now - seg["start"] >= MAX_SEGMENT_MS:
-            # Misma ventana (también Escritorio Remoto) por 5 min: se corta en el minuto exacto y sigue.
-            corte = corte_alineado(seg["start"], now)
-            self.close_segment(corte)
-            self.segment = {**seg, "start": corte}
+        else:
+            if seg["url"] is None and url is not None:
+                seg["url"] = url  # llegó la URL de una ventana que se abrió sin ella: vale para todo el tramo
+            seg["excluded"] = self.es_excluido(app, title, seg["url"])  # con las exclusiones vigentes
+            if now - seg["start"] >= MAX_SEGMENT_MS:
+                # Misma ventana (también Escritorio Remoto) por 5 min: se corta en el minuto exacto y sigue.
+                corte = corte_alineado(seg["start"], now)
+                self.close_segment(corte)
+                self.segment = {**seg, "start": corte}
+        # Hubo entrada después de estos tramos: fueron trabajo. Va después de cerrar el tramo para que
+        # el que se acaba de cerrar (cambio de ventana o corte de 5 min) tampoco espere a la siguiente
+        # muestra si la entrada fue en ese mismo instante: solo se retiene lo que termina después.
+        self.liberar(ultima_entrada)
 
     def flush(self) -> None:
         if not self.puede_enviar():
