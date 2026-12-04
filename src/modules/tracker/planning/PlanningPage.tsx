@@ -247,7 +247,7 @@ export default function PlanningPage() {
                 ▶
               </button>
             </div>
-            <span className="muted">Horas planeadas = horas estándar de las órdenes que vencen en la semana.</span>
+            <span className="muted">Planeadas: horas estándar de las órdenes que vencen en la semana. Real: horas confirmadas o aprobadas, como en Aprobación.</span>
           </div>
           <table className="data-table">
             <thead>
@@ -258,7 +258,7 @@ export default function PlanningPage() {
                 <th className="num">Planeadas</th>
                 <th className="num">Disponibles</th>
                 <th style={{ width: '30%' }}>Carga</th>
-                <th className="num">Real registrado</th>
+                <th className="num">Real confirmado</th>
               </tr>
             </thead>
             <tbody>
@@ -286,7 +286,10 @@ export default function PlanningPage() {
                           <span style={{ width: `${pct}%` }} />
                         </div>
                       </td>
-                      <td className="num">{r.realHours} h</td>
+                      <td className="num">
+                        {r.realHours} h
+                        {r.pendingHours > 0 && <div className="muted">+{r.pendingHours} h sin confirmar</div>}
+                      </td>
                     </tr>
                   )
                 })}

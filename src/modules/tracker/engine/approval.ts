@@ -1,5 +1,11 @@
 // Aprobación semanal (CU-07, RF-APR-01 a 04): reglas de pantalla sin Firestore.
+import type { BlockStatus } from '../types'
 import { addDays, fmtDay } from './dates'
+
+// Horas reales: confirmadas o aprobadas. Sin conciliar: lo que el contador todavía no confirma.
+// Aprobación y Carga semanal cuentan con las mismas listas para que sus horas coincidan (#33).
+export const REAL_STATUSES: readonly BlockStatus[] = ['CONFIRMED', 'APPROVED']
+export const UNRECONCILED_STATUSES: readonly BlockStatus[] = ['SUGGESTED', 'UNCLASSIFIED', 'PENDING']
 
 // Domingo de la semana; la llave de la semana es el lunes.
 export function weekEnd(weekKey: string): string {

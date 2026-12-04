@@ -251,6 +251,28 @@ describe('planeación', () => {
     expect(row.overloaded).toBe(true)
   })
 
+  it('cuenta planeado y real igual que Aprobación y aparta lo no confirmado (#33)', () => {
+    const wk = weekKeyOf('2026-12-03')
+    const orders = [
+      { id: 'o1', assignedUserId: 'u1', dueDate: '2026-12-03', standardHours: 1.5, status: 'ASSIGNED' },
+      { id: 'o2', assignedUserId: 'u1', dueDate: '2026-12-04', standardHours: 2, status: 'DONE' }, // concluida: sigue planeada
+      { id: 'o3', assignedUserId: 'u1', dueDate: '2026-12-08', standardHours: 5, status: 'ASSIGNED' }, // otra semana
+      { id: 'o4', assignedUserId: 'u2', dueDate: '2026-12-03', standardHours: 3, status: 'ASSIGNED' },
+    ] as WorkOrder[]
+    const base = { ...emptyBlock('u1', '2026-12-03'), id: 'b' }
+    const blocks = [
+      { ...base, status: 'CONFIRMED', minutes: 60 },
+      { ...base, status: 'APPROVED', minutes: 30 },
+      { ...base, status: 'SUGGESTED', minutes: 45 },
+      { ...base, status: 'UNCLASSIFIED', minutes: 30 },
+      { ...base, status: 'PENDING', minutes: 15 },
+      { ...base, status: 'DISCARDED', minutes: 120 },
+      { ...emptyBlock('u2', '2026-12-03'), id: 'c', status: 'CONFIRMED', minutes: 600 },
+    ] as TrackerBlock[]
+    const [row] = weeklyWorkload([{ id: 'u1' } as never], orders, blocks, wk)
+    expect(row).toMatchObject({ plannedHours: 3.5, orders: 2, realHours: 1.5, pendingHours: 1.5 })
+  })
+
   it('semáforo y formato de horas', () => {
     expect(orderSemaphore('2026-12-05', '2026-12-03')).toBe('red')
     expect(orderSemaphore('2026-12-30', '2026-12-03')).toBe('green')

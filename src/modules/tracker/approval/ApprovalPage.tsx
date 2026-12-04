@@ -10,7 +10,7 @@ import { IDLE_REASON_LABEL, IDLE_RESOLUTION_LABEL, PROCESS_LABEL } from '../type
 import { audit, COL, readScope, teamOf, useLive, useLiveFor } from '../data'
 import { addDays, fmtClock, fmtDay, fmtHM, fmtWeek, todayKey, weekDays, weekKeyOf } from '../engine/dates'
 import { freezeCost } from '../engine/costing'
-import { closedWeeksLabel, personWeekState, unfinishedWeekWarning, weekEnd, weekInProgress, type WeekState } from '../engine/approval'
+import { closedWeeksLabel, personWeekState, UNRECONCILED_STATUSES, unfinishedWeekWarning, weekEnd, weekInProgress, type WeekState } from '../engine/approval'
 import { ErrorNote, EvidenceView, money, Stat, StatusPill, useClients } from '../ui'
 
 // Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
@@ -69,11 +69,11 @@ export default function ApprovalPage() {
         const idle = idleQ.items.filter((p) => p.userId === user.id)
         const sum = (f: (b: TrackerBlock) => boolean) => mine.filter(f).reduce((s, b) => s + b.minutes, 0)
         const pendingDays = days.filter(
-          (d) => mine.some((b) => b.date === d && ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status)) || idle.some((p) => p.date === d && p.resolution === 'PENDING')
+          (d) => mine.some((b) => b.date === d && UNRECONCILED_STATUSES.includes(b.status)) || idle.some((p) => p.date === d && p.resolution === 'PENDING')
         )
         const planned = ordersQ.items.filter((o) => o.assignedUserId === user.id && days.includes(o.dueDate)).reduce((s, o) => s + o.standardHours, 0)
         const confirmed = sum((b) => b.status === 'CONFIRMED')
-        const pending = sum((b) => ['SUGGESTED', 'UNCLASSIFIED', 'PENDING'].includes(b.status))
+        const pending = sum((b) => UNRECONCILED_STATUSES.includes(b.status))
         const approved = sum((b) => b.status === 'APPROVED')
         const approval = weeksQ.items.find((w) => w.userId === user.id)
         return {
