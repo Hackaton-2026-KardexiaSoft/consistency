@@ -13,7 +13,8 @@ import type { ExportGroup, ExportPreview } from './exportHours'
 import { buildPayload, loadExportPreview, sendApprovedHours } from './exportHours'
 import { firestoreStore } from './firestoreStore'
 import type { ClientAction, ClientResolution, FieldChange, UserAction } from './importPlan'
-import { importClients, importUsers, planClientImport, planUserImport } from './importPlan'
+import type { FeeSnapshot } from './importPlan'
+import { importClients, importUsers, planClientImport, planUserImport, readClientFees } from './importPlan'
 import { DEFAULT_PROVIDER_URL, providerApi } from './providerClient'
 import type { SyncDeps } from './store'
 import './providerSync.css'
@@ -179,7 +180,7 @@ function ConnectionBar() {
 
 // ===== Clientes =====
 function ClientsTab({ actor, active }: { actor: AppUser; active: boolean }) {
-  const [src, setSrc] = useState<{ raw: unknown[]; existing: Client[] } | null>(null)
+  const [src, setSrc] = useState<{ raw: unknown[]; existing: Client[]; fees: FeeSnapshot } | null>(null)
   const [resolutions, setResolutions] = useState<Record<string, ClientResolution>>({})
   const [busy, setBusy] = useState<'' | 'loading' | 'applying'>('')
   const [error, setError] = useState('')
@@ -190,8 +191,8 @@ function ClientsTab({ actor, active }: { actor: AppUser; active: boolean }) {
     setBusy('loading')
     setError('')
     try {
-      const [raw, existing] = await Promise.all([deps.api.getClients(), deps.store.listClients()])
-      setSrc({ raw, existing })
+      const [raw, existing, fees] = await Promise.all([deps.api.getClients(), deps.store.listClients(), readClientFees(deps)])
+      setSrc({ raw, existing, fees })
     } catch (e) {
       setError(errorText(e))
     } finally {
@@ -201,8 +202,8 @@ function ClientsTab({ actor, active }: { actor: AppUser; active: boolean }) {
   useFirstOpen(active, () => void load())
 
   // Las opciones de cada conflicto salen del plan sin decisiones, para poder cambiar de opinión.
-  const basePlan = useMemo(() => (src ? planClientImport(src.raw, src.existing) : null), [src])
-  const plan = useMemo(() => (src ? planClientImport(src.raw, src.existing, resolutions) : null), [src, resolutions])
+  const basePlan = useMemo(() => (src ? planClientImport(src.raw, src.existing, {}, src.fees) : null), [src])
+  const plan = useMemo(() => (src ? planClientImport(src.raw, src.existing, resolutions, src.fees) : null), [src, resolutions])
   const choices = useMemo(() => new Map((basePlan?.items ?? []).filter((i) => i.action === 'conflict' && i.candidates.length > 0).map((i) => [i.rfc, i.candidates])), [basePlan])
   const existingById = useMemo(() => new Map((src?.existing ?? []).map((c) => [c.id, c])), [src])
 
@@ -265,6 +266,7 @@ function ClientsTab({ actor, active }: { actor: AppUser; active: boolean }) {
       </div>
       <ErrorNote text={error} />
       {done && <div className="alert alert-success">{done}</div>}
+      {plan?.feeError && <div className="alert alert-warning">⚠ {plan.feeError}</div>}
 
       {counts && (
         <div className="tt-stats">
@@ -276,8 +278,9 @@ function ClientsTab({ actor, active }: { actor: AppUser; active: boolean }) {
         </div>
       )}
       <p className="muted pv-help">
-        Se busca por RFC normalizado y, si el cliente de la plataforma aún no tiene RFC, por razón social. Solo se escriben razón social, RFC, tipo, correo, teléfono,
-        estatus, iguala y regímenes: los alias, rutas y responsables no se tocan.
+        Se busca por RFC normalizado y, si el cliente de la plataforma aún no tiene RFC, por razón social. En el cliente solo se escriben razón social, RFC, tipo, correo,
+        teléfono, estatus y regímenes; la iguala va a sus honorarios (clientFees), que solo ve la administración, y el paquete, la tarifa de extras y el ajuste anual se
+        editan en Configuración del tracker. Los alias, rutas, responsables y CFDI por mes no se tocan.
       </p>
 
       {plan && (

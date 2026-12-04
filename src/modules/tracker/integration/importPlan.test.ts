@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import clientesDemo from '../../../../provider-mock/datos/clientes.json'
 import colaboradoresDemo from '../../../../provider-mock/datos/colaboradores.json'
-import { CLIENT_IMPORT_FIELDS, USER_IMPORT_FIELDS } from './mapping'
+import { CLIENT_IMPORT_FIELDS, FEE_IMPORT_FIELDS, USER_IMPORT_FIELDS } from './mapping'
 import { importClients, importUsers, planClientImport, planUserImport, sameValue } from './importPlan'
-import { client, fakeApi, MemoryStore, recordingAudit, user } from './testUtils'
+import { client, fakeApi, fee, MemoryStore, recordingAudit, user } from './testUtils'
 
 const prov = (rfc: string, razonSocial: string, extra: Record<string, unknown> = {}) => ({
   rfc,
@@ -51,21 +51,47 @@ describe('sameValue', () => {
 })
 
 describe('planClientImport', () => {
-  it('actualiza por RFC normalizado solo los campos permitidos y que cambiaron', () => {
-    const existing = [client('c1', { name: 'Textil', rfc: 'gtv-150312-kd4', aliases: ['tex'], paths: ['C:/T'], accountantId: 'op1', responsibleUserId: 'sup1', monthlyFee: 5000, email: 'viejo@x.test' })]
-    const plan = planClientImport([prov('GTV150312KD4', 'Textil', { igualaMensual: 6000, correo: 'viejo@x.test', telefono: '' })], existing)
+  it('actualiza por RFC normalizado solo los campos permitidos y que cambiaron; la iguala va aparte, a clientFees', () => {
+    const existing = [client('c1', { name: 'Textil', rfc: 'gtv-150312-kd4', aliases: ['tex'], paths: ['C:/T'], accountantId: 'op1', responsibleUserId: 'sup1', email: 'viejo@x.test' })]
+    const fees = { fees: [fee('c1', { monthlyFee: 5000, feePackage: 'PLUS' })], error: '' }
+    const plan = planClientImport([prov('GTV150312KD4', 'Textil', { igualaMensual: 6000, correo: 'viejo@x.test', telefono: '' })], existing, {}, fees)
     expect(plan.counts).toMatchObject({ update: 1, create: 0 })
     const [it0] = plan.items
     expect(it0).toMatchObject({ action: 'update', clientId: 'c1', matchedBy: 'RFC' })
-    expect(Object.keys(it0.data).sort()).toEqual(['monthlyFee', 'rfc', 'taxpayerTypes'])
-    expect(it0.data).toMatchObject({ rfc: 'GTV150312KD4', monthlyFee: 6000 })
+    expect(Object.keys(it0.data).sort()).toEqual(['rfc', 'taxpayerTypes'])
+    expect(it0.data).toMatchObject({ rfc: 'GTV150312KD4' })
     for (const k of Object.keys(it0.data)) expect(CLIENT_IMPORT_FIELDS).toContain(k)
+    expect(it0.fee).toEqual({ monthlyFee: 6000 }) // ya tiene documento: solo cambia la iguala
+    for (const k of Object.keys(it0.fee ?? {})) expect(FEE_IMPORT_FIELDS).toContain(k)
+    expect(it0.changes.find((c) => c.field === 'monthlyFee')).toEqual({ field: 'monthlyFee', before: 5000, after: 6000 })
   })
 
   it('no hay cambios cuando la plataforma ya coincide con el proveedor', () => {
     const p = prov('GTV150312KD4', 'Textil')
-    const existing = [client('c1', { name: 'Textil', rfc: 'GTV150312KD4', email: p.correo, phone: p.telefono, monthlyFee: 5000, taxpayerTypes: ['PM'] })]
-    expect(planClientImport([p], existing).counts).toMatchObject({ unchanged: 1, update: 0, create: 0 })
+    const existing = [client('c1', { name: 'Textil', rfc: 'GTV150312KD4', email: p.correo, phone: p.telefono, taxpayerTypes: ['PM'] })]
+    expect(planClientImport([p], existing, {}, { fees: [fee('c1', { monthlyFee: 5000 })], error: '' }).counts).toMatchObject({ unchanged: 1, update: 0, create: 0 })
+  })
+
+  it('sin documento en clientFees toma la iguala que el cliente aún traiga en clients, como withFees', () => {
+    const p = prov('GTV150312KD4', 'Textil')
+    const legacy = [client('c1', { name: 'Textil', rfc: 'GTV150312KD4', email: p.correo, phone: p.telefono, taxpayerTypes: ['PM'], monthlyFee: 5000, feePackage: 'Contabilidad', extraHourlyRate: 650, annualAdjustment: '2027-01-15' })]
+    // Misma iguala: no hay nada que escribir (migrateClientFees la moverá a clientFees).
+    expect(planClientImport([p], legacy).items[0]).toMatchObject({ action: 'unchanged', fee: null })
+    // Otra iguala: el documento nuevo conserva paquete, tarifa de extras y ajuste anual del cliente.
+    const changed = planClientImport([{ ...p, igualaMensual: 5500 }], legacy).items[0]
+    expect(changed).toMatchObject({ action: 'update', data: {} })
+    expect(changed.changes).toEqual([{ field: 'monthlyFee', before: 5000, after: 5500 }])
+    expect(changed.fee).toEqual({ monthlyFee: 5500, feePackage: 'Contabilidad', extraHourlyRate: 650, annualAdjustment: '2027-01-15' })
+  })
+
+  it('si clientFees no se pudo leer, planea los clientes sin tocar la iguala y lo dice', () => {
+    const plan = planClientImport([prov('GTV150312KD4', 'Textil'), prov('ABC010203XY1', 'Nueva')], [client('c1', { name: 'Textil' })], {}, { fees: [], error: 'sin permiso' })
+    expect(plan.feeError).toBe('sin permiso')
+    expect(plan.items.map((i) => [i.action, i.fee])).toEqual([
+      ['update', null],
+      ['create', null],
+    ])
+    expect(plan.items.flatMap((i) => i.changes).some((c) => c.field === 'monthlyFee')).toBe(false)
   })
 
   it('crea con id determinista los que no existen y omite inválidos y repetidos del proveedor', () => {
@@ -74,7 +100,9 @@ describe('planClientImport', () => {
     expect(plan.counts).toMatchObject({ create: 1, invalid: 2 })
     const created = plan.items[0]
     expect(created.clientId).toBe('prov-ABC010203XY1-2') // el id base ya estaba ocupado
-    expect(created.data).toMatchObject({ name: 'Nueva SA de CV', rfc: 'ABC010203XY1', type: 'LEGAL_ENTITY', status: 'ACTIVE', monthlyFee: 5000 })
+    expect(created.data).toMatchObject({ name: 'Nueva SA de CV', rfc: 'ABC010203XY1', type: 'LEGAL_ENTITY', status: 'ACTIVE' })
+    expect(created.data).not.toHaveProperty('monthlyFee')
+    expect(created.fee).toEqual({ monthlyFee: 5000, feePackage: '', extraHourlyRate: 0, annualAdjustment: '' }) // como feeDoc()
     expect(plan.items[1].reason).toMatch(/repetido/)
   })
 
@@ -128,18 +156,22 @@ describe('importClients', () => {
     const first = await importClients(deps, admin)
     expect(first.counts).toMatchObject({ create: 9, update: 4 })
     expect(store.clients.size).toBe(13)
+    expect(store.fees.size).toBe(13)
+    expect(store.writes).toBe(2) // clients y, después, clientFees
 
     const second = await importClients(deps, admin)
     expect(second.counts).toEqual({ create: 0, update: 0, unchanged: 13, conflict: 0, invalid: 1 })
     expect(store.clients.size).toBe(13)
-    expect(store.writes).toBe(1) // la segunda corrida no escribe
+    expect(store.fees.size).toBe(13)
+    expect(store.writes).toBe(2) // la segunda corrida no escribe
 
     const rfcs = [...store.clients.values()].map((c) => c.rfc)
     expect(new Set(rfcs).size).toBe(rfcs.length)
 
     expect(audit.calls).toHaveLength(2)
     expect(audit.calls.every((c) => c.actorId === admin.id && c.entity === 'proveedor' && c.entityId === 'clientes' && c.action === 'importar clientes')).toBe(true)
-    expect(audit.calls[0].after).toMatchObject({ creados: 9, actualizados: 4, invalidos: 1 })
+    expect(audit.calls[0].after).toMatchObject({ creados: 9, actualizados: 4, invalidos: 1, igualas: 13 })
+    expect(audit.calls[1].after).toMatchObject({ creados: 0, actualizados: 0, igualas: 0 })
   })
 
   it('no pisa aliases, rutas, contador de cartera ni responsable', async () => {
@@ -147,11 +179,55 @@ describe('importClients', () => {
     await importClients({ api: fakeApi(clientesDemo), store, audit: recordingAudit() }, admin)
     const textil = store.clients.get('seed-cli-1')!
     expect(textil).toMatchObject({ aliases: ['textil'], paths: ['C:/Clientes/Textil'], accountantId: 'seed-op-1', responsibleUserId: 'seed-sup-1' })
-    expect(textil).toMatchObject({ rfc: 'GTV150312KD4', monthlyFee: 12500, taxpayerTypes: ['PM', 'PATRON'] })
+    expect(textil).toMatchObject({ rfc: 'GTV150312KD4', taxpayerTypes: ['PM', 'PATRON'] })
     const nuevo = store.clients.get('prov-PTR210405JK2')!
     expect(nuevo).toMatchObject({ name: 'Panadería El Trigal SA de CV', status: 'ACTIVE', createdAt: expect.any(Number), updatedAt: expect.any(Number) })
     expect(nuevo).not.toHaveProperty('aliases')
     expect(nuevo).not.toHaveProperty('accountantId')
+  })
+
+  it('escribe la iguala en clientFees con quién y cuándo, sin tocar el resto de los honorarios ni clients', async () => {
+    const store = new MemoryStore(seedClients(), [], [], [fee('seed-cli-1', { monthlyFee: 10000, feePackage: 'PLUS', extraHourlyRate: 450, annualAdjustment: '2027-01-15' })])
+    store.clients.set('seed-cli-2', { ...store.clients.get('seed-cli-2')!, monthlyFee: 1, feePackage: 'Básico', cfdiPerMonth: 40 }) // datos viejos en clients
+    await importClients({ api: fakeApi(clientesDemo), store, audit: recordingAudit(), now: () => 1_800_000_000_000 }, admin)
+    const stamp = { updatedAt: 1_800_000_000_000, updatedBy: 'adm' }
+    // Con documento: solo cambia la iguala.
+    expect(store.fees.get('seed-cli-1')).toEqual({ id: 'seed-cli-1', monthlyFee: 12500, feePackage: 'PLUS', extraHourlyRate: 450, annualAdjustment: '2027-01-15', ...stamp })
+    // Sin documento: completo, como feeDoc() de data.ts, y con lo que el cliente ya traía.
+    expect(store.fees.get('prov-PTR210405JK2')).toEqual({ id: 'prov-PTR210405JK2', monthlyFee: 6200, feePackage: '', extraHourlyRate: 0, annualAdjustment: '', ...stamp })
+    expect(store.fees.get('seed-cli-2')).toEqual({ id: 'seed-cli-2', monthlyFee: 18000, feePackage: 'Básico', extraHourlyRate: 0, annualAdjustment: '', ...stamp })
+    expect(store.fees.get('prov-CDE110530UV6')?.monthlyFee).toBe(0)
+    // clients no cambia de honorarios: cfdiPerMonth se queda ahí y lo viejo lo quita migrateClientFees.
+    expect([...store.clients.values()].filter((c) => c.monthlyFee !== undefined).map((c) => [c.id, c.monthlyFee])).toEqual([['seed-cli-2', 1]])
+    expect(store.clients.get('seed-cli-2')).toMatchObject({ feePackage: 'Básico', cfdiPerMonth: 40 })
+  })
+
+  it('si clientFees no se puede leer, importa los clientes, omite la iguala y lo deja en la bitácora', async () => {
+    const store = new MemoryStore(seedClients())
+    store.failFees.read = Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' })
+    const audit = recordingAudit()
+    const plan = await importClients({ api: fakeApi(clientesDemo), store, audit }, admin)
+    expect(plan.counts).toMatchObject({ create: 9, update: 4 })
+    expect(plan.feeError).toMatch(/No se pudo leer clientFees \(Missing or insufficient permissions\.\)/)
+    expect(store.clients.size).toBe(13)
+    expect(store.fees.size).toBe(0)
+    expect(audit.calls[0]).toMatchObject({ action: 'importar clientes', after: { igualas: 0, igualaOmitida: plan.feeError } })
+  })
+
+  it('si Firestore rechaza la iguala, los clientes quedan guardados y el error lo explica', async () => {
+    const store = new MemoryStore(seedClients())
+    store.failFees.write = new Error('Missing or insufficient permissions.')
+    const audit = recordingAudit()
+    await expect(importClients({ api: fakeApi(clientesDemo), store, audit }, admin)).rejects.toThrow(/Los clientes se guardaron, pero Firestore no dejó escribir la iguala en clientFees/)
+    expect(store.clients.size).toBe(13)
+    expect(audit.calls).toEqual([expect.objectContaining({ actorId: 'adm', action: 'importar clientes (falló)', after: expect.objectContaining({ igualas: 13 }) })])
+
+    // Ya con permiso, la siguiente corrida solo escribe lo que faltó: la iguala.
+    store.failFees.write = undefined
+    const retry = await importClients({ api: fakeApi(clientesDemo), store, audit }, admin)
+    expect(retry.counts).toMatchObject({ create: 0, update: 13 })
+    expect(retry.items.every((i) => i.action !== 'update' || Object.keys(i.data).length === 0)).toBe(true)
+    expect(store.fees.size).toBe(13)
   })
 
   it('si el proveedor falla, no escribe y deja la bitácora del intento', async () => {

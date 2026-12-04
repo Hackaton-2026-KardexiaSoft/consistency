@@ -1,9 +1,9 @@
 // CatalogStore sobre Firestore. Las reglas dejan escribir clients y users a ADMIN y SUPERUSER
-// (un ADMIN no puede editar a un SUPERUSER; el plan ya lo deja fuera).
+// (un ADMIN no puede editar a un SUPERUSER; el plan ya lo deja fuera). clientFees es solo de la administración.
 import { collection, doc, getDocs, query, where } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import type { AppUser, Client } from '../../../models'
-import type { TrackerBlock } from '../types'
+import type { ClientFee, TrackerBlock } from '../types'
 import { COL, commitInChunks } from '../data'
 import type { CatalogStore } from './store'
 
@@ -16,6 +16,7 @@ async function readAll<T>(name: string): Promise<T[]> {
 
 export const firestoreStore: CatalogStore = {
   listClients: () => readAll<Client>('clients'),
+  listClientFees: () => readAll<ClientFee>(COL.fees),
   listUsers: () => readAll<AppUser>('users'),
 
   async listApprovedBlocks(month) {
@@ -29,6 +30,11 @@ export const firestoreStore: CatalogStore = {
       ...updates.map((u): Op => (b) => b.update(doc(db, 'clients', u.id), u.data)),
     ]
     await commitInChunks(ops)
+  },
+
+  async writeClientFees(fees) {
+    // merge: en un documento que ya existe solo cambia la iguala; paquete, tarifa de extras y ajuste anual se quedan.
+    await commitInChunks(fees.map((f): Op => (b) => b.set(doc(db, COL.fees, f.id), f.data, { merge: true })))
   },
 
   async writeUsers(updates) {

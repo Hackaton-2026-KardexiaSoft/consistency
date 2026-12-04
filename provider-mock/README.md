@@ -38,7 +38,8 @@ Las pruebas de la app comparan los campos que envía contra `$defs.RegistroHoras
 `datos/clientes.json` y `datos/colaboradores.json` se leen en cada petición: se pueden editar en vivo durante la demo y basta con pulsar «Revisar de nuevo» en la app.
 
 **Clientes (14)**
-- 4 con la misma razón social que los clientes del seed (`seed-cli-1` a `seed-cli-4`), que no tienen RFC. Se reconocen por razón social y se actualizan con su RFC, iguala y regímenes, sin duplicarse.
+- 4 con la misma razón social que los clientes del seed (`seed-cli-1` a `seed-cli-4`), que no tienen RFC. Se reconocen por razón social y se actualizan con su RFC y regímenes, sin duplicarse.
+- La iguala de cada cliente no va en `clients`: se guarda en `clientFees/{clientId}` (el `ClientFee` de `src/modules/tracker/types.ts`), que solo leen y escriben ADMIN y SUPERUSER. Si el cliente ya tiene documento, solo cambian `monthlyFee`, `updatedAt` y `updatedBy` (con merge); si no, se crea completo como lo hace la app (`feePackage` vacío, `extraHourlyRate` 0 y `annualAdjustment` vacío, o lo que el cliente aún traiga en `clients`). `cfdiPerMonth` sigue en `clients` y la importación no lo toca. Si `clientFees` no se deja leer, la app importa los clientes y avisa que la iguala no se tocó.
 - 9 nuevos: personas morales y físicas, RESICO, una asociación civil, un cliente `SUSPENDIDO` (queda en Pausa) y uno en `BAJA` (queda Inactivo).
 - La Panadería El Trigal trae su RFC en minúsculas y con guiones, para probar la normalización.
 - El Ing. Roberto Sánchez trae el régimen 606, que no tiene equivalente en el tracker: se importa con un aviso.

@@ -1,6 +1,6 @@
 // Dobles de prueba de la sincronización con el proveedor. Solo los usan las pruebas (*.test.ts).
 import type { AppUser, Client } from '../../../models'
-import type { TrackerBlock } from '../types'
+import type { ClientFee, TrackerBlock } from '../types'
 import type { ApprovedHoursPayload, ApprovedHoursReceipt } from './contract'
 import type { ProviderApi } from './providerClient'
 import type { AuditFn, CatalogStore, ClientCreate, DocUpdate } from './store'
@@ -60,23 +60,51 @@ export const block = (id: string, extra: Partial<TrackerBlock> = {}): TrackerBlo
   ...extra,
 })
 
-/** Almacén en memoria con la misma semántica que Firestore: set() en altas y update() en cambios. */
+/** Documento de clientFees completo, como lo deja feeDoc() de data.ts. */
+export const fee = (id: string, extra: Partial<ClientFee> = {}): ClientFee => ({
+  id,
+  monthlyFee: 0,
+  feePackage: '',
+  extraHourlyRate: 0,
+  annualAdjustment: '',
+  updatedAt: 1,
+  updatedBy: 'adm',
+  ...extra,
+})
+
+/** Almacén en memoria con la misma semántica que Firestore: set() en altas, update() en cambios y set con merge en clientFees. */
 export class MemoryStore implements CatalogStore {
   clients = new Map<string, Client>()
   users = new Map<string, AppUser>()
+  fees = new Map<string, ClientFee>()
   writes = 0
+  /** Simula reglas de clientFees que rechazan la lectura o la escritura. */
+  failFees: { read?: Error; write?: Error } = {}
 
   constructor(
     clients: Client[] = [],
     users: AppUser[] = [],
-    public blocks: TrackerBlock[] = []
+    public blocks: TrackerBlock[] = [],
+    fees: ClientFee[] = []
   ) {
     clients.forEach((c) => this.clients.set(c.id, { ...c }))
     users.forEach((u) => this.users.set(u.id, { ...u }))
+    fees.forEach((f) => this.fees.set(f.id, { ...f }))
   }
 
   async listClients() {
     return [...this.clients.values()].map((c) => ({ ...c }))
+  }
+
+  async listClientFees() {
+    if (this.failFees.read) throw this.failFees.read
+    return [...this.fees.values()].map((f) => ({ ...f }))
+  }
+
+  async writeClientFees(fees: DocUpdate<ClientFee>[]) {
+    if (this.failFees.write) throw this.failFees.write
+    this.writes += 1
+    for (const f of fees) this.fees.set(f.id, { ...this.fees.get(f.id), ...f.data, id: f.id } as ClientFee)
   }
 
   async listUsers() {

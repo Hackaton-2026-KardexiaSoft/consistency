@@ -34,6 +34,8 @@ describe('con el proveedor simulado', () => {
     expect(await api.ping()).toBe('1.0.0')
     expect((await importClients(deps, admin)).counts).toMatchObject({ create: 12, update: 1, invalid: 1 })
     expect((await importClients(deps, admin)).counts).toMatchObject({ create: 0, update: 0, unchanged: 13 })
+    expect(store.fees.get('seed-cli-1')).toMatchObject({ monthlyFee: 12500, updatedBy: 'adm' })
+    expect(store.clients.get('seed-cli-1')).not.toHaveProperty('monthlyFee')
     expect((await importUsers(deps, admin)).counts).toMatchObject({ update: 1, missing: 9, skipped: 1 })
 
     store.blocks = [

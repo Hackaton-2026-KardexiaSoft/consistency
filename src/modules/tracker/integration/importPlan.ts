@@ -1,9 +1,11 @@
 // Importación del catálogo maestro desde el proveedor (RF-ADM-07, CU-13).
-// Clientes: upsert por RFC normalizado, sin duplicar. Colaboradores: se actualizan por correo y no se crean cuentas.
+// Clientes: upsert por RFC normalizado, sin duplicar; la iguala va a clientFees/{clientId}, no a clients.
+// Colaboradores: se actualizan por correo y no se crean cuentas.
 // plan*() es puro y sirve de vista previa; import*() vuelve a leer todo, escribe y deja la bitácora.
 import type { AppUser, Client } from '../../../models'
 import type { ClientFields, UserFields } from './mapping'
-import { CLIENT_IMPORT_FIELDS, mapProviderClient, mapProviderCollaborator, normalizeEmail, normalizeName, normalizeRfc, USER_IMPORT_FIELDS } from './mapping'
+import { CLIENT_IMPORT_FIELDS, FEE_IMPORT_FIELDS, mapProviderClient, mapProviderCollaborator, normalizeEmail, normalizeName, normalizeRfc, USER_IMPORT_FIELDS } from './mapping'
+import type { ClientFee } from '../types'
 import type { SyncDeps } from './store'
 
 export interface FieldChange {
@@ -66,7 +68,8 @@ export interface ClientPlanItem {
   clientId: string // existente, nuevo o ''
   matchedBy: MatchKind
   changes: FieldChange[]
-  data: Partial<Omit<Client, 'id'>> // lo que se escribirá (sin fechas)
+  data: Partial<Omit<Client, 'id'>> // lo que se escribirá en clients (sin fechas)
+  fee: Partial<Omit<ClientFee, 'id'>> | null // lo que se escribirá en clientFees/{clientId} (sin quién ni cuándo)
   reason: string
   warnings: string[]
   candidates: ClientCandidate[] // posibles coincidencias de un conflicto
@@ -75,6 +78,13 @@ export interface ClientPlanItem {
 export interface ClientImportPlan {
   items: ClientPlanItem[]
   counts: Record<ClientAction, number>
+  feeError: string // si no se pudo leer clientFees: la iguala no se importa esta vez
+}
+
+/** Igualas actuales (clientFees). Si no se pudieron leer, error dice por qué y la iguala no se toca. */
+export interface FeeSnapshot {
+  fees: ClientFee[]
+  error: string
 }
 
 const CLIENT_ACTIONS: ClientAction[] = ['create', 'update', 'unchanged', 'conflict', 'invalid']
@@ -90,7 +100,34 @@ export function newClientId(rfc: string, used: Set<string>): string {
 
 const candidate = (c: Client): ClientCandidate => ({ id: c.id, name: c.name, rfc: normalizeRfc(c.rfc) })
 
-export function planClientImport(raw: unknown[], existing: Client[], resolutions: Record<string, ClientResolution> = {}): ClientImportPlan {
+/** Honorarios que un cliente aún trae en clients, de antes de separarlos (migrateClientFees de data.ts los mueve). */
+function legacyFee(c: Client): Partial<Omit<ClientFee, 'id'>> | null {
+  const { monthlyFee, feePackage, extraHourlyRate, annualAdjustment } = c
+  const legacy = { monthlyFee, feePackage, extraHourlyRate, annualAdjustment }
+  return Object.values(legacy).some((v) => v !== undefined) ? legacy : null
+}
+
+export function planClientImport(
+  raw: unknown[],
+  existing: Client[],
+  resolutions: Record<string, ClientResolution> = {},
+  fees: FeeSnapshot = { fees: [], error: '' }
+): ClientImportPlan {
+  const feesById = new Map(fees.fees.map((f) => [f.id, f]))
+  // La iguala vigente es la de clientFees y, sin documento, la que el cliente aún traiga en clients (como withFees de data.ts).
+  // Con documento solo cambia la iguala (merge). Sin documento se crea completo, como feeDoc() de data.ts.
+  const feeDiff = (f: ClientFields, clientId: string, client: Client | null) => {
+    if (fees.error) return { changes: [] as FieldChange[], fee: null }
+    const saved = feesById.get(clientId)
+    const legacy = client ? legacyFee(client) : null
+    const { changes, data } = diff(FEE_IMPORT_FIELDS, f, saved ?? legacy)
+    if (!changes.length) return { changes, fee: null }
+    const next = data as Partial<Omit<ClientFee, 'id'>>
+    const fee: Partial<Omit<ClientFee, 'id'>> = saved
+      ? next
+      : { feePackage: legacy?.feePackage ?? '', extraHourlyRate: legacy?.extraHourlyRate ?? 0, annualAdjustment: legacy?.annualAdjustment ?? '', ...next }
+    return { changes, fee }
+  }
   const byRfc = groupBy(existing, (c) => normalizeRfc(c.rfc))
   const byName = groupBy(existing, (c) => normalizeName(c.name))
   const usedIds = new Set(existing.map((c) => c.id))
@@ -100,7 +137,7 @@ export function planClientImport(raw: unknown[], existing: Client[], resolutions
 
   for (const r of raw) {
     const m = mapProviderClient(r)
-    const blank = { clientId: '', matchedBy: '' as MatchKind, changes: [], data: {}, reason: '', warnings: [] as string[], candidates: [] as ClientCandidate[] }
+    const blank = { clientId: '', matchedBy: '' as MatchKind, changes: [], data: {}, fee: null, reason: '', warnings: [] as string[], candidates: [] as ClientCandidate[] }
     if (!m.ok) {
       items.push({ ...blank, action: 'invalid', label: m.label, rfc: normalizeRfc((r as { rfc?: unknown } | null)?.rfc), reason: m.error })
       continue
@@ -156,17 +193,29 @@ export function planClientImport(raw: unknown[], existing: Client[], resolutions
       }
       claimed.add(target.id)
       const { changes, data } = diff(CLIENT_IMPORT_FIELDS, f, target)
-      items.push({ ...base, action: changes.length ? 'update' : 'unchanged', clientId: target.id, matchedBy, changes, data: data as Partial<Omit<Client, 'id'>> })
+      const fee = feeDiff(f, target.id, target)
+      const all = [...changes, ...fee.changes]
+      items.push({
+        ...base,
+        action: all.length ? 'update' : 'unchanged',
+        clientId: target.id,
+        matchedBy,
+        changes: all,
+        data: data as Partial<Omit<Client, 'id'>>,
+        fee: fee.fee,
+      })
       continue
     }
 
     const { changes, data } = diff(CLIENT_IMPORT_FIELDS, f, null)
     const full: Partial<Omit<Client, 'id'>> = { status: 'ACTIVE', email: '', phone: '', ...(data as Partial<Omit<Client, 'id'>>) }
-    items.push({ ...base, action: 'create', clientId: newClientId(f.rfc, usedIds), changes, data: full })
+    const clientId = newClientId(f.rfc, usedIds)
+    const fee = feeDiff(f, clientId, null)
+    items.push({ ...base, action: 'create', clientId, changes: [...changes, ...fee.changes], data: full, fee: fee.fee })
   }
 
   const counts = Object.fromEntries(CLIENT_ACTIONS.map((a) => [a, items.filter((i) => i.action === a).length])) as Record<ClientAction, number>
-  return { items, counts }
+  return { items, counts, feeError: fees.error }
 }
 
 function clientSummary(plan: ClientImportPlan) {
@@ -179,12 +228,23 @@ function clientSummary(plan: ClientImportPlan) {
     invalidos: plan.counts.invalid,
     rfcCreados: rfcs('create'),
     rfcActualizados: rfcs('update'),
+    igualas: plan.items.filter((i) => i.fee).length,
+    ...(plan.feeError ? { igualaOmitida: plan.feeError } : {}),
+  }
+}
+
+/** Lee clientFees. Si las reglas no lo dejan leer, los clientes se importan igual y la iguala se omite con aviso. */
+export async function readClientFees(deps: SyncDeps): Promise<FeeSnapshot> {
+  try {
+    return { fees: await deps.store.listClientFees(), error: '' }
+  } catch (e) {
+    return { fees: [], error: `No se pudo leer clientFees (${(e as Error).message}); la iguala no se importa esta vez.` }
   }
 }
 
 export async function previewClientImport(deps: SyncDeps, resolutions: Record<string, ClientResolution> = {}): Promise<ClientImportPlan> {
-  const [raw, existing] = await Promise.all([deps.api.getClients(), deps.store.listClients()])
-  return planClientImport(raw, existing, resolutions)
+  const [raw, existing, fees] = await Promise.all([deps.api.getClients(), deps.store.listClients(), readClientFees(deps)])
+  return planClientImport(raw, existing, resolutions, fees)
 }
 
 /** Vuelve a leer proveedor y plataforma, aplica el plan y deja una entrada en la bitácora (también si falla). */
@@ -194,8 +254,17 @@ export async function importClients(deps: SyncDeps, actor: AppUser, resolutions:
     plan = await previewClientImport(deps, resolutions)
     const now = (deps.now ?? Date.now)()
     const creates = plan.items.filter((i) => i.action === 'create').map((i) => ({ id: i.clientId, data: { ...i.data, createdAt: now, updatedAt: now } as Omit<Client, 'id'> }))
-    const updates = plan.items.filter((i) => i.action === 'update').map((i) => ({ id: i.clientId, data: { ...i.data, updatedAt: now } }))
+    const updates = plan.items.filter((i) => i.action === 'update' && Object.keys(i.data).length).map((i) => ({ id: i.clientId, data: { ...i.data, updatedAt: now } }))
+    const fees = plan.items.flatMap((i) => (i.fee ? [{ id: i.clientId, data: { ...i.fee, updatedAt: now, updatedBy: actor.id } }] : []))
     if (creates.length || updates.length) await deps.store.writeClients(creates, updates)
+    // La iguala va después de los clientes: así una regla de clientFees que pida que el cliente exista acepta también a los nuevos.
+    if (fees.length) {
+      try {
+        await deps.store.writeClientFees(fees)
+      } catch (e) {
+        throw new Error(`Los clientes se guardaron, pero Firestore no dejó escribir la iguala en clientFees: ${(e as Error).message}`)
+      }
+    }
   } catch (e) {
     await deps.audit(actor, 'proveedor', 'clientes', 'importar clientes (falló)', null, { error: (e as Error).message, ...(plan ? clientSummary(plan) : {}) })
     throw e

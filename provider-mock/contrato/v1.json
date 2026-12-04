@@ -67,7 +67,7 @@
       "626": "RESICO"
     },
     "tieneNomina": "true agrega PATRON a taxpayerTypes",
-    "igualaMensual": "monthlyFee (MXN sin IVA)"
+    "igualaMensual": "clientFees/{clientId}.monthlyFee (MXN sin IVA). Solo la ve la administración; no se escribe en clients."
   },
   "$defs": {
     "Cliente": {

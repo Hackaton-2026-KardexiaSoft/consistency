@@ -23,9 +23,11 @@ vi.mock('../data', () => ({ audit: (...args: Parameters<typeof h.audit>) => h.au
 vi.mock('./firestoreStore', () => ({
   firestoreStore: {
     listClients: () => h.store.listClients(),
+    listClientFees: () => h.store.listClientFees(),
     listUsers: () => h.store.listUsers(),
     listApprovedBlocks: (month: string) => h.store.listApprovedBlocks(month),
     writeClients: (...args: Parameters<MemoryStore['writeClients']>) => h.store.writeClients(...args),
+    writeClientFees: (...args: Parameters<MemoryStore['writeClientFees']>) => h.store.writeClientFees(...args),
     writeUsers: (...args: Parameters<MemoryStore['writeUsers']>) => h.store.writeUsers(...args),
   },
 }))
@@ -96,13 +98,29 @@ describe('pantalla del proveedor', () => {
 
     await within(clients).findByText(/Importación aplicada: 2 nuevo\(s\), 1 actualizado\(s\), 0 sin cambios, 1 sin importar/)
     expect([...h.store.clients.keys()].sort()).toEqual(['c1', 'c2', 'prov-CAU180921QJ7', 'prov-TRN170606T52'])
-    expect(h.store.clients.get('c1')).toMatchObject({ rfc: 'GTV150312KD4', monthlyFee: 12500 })
+    expect(h.store.clients.get('c1')).toMatchObject({ rfc: 'GTV150312KD4' })
+    expect(h.store.clients.get('c1')).not.toHaveProperty('monthlyFee')
+    expect(h.store.fees.get('c1')).toMatchObject({ monthlyFee: 12500, updatedBy: 'adm' })
+    expect(h.store.fees.get('prov-CAU180921QJ7')).toMatchObject({ monthlyFee: 18000 })
     expect(h.store.clients.get('c2')?.rfc).toBe('CAU180921QJ8')
     expect(h.audit.calls).toEqual([expect.objectContaining({ actorId: 'adm', entity: 'proveedor', action: 'importar clientes' })])
 
     const again = await within(clients).findByRole('button', { name: 'Aplicar importación (0 nuevos, 0 actualizaciones)' })
     expect((again as HTMLButtonElement).disabled).toBe(true)
-    expect(h.store.writes).toBe(1)
+    expect(h.store.writes).toBe(2) // clients y clientFees, una sola vez
+  })
+
+  it('si clientFees no se deja leer, avisa y aun así importa los clientes', async () => {
+    const ui = userEvent.setup()
+    h.store.failFees.read = new Error('Missing or insufficient permissions.')
+    render(<ProviderSyncPage />)
+    const { clients } = sections()
+
+    await within(clients).findByText(/No se pudo leer clientFees \(Missing or insufficient permissions\.\); la iguala no se importa esta vez/)
+    await ui.click(within(clients).getByRole('button', { name: 'Aplicar importación (1 nuevos, 1 actualizaciones)' }))
+    await within(clients).findByText(/Importación aplicada: 1 nuevo\(s\), 1 actualizado\(s\)/)
+    expect(h.store.clients.get('prov-TRN170606T52')).toMatchObject({ rfc: 'TRN170606T52' })
+    expect(h.store.fees.size).toBe(0)
   })
 
   it('actualiza colaboradores por correo y lista los que faltan sin crear cuentas', async () => {

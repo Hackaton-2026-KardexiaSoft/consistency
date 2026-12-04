@@ -99,8 +99,10 @@ const PERSON_TYPE: Record<string, ClientType> = { MORAL: 'LEGAL_ENTITY', FISICA:
 const CLIENT_STATUS: Record<string, ClientStatus> = { ACTIVO: 'ACTIVE', SUSPENDIDO: 'PAUSED', BAJA: 'INACTIVE' }
 
 /** Los únicos campos de clients que escribe la importación (nunca aliases, paths, accountantId ni responsibleUserId). */
-export const CLIENT_IMPORT_FIELDS = ['name', 'rfc', 'type', 'email', 'phone', 'status', 'monthlyFee', 'taxpayerTypes'] as const
+export const CLIENT_IMPORT_FIELDS = ['name', 'rfc', 'type', 'email', 'phone', 'status', 'taxpayerTypes'] as const
 export type ClientImportField = (typeof CLIENT_IMPORT_FIELDS)[number]
+/** La iguala no va en clients: se guarda en clientFees/{clientId}, que solo ve la administración. */
+export const FEE_IMPORT_FIELDS = ['monthlyFee'] as const
 
 export interface ClientFields {
   name: string
@@ -109,7 +111,7 @@ export interface ClientFields {
   status?: ClientStatus // ausente si el estatus del proveedor no se reconoce
   email?: string // ausente si viene vacío: no borra el que ya está
   phone?: string
-  monthlyFee?: number
+  monthlyFee?: number // va a clientFees, no a clients
   taxpayerTypes?: TaxpayerType[] // ausente si el proveedor no manda regímenes
 }
 
