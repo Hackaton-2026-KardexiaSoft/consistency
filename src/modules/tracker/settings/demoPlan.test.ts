@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { AppUser, Client } from '../../../models'
 import type { BlockStatus, LevelCost } from '../types'
-import { demoFee, finishedWorkdays, missingFeeFields, planSimulatedMonth, planWeekApprovals, previousValues, simulationMessage, workdays } from './demoPlan'
+import { clientMargins } from '../engine/costing'
+import { clientsWithoutFee, demoFee, finishedWorkdays, missingFeeFields, planSimulatedMonth, planWeekApprovals, previousValues, simulationMessage, workdays } from './demoPlan'
 
 describe('completar datos de prueba', () => {
   it('solo llena los campos vacíos de la iguala (#19)', () => {
@@ -107,6 +108,27 @@ describe('simular mes aprobado', () => {
       { id: 'op1_2026-11-02', userId: 'op1', weekKey: '2026-11-02', status: 'APPROVED', approvedBy: 'admin', approvedByName: 'Laura Méndez', approvedAt: 5, totalMinutes: 105, totalCost: 150.67 },
     ])
     expect(open).toEqual(['op2_2026-11-09', 'op4_2026-11-23'])
+  })
+
+  it('con pocos clientes deja sin iguala al último activo y sigue saliendo un margen negativo (#20)', () => {
+    // El seed local: 4 clientes activos, ninguno cae en i % 7 === 6.
+    const four = [
+      { id: 'c0', name: 'Café La Esquina', type: 'LEGAL_ENTITY', status: 'ACTIVE', accountantId: 'op1' },
+      { id: 'c1', name: 'Constructora Aurora', type: 'LEGAL_ENTITY', status: 'ACTIVE', accountantId: 'op1' },
+      { id: 'c2', name: 'Dr. Héctor Villanueva', type: 'PHYSICAL_PERSON', status: 'ACTIVE', accountantId: 'op1' },
+      { id: 'c3', name: 'Grupo Textil', type: 'LEGAL_ENTITY', status: 'ACTIVE', accountantId: 'op1' },
+    ] as Client[]
+    const noFee = clientsWithoutFee(four)
+    expect([...noFee]).toEqual(['c3'])
+    const withFee = four.map((c, i) => ({ ...c, ...missingFeeFields(c, demoFee(c, i, '2026-12-03', noFee.has(c.id))) }))
+    expect(withFee.map((c) => c.monthlyFee)).toEqual([1800, 7800, 3900, undefined])
+    const planned = planSimulatedMonth({ ...base, clients: withFee })
+    const margins = clientMargins(planned.map((p) => ({ id: p.id, ...p.block })), withFee)
+    expect(margins.find((r) => r.clientId === 'c3')?.fee).toBeNull()
+    expect(margins.find((r) => r.clientId === 'c0')!.margin).toBeLessThan(0)
+    // Con siete o más activos se conserva la regla de uno de cada siete.
+    const nine = Array.from({ length: 9 }, (_, i) => ({ id: `c${i}`, status: 'ACTIVE' as const }))
+    expect([...clientsWithoutFee(nine)]).toEqual(['c6'])
   })
 
   it('dice qué simuló y qué cerró, en singular o plural', () => {

@@ -17,6 +17,15 @@ export function demoFee(c: Pick<Client, 'type'>, i: number, today: string, witho
   }
 }
 
+// Clientes que quedan sin iguala (HU-32): uno de cada siete (i % 7 === 6) y, con menos de 7 clientes
+// activos, también el último activo en el mismo orden, para que el margen siempre muestre uno (#20).
+export function clientsWithoutFee(clients: Pick<Client, 'id' | 'status'>[]): Set<string> {
+  const ids = new Set(clients.filter((_, i) => i % 7 === 6).map((c) => c.id))
+  const active = clients.filter((c) => c.status === 'ACTIVE')
+  if (active.length && active.length < 7) ids.add(active[active.length - 1].id)
+  return ids
+}
+
 // Solo los campos vacíos de la iguala (0, '' o ausentes): nunca reemplaza un valor (#19).
 export function missingFeeFields(current: Partial<FeeData>, demo: FeeData): Partial<FeeData> {
   const out: Partial<FeeData> = {}

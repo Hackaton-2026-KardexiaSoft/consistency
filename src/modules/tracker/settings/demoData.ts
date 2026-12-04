@@ -7,7 +7,7 @@ import type { ClientFee, IdlePeriod, LevelCost, TaxpayerType, TrackerBlock, Trac
 import { DEFAULT_PARAMS } from '../types'
 import { audit, clearClientFeeFields, COL, commitInChunks, FEE_FIELDS, feeDoc, saveParams, withFees } from '../data'
 import { fmtMonth, todayKey, weekKeyOf } from '../engine/dates'
-import { demoFee, finishedWorkdays, missingFeeFields, planSimulatedMonth, planWeekApprovals, previousValues, simulationMessage } from './demoPlan'
+import { clientsWithoutFee, demoFee, finishedWorkdays, missingFeeFields, planSimulatedMonth, planWeekApprovals, previousValues, simulationMessage } from './demoPlan'
 
 const STOP = new Set(['grupo', 'comercializadora', 'servicios', 'sa', 'de', 'cv', 'sc', 'la', 'el', 'los', 'las', 'y', 'del', 'cia', 'industrias', 'distribuidora', 'constructora', 'despacho', 'sapi', 'srl', 's.a.', 'c.v.'])
 
@@ -63,6 +63,7 @@ export async function seedDemoData(actor: AppUser): Promise<string> {
   let changedClients = 0
   let changedFees = 0
   const today = todayKey()
+  const noFee = clientsWithoutFee(clients)
   const details: { id: string; before: Record<string, unknown>; after: Record<string, unknown> }[] = []
 
   clients.forEach((c, i) => {
@@ -94,8 +95,8 @@ export async function seedDemoData(actor: AppUser): Promise<string> {
       if (t.includes('PATRON') && !c.employees) data.employees = 5 + ((i * 7) % 40)
     }
     // Iguala (clientFees): solo los campos vacíos y con merge; nunca reemplaza un valor (#19).
-    // Uno de cada siete queda sin iguala para mostrar el aviso (HU-32).
-    const fill = missingFeeFields(c, demoFee(c, i, today, i % 7 === 6))
+    // Algunos quedan sin iguala para mostrar el aviso (HU-32, #20).
+    const fill = missingFeeFields(c, demoFee(c, i, today, noFee.has(c.id)))
     if (Object.keys(fill).length) {
       // Sin documento se crea completo con lo que el cliente aún traiga en clients (como withFees).
       const fee = fees.has(c.id) ? { ...fill, updatedAt: Date.now(), updatedBy: actor.id } : feeDoc({ ...c, ...fill }, actor)
