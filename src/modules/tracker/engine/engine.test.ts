@@ -1,0 +1,208 @@
+import { describe, expect, it } from 'vitest'
+import type { Client } from '../../../models'
+import type { ClassificationRule, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
+import { classifyClient, classifyEvents, classifyProcess, isExcluded } from './classify'
+import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, splitMinutes } from './consolidate'
+import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
+import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
+import { fmtHM, weekKeyOf } from './dates'
+
+const client = (id: string, extra: Partial<Client> = {}): Client => ({
+  id,
+  name: `Cliente ${id}`,
+  type: 'LEGAL_ENTITY',
+  status: 'ACTIVE',
+  email: '',
+  phone: '',
+  createdAt: 0,
+  ...extra,
+})
+
+const T0 = new Date(2026, 11, 3, 9, 0).getTime()
+let n = 0
+const ev = (extra: Partial<TrackerEvent>): TrackerEvent => {
+  n += 1
+  const start = extra.start ?? T0 + n * 60000
+  const durationSec = extra.durationSec ?? 600
+  return {
+    id: `e${n}`,
+    userId: 'u1',
+    deviceId: 'pc1',
+    deviceName: 'PC-1',
+    app: 'EXCEL.EXE',
+    title: '',
+    url: '',
+    start,
+    end: start + durationSec * 1000,
+    durationSec,
+    kind: 'WINDOW',
+    date: '2026-12-03',
+    source: 'SIMULATOR',
+    createdAt: 0,
+    ...extra,
+  }
+}
+
+const clients = [
+  client('A', { name: 'Abarrotes La Esperanza SA de CV', rfc: 'ALE010101AB1', aliases: ['esperanza'], paths: ['C:/Clientes/Esperanza'] }),
+  client('B', { name: 'Constructora Beta', rfc: 'CBE020202CD2', aliases: ['beta', 'cbeta'] }),
+  client('C', { name: 'Grupo Gamma', aliases: ['beta'] }),
+]
+
+describe('clasificación', () => {
+  it('prioriza la ruta sobre alias y reglas (RN-14)', () => {
+    const rule: ClassificationRule = { id: 'r', kind: 'KEYWORD', pattern: 'nomina', clientId: 'B', process: '', learned: true, active: true, createdBy: '', createdByName: '', createdAt: 0 }
+    const r = classifyClient(ev({ title: 'nomina.xlsx', path: 'C:\\Clientes\\Esperanza\\nomina.xlsx' }), clients, [rule])
+    expect(r).toEqual({ clientId: 'A', detection: 'PATH' })
+  })
+
+  it('reconoce RFC en el título (nivel 2, RN-23)', () => {
+    expect(classifyClient(ev({ title: 'Portal SAT - CBE020202CD2' }), clients).detection).toBe('HEADER')
+  })
+
+  it('no adivina si el alias apunta a dos clientes (RN-15)', () => {
+    const r = classifyClient(ev({ title: 'Reporte beta.xlsx' }), clients)
+    expect(r.clientId).toBe('')
+    expect(r.ambiguous?.sort()).toEqual(['B', 'C'])
+  })
+
+  it('asigna proceso por palabras clave sin falsos positivos', () => {
+    expect(classifyProcess(ev({ title: 'Nomina 2a quincena.xlsx' }))).toBe('NOMINAS')
+    expect(classifyProcess(ev({ app: 'chrome.exe', url: 'https://portal.sat.gob.mx/declaraciones' }))).toBe('IMPUESTOS')
+    expect(classifyProcess(ev({ app: 'notepad.exe', title: 'manual de usuario' }))).toBe('OTROS')
+    expect(classifyProcess(ev({ app: 'WhatsApp.exe', title: 'WhatsApp' }))).toBe('COMUNICACION')
+    expect(classifyProcess(ev({ kind: 'SERVER', app: 'mstsc.exe' }))).toBe('TRABAJO_SERVIDOR')
+  })
+
+  it('hereda el cliente a una comunicación corta entre trabajo del mismo cliente (RF-CLA-03)', () => {
+    const events = [
+      ev({ start: T0, durationSec: 1200, title: 'Esperanza balanza.xlsx' }),
+      ev({ start: T0 + 1200000, durationSec: 180, app: 'WhatsApp.exe', title: 'WhatsApp' }),
+      ev({ start: T0 + 1380000, durationSec: 900, title: 'Esperanza polizas.xlsx' }),
+    ]
+    const out = classifyEvents(events, { clients, rules: [], orders: [], inheritWindowMin: 5 })
+    expect(out[1].clientId).toBe('A')
+    expect(out[1].detection).toBe('INHERIT')
+  })
+
+  it('propone la orden planeada para Trabajo en servidor (HU-26)', () => {
+    const order = { id: 'o1', clientId: 'B', process: 'NOMINAS', dueDate: '2026-12-15', status: 'ASSIGNED', period: '2026-12-Q1' } as WorkOrder
+    const out = classifyEvents([ev({ kind: 'SERVER', app: 'mstsc.exe', title: 'Escritorio remoto' })], { clients, rules: [], orders: [order], inheritWindowMin: 5 })
+    expect(out[0]).toMatchObject({ clientId: 'B', orderId: 'o1', detection: 'ORDER' })
+  })
+
+  it('descarta apps y dominios excluidos (RN-08)', () => {
+    expect(isExcluded({ app: 'chrome.exe', url: 'https://www.mibanco.com/inicio' }, [], ['mibanco.com'])).toBe(true)
+    expect(isExcluded({ app: 'Spotify.exe', url: '' }, ['spotify.exe'], [])).toBe(true)
+    expect(isExcluded({ app: 'EXCEL.EXE', url: '' }, ['spotify.exe'], ['mibanco.com'])).toBe(false)
+  })
+})
+
+describe('englobe', () => {
+  it('consolida por llave y suma solo tiempo activo (RF-CLA-05)', () => {
+    const events = [
+      ev({ start: T0, durationSec: 600, title: 'Esperanza balanza.xlsx' }),
+      ev({ start: T0 + 3600000, durationSec: 900, title: 'Esperanza polizas.xlsx' }),
+      ev({ start: T0 + 7200000, durationSec: 300, title: 'Documento sin cliente' }),
+    ]
+    const cls = classifyEvents(events, { clients, rules: [], orders: [], inheritWindowMin: 5 })
+    const blocks = consolidate(cls, 'u1')
+    const a = blocks.find((b) => b.clientId === 'A')!
+    expect(a.minutes).toBe(25)
+    expect(a.status).toBe('SUGGESTED')
+    expect(blocks.find((b) => !b.clientId)?.status).toBe('UNCLASSIFIED')
+  })
+
+  it('suma a bloques automáticos abiertos con la misma llave', () => {
+    const existing = { ...emptyBlock('u1', '2026-12-03'), id: 'b1', clientId: 'A', process: 'CONTABILIDAD', minutes: 10, minutesMeasured: 10, status: 'SUGGESTED', eventIds: ['x'] } as TrackerBlock
+    const fresh = [{ ...emptyBlock('u1', '2026-12-03'), clientId: 'A', process: 'CONTABILIDAD' as const, minutes: 5, minutesMeasured: 5, eventIds: ['y'] }]
+    const plan = mergeWithExisting(fresh, [existing])
+    expect(plan.create).toHaveLength(0)
+    expect(plan.update[0].data.minutes).toBe(15)
+  })
+
+  it('genera inactividad solo desde el umbral (RF-CAP-07)', () => {
+    const idle = idlePeriodsFrom([ev({ kind: 'IDLE', durationSec: 360 }), ev({ kind: 'IDLE', durationSec: 120 })], 'u1', 5)
+    expect(idle).toHaveLength(1)
+    expect(idle[0].minutes).toBe(6)
+  })
+
+  it('valida dividir y fusionar (RF-CON-10)', () => {
+    expect(splitMinutes(60, 20)).toEqual({ keep: 40, moved: 20 })
+    expect(() => splitMinutes(60, 60)).toThrow()
+    const b = { ...emptyBlock('u1', '2026-12-03'), id: 'b' } as TrackerBlock
+    expect(() => mergeBlocks([b])).toThrow()
+    expect(mergeBlocks([{ ...b, minutes: 10 }, { ...b, minutes: 15 }]).minutes).toBe(25)
+  })
+
+  it('impide confirmar con bloques sin cliente o inactividad sin motivo (CU-03)', () => {
+    const b = { ...emptyBlock('u1', '2026-12-03'), id: 'b' } as TrackerBlock
+    expect(dayBlockers([b], [])).toHaveLength(1)
+    expect(dayBlockers([{ ...b, clientId: 'A', status: 'PENDING' }], [])).toHaveLength(0)
+  })
+})
+
+describe('costeo', () => {
+  const costs: LevelCost[] = [
+    { id: '1', level: 2, hourlyCost: 200, validFrom: '2026-01-01', validTo: '2026-11-30', createdAt: 0, createdBy: '' },
+    { id: '2', level: 2, hourlyCost: 250, validFrom: '2026-12-01', validTo: '', createdAt: 0, createdBy: '' },
+  ]
+
+  it('usa el costo vigente en la fecha del bloque (RF-COS-01)', () => {
+    expect(levelCostAt(costs, 2, '2026-11-15')).toBe(200)
+    expect(levelCostAt(costs, 2, '2026-12-03')).toBe(250)
+    expect(freezeCost({ minutes: 90, date: '2026-12-03' }, 2, costs).frozenCost).toBe(375)
+  })
+
+  it('rechaza vigencias traslapadas (RF-ADM-03)', () => {
+    expect(validateLevelCost(costs, { level: 2, hourlyCost: 300, validFrom: '2026-12-15', validTo: '' })).toMatch(/traslapa/)
+    expect(validateLevelCost(costs, { level: 3, hourlyCost: 300, validFrom: '2026-12-15', validTo: '' })).toBeNull()
+  })
+
+  it('calcula margen solo con bloques aprobados y señala clientes sin iguala (HU-32)', () => {
+    const base = { ...emptyBlock('u1', '2026-12-03'), process: 'CONTABILIDAD' as const }
+    const blocks = [
+      { ...base, id: '1', clientId: 'A', status: 'APPROVED', minutes: 120, frozenCost: 500 },
+      { ...base, id: '2', clientId: 'A', status: 'CONFIRMED', minutes: 600, frozenCost: null },
+      { ...base, id: '3', clientId: 'B', status: 'APPROVED', minutes: 60, frozenCost: 250 },
+    ] as TrackerBlock[]
+    const rows = clientMargins(blocks, [client('A', { monthlyFee: 3000 }), client('B')])
+    const a = rows.find((r) => r.clientId === 'A')!
+    expect(a.margin).toBe(2500)
+    expect(a.minutes).toBe(120)
+    expect(rows.find((r) => r.clientId === 'B')).toMatchObject({ fee: null, margin: -250 })
+    expect(rows[0].clientId).toBe('B') // de menor a mayor margen
+  })
+})
+
+describe('planeación', () => {
+  it('genera órdenes sin duplicar y según el tipo de contribuyente (HU-30)', () => {
+    const cs = [client('A', { taxpayerTypes: ['PM', 'PATRON'], responsibleUserId: 'u1' })]
+    const dic = generateOrders(cs, '2026-12')
+    const ids = dic.map((o) => o.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(dic.find((o) => o.templateKey === 'ISR_PROV')?.dueDate).toBe('2026-12-17')
+    expect(dic.some((o) => o.templateKey === 'AGUINALDO')).toBe(true)
+    expect(dic.filter((o) => o.templateKey === 'NOMINA')).toHaveLength(2)
+    expect(dic[0].status).toBe('ASSIGNED')
+  })
+
+  it('respeta el nivel requerido (RN-11)', () => {
+    expect(canAssign({ level: 1 }, { requiredLevel: 3 })).toBe(false)
+    expect(canAssign({ level: 4 }, { requiredLevel: 3 })).toBe(true)
+  })
+
+  it('marca sobrecarga (HU-31)', () => {
+    const wk = weekKeyOf('2026-12-17')
+    const orders = Array.from({ length: 5 }, (_, i) => ({ id: `o${i}`, assignedUserId: 'u1', dueDate: '2026-12-17', standardHours: 10, status: 'ASSIGNED' })) as WorkOrder[]
+    const [row] = weeklyWorkload([{ id: 'u1' } as never], orders, [], wk)
+    expect(row.plannedHours).toBe(50)
+    expect(row.overloaded).toBe(true)
+  })
+
+  it('semáforo y formato de horas', () => {
+    expect(orderSemaphore('2026-12-05', '2026-12-03')).toBe('red')
+    expect(orderSemaphore('2026-12-30', '2026-12-03')).toBe('green')
+    expect(fmtHM(95)).toBe('1:35')
+  })
+})

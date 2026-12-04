@@ -1,0 +1,135 @@
+// Costeo y margen (RF-COS-01 a 04, RF-COB-01 a 03, RN-05, RN-06, RN-12).
+import type { Client, ClientRate } from '../../../models'
+import type { LevelCost, ProcessKey, TrackerBlock, WorkOrder } from '../types'
+
+const OPEN_END = '9999-12-31'
+
+// Costo por hora del nivel vigente en la fecha.
+export function levelCostAt(costs: LevelCost[], level: number | undefined, dateKey: string): number | undefined {
+  if (!level) return undefined
+  return costs.find((c) => c.level === level && c.validFrom <= dateKey && dateKey <= (c.validTo || OPEN_END))?.hourlyCost
+}
+
+// RF-ADM-03: vigencias del mismo nivel que no se traslapan.
+export function validateLevelCost(
+  existing: LevelCost[],
+  candidate: { level: number; hourlyCost: number; validFrom: string; validTo: string }
+): string | null {
+  if (!(candidate.level >= 1 && candidate.level <= 6)) return 'El nivel debe estar entre 1 y 6.'
+  if (!(candidate.hourlyCost > 0)) return 'El costo por hora debe ser mayor a 0.'
+  if (!candidate.validFrom) return 'Indica desde cuándo aplica.'
+  if (candidate.validTo && candidate.validTo < candidate.validFrom) return 'La fecha final no puede ser anterior a la inicial.'
+  const end = candidate.validTo || OPEN_END
+  const clash = existing.find(
+    (c) => c.level === candidate.level && candidate.validFrom <= (c.validTo || OPEN_END) && c.validFrom <= end
+  )
+  return clash ? `Se traslapa con la vigencia ${clash.validFrom} → ${clash.validTo || 'sin fin'} del nivel ${clash.level}.` : null
+}
+
+// RN-06: costo congelado al aprobar.
+export function freezeCost(
+  block: Pick<TrackerBlock, 'minutes' | 'date'>,
+  level: number | undefined,
+  costs: LevelCost[]
+): { frozenLevel: number | null; frozenHourlyCost: number | null; frozenCost: number | null } {
+  const hourly = levelCostAt(costs, level, block.date)
+  if (hourly === undefined) return { frozenLevel: level ?? null, frozenHourlyCost: null, frozenCost: null }
+  return {
+    frozenLevel: level ?? null,
+    frozenHourlyCost: hourly,
+    frozenCost: Math.round((block.minutes / 60) * hourly * 100) / 100,
+  }
+}
+
+export interface ClientMarginRow {
+  clientId: string
+  clientName: string
+  fee: number | null // iguala; null = sin iguala
+  extras: number
+  cost: number
+  minutes: number
+  margin: number
+  marginPct: number | null
+  missingCostMinutes: number
+  missingExtraRate: boolean
+}
+
+function extraRate(client: Client | undefined, rates: ClientRate[], dateKey: string): number | undefined {
+  if (client?.extraHourlyRate) return client.extraHourlyRate
+  return rates.find((r) => r.clientId === client?.id && r.validFrom <= dateKey && dateKey <= (r.validTo || OPEN_END))?.hourlyRate
+}
+
+// RN-12: margen = iguala + extras cobrados − costo de bloques aprobados del mes.
+export function clientMargins(blocks: TrackerBlock[], clients: Client[], rates: ClientRate[] = []): ClientMarginRow[] {
+  const approved = blocks.filter((b) => b.status === 'APPROVED' && b.clientId)
+  const byClient = new Map<string, TrackerBlock[]>()
+  for (const b of approved) byClient.set(b.clientId, [...(byClient.get(b.clientId) ?? []), b])
+
+  const ids = new Set<string>([...byClient.keys(), ...clients.filter((c) => c.status === 'ACTIVE' && c.monthlyFee).map((c) => c.id)])
+  const rows: ClientMarginRow[] = []
+  for (const id of ids) {
+    const client = clients.find((c) => c.id === id)
+    const list = byClient.get(id) ?? []
+    const cost = list.reduce((s, b) => s + (b.frozenCost ?? 0), 0)
+    const missingCostMinutes = list.filter((b) => b.frozenCost == null).reduce((s, b) => s + b.minutes, 0)
+    let extras = 0
+    let missingExtraRate = false
+    for (const b of list.filter((x) => x.isExtra)) {
+      const rate = extraRate(client, rates, b.date)
+      if (rate === undefined) missingExtraRate = true
+      else extras += (b.minutes / 60) * rate
+    }
+    const fee = client?.monthlyFee ? client.monthlyFee : null
+    const income = (fee ?? 0) + extras
+    const margin = income - cost
+    rows.push({
+      clientId: id,
+      clientName: client?.name ?? '(cliente eliminado)',
+      fee,
+      extras: Math.round(extras * 100) / 100,
+      cost: Math.round(cost * 100) / 100,
+      minutes: list.reduce((s, b) => s + b.minutes, 0),
+      margin: Math.round(margin * 100) / 100,
+      marginPct: income > 0 ? Math.round((margin / income) * 1000) / 10 : null,
+      missingCostMinutes,
+      missingExtraRate,
+    })
+  }
+  return rows.sort((a, b) => a.margin - b.margin)
+}
+
+export function processBreakdown(blocks: TrackerBlock[]): { process: ProcessKey; minutes: number; cost: number }[] {
+  const acc = new Map<ProcessKey, { minutes: number; cost: number }>()
+  for (const b of blocks.filter((x) => x.status === 'APPROVED')) {
+    const cur = acc.get(b.process) ?? { minutes: 0, cost: 0 }
+    cur.minutes += b.minutes
+    cur.cost += b.frozenCost ?? 0
+    acc.set(b.process, cur)
+  }
+  return [...acc.entries()].map(([process, v]) => ({ process, ...v })).sort((a, b) => b.minutes - a.minutes)
+}
+
+// RF-COS-03: planeado contra real por orden (horas confirmadas o aprobadas).
+export function orderProgress(orders: WorkOrder[], blocks: TrackerBlock[]): { order: WorkOrder; realHours: number; deviationPct: number | null }[] {
+  const real = new Map<string, number>()
+  for (const b of blocks) {
+    if (!b.orderId || (b.status !== 'APPROVED' && b.status !== 'CONFIRMED')) continue
+    real.set(b.orderId, (real.get(b.orderId) ?? 0) + b.minutes / 60)
+  }
+  return orders.map((order) => {
+    const realHours = Math.round((real.get(order.id) ?? 0) * 10) / 10
+    const deviationPct = order.standardHours > 0 ? Math.round(((realHours - order.standardHours) / order.standardHours) * 100) : null
+    return { order, realHours, deviationPct }
+  })
+}
+
+// RF-COB-03: iguala sugerida = costo estándar mensual del paquete × (1 + margen objetivo).
+export function suggestedFee(clientOrders: WorkOrder[], costs: LevelCost[], dateKey: string, targetMargin = 0.35): number | null {
+  let total = 0
+  for (const o of clientOrders) {
+    const hourly = levelCostAt(costs, Math.max(1, o.requiredLevel), dateKey)
+    if (hourly === undefined) return null
+    total += o.standardHours * hourly
+  }
+  return total > 0 ? Math.round(total * (1 + targetMargin)) : null
+}

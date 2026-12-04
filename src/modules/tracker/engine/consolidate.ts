@@ -1,0 +1,217 @@
+// Englobe de eventos en bloques (RF-CLA-05, RF-CLA-06, RN-02, RN-03)
+// y detección de periodos inactivos (RF-CAP-07).
+import type { BlockTool, DetectionLevel, IdlePeriod, ProcessKey, TrackerBlock, TrackerEvent } from '../types'
+import type { ClassifiedEvent } from './classify'
+import { monthOf, weekKeyOf } from './dates'
+
+export type NewBlock = Omit<TrackerBlock, 'id'>
+
+export function blockKey(b: { date: string; clientId: string; process: ProcessKey; orderId: string }): string {
+  return `${b.date}|${b.clientId}|${b.process}|${b.orderId}`
+}
+
+function topTools(events: TrackerEvent[], limit = 8): BlockTool[] {
+  const acc = new Map<string, BlockTool>()
+  for (const e of events) {
+    const k = `${e.app}|${e.title}`
+    const t = acc.get(k) ?? { app: e.app, title: e.title, minutes: 0 }
+    t.minutes += e.durationSec / 60
+    acc.set(k, t)
+  }
+  return [...acc.values()]
+    .sort((a, b) => b.minutes - a.minutes)
+    .slice(0, limit)
+    .map((t) => ({ ...t, minutes: Math.round(t.minutes * 10) / 10 }))
+}
+
+function dominantDetection(events: ClassifiedEvent[]): DetectionLevel {
+  const acc = new Map<DetectionLevel, number>()
+  for (const e of events) acc.set(e.detection, (acc.get(e.detection) ?? 0) + e.durationSec)
+  return [...acc.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'NONE'
+}
+
+export function emptyBlock(userId: string, date: string, now = Date.now()): NewBlock {
+  return {
+    userId,
+    date,
+    weekKey: weekKeyOf(date),
+    month: monthOf(date),
+    clientId: '',
+    process: 'OTROS',
+    orderId: '',
+    start: now,
+    end: now,
+    minutesMeasured: 0,
+    minutes: 0,
+    origin: 'AUTO',
+    adjustReason: '',
+    status: 'UNCLASSIFIED',
+    detection: 'NONE',
+    tools: [],
+    eventIds: [],
+    note: '',
+    isRework: false,
+    reworkCause: '',
+    isExtra: false,
+    returnComment: '',
+    frozenLevel: null,
+    frozenHourlyCost: null,
+    frozenCost: null,
+    approvedBy: '',
+    approvedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+// Agrupa por llave usuario + fecha + cliente + proceso + orden. Solo suma tiempo activo (RN-03).
+export function consolidate(events: ClassifiedEvent[], userId: string, now = Date.now()): NewBlock[] {
+  const groups = new Map<string, ClassifiedEvent[]>()
+  for (const e of events) {
+    if (e.kind === 'IDLE') continue
+    const k = blockKey(e)
+    const list = groups.get(k) ?? []
+    list.push(e)
+    groups.set(k, list)
+  }
+  const blocks: NewBlock[] = []
+  for (const list of groups.values()) {
+    const first = list[0]
+    const seconds = list.reduce((s, e) => s + e.durationSec, 0)
+    const minutes = Math.round(seconds / 60)
+    if (minutes < 1) continue
+    blocks.push({
+      ...emptyBlock(userId, first.date, now),
+      clientId: first.clientId,
+      process: first.process,
+      orderId: first.orderId,
+      start: Math.min(...list.map((e) => e.start)),
+      end: Math.max(...list.map((e) => e.end)),
+      minutesMeasured: minutes,
+      minutes,
+      status: first.clientId ? 'SUGGESTED' : 'UNCLASSIFIED',
+      detection: dominantDetection(list),
+      tools: topTools(list),
+      eventIds: list.map((e) => e.id),
+    })
+  }
+  return blocks.sort((a, b) => a.start - b.start)
+}
+
+export interface MergePlan {
+  create: NewBlock[]
+  update: { id: string; data: Partial<TrackerBlock> }[]
+}
+
+// Integra bloques nuevos con los que ya existen en el día sin pisar lo que el contador ya revisó.
+export function mergeWithExisting(fresh: NewBlock[], existing: TrackerBlock[], now = Date.now()): MergePlan {
+  const plan: MergePlan = { create: [], update: [] }
+  const open = new Map<string, TrackerBlock>()
+  for (const b of existing) {
+    if (b.origin === 'AUTO' && (b.status === 'SUGGESTED' || b.status === 'UNCLASSIFIED')) open.set(blockKey(b), b)
+  }
+  for (const nb of fresh) {
+    const target = open.get(blockKey(nb))
+    if (!target) {
+      plan.create.push(nb)
+      continue
+    }
+    const tools = topTools(
+      [...target.tools, ...nb.tools].map((t, i) => ({
+        id: String(i),
+        app: t.app,
+        title: t.title,
+        durationSec: t.minutes * 60,
+      })) as unknown as TrackerEvent[]
+    )
+    const minutes = target.minutes + nb.minutes
+    plan.update.push({
+      id: target.id,
+      data: {
+        minutes,
+        minutesMeasured: target.minutesMeasured + nb.minutesMeasured,
+        start: Math.min(target.start, nb.start),
+        end: Math.max(target.end, nb.end),
+        eventIds: [...target.eventIds, ...nb.eventIds],
+        tools,
+        updatedAt: now,
+      },
+    })
+  }
+  return plan
+}
+
+// Periodos de inactividad iguales o mayores al umbral (RF-CAP-07).
+export function idlePeriodsFrom(
+  events: TrackerEvent[],
+  userId: string,
+  thresholdMin: number,
+  now = Date.now()
+): (Omit<IdlePeriod, 'id'> & { id: string })[] {
+  return events
+    .filter((e) => e.kind === 'IDLE' && e.durationSec >= thresholdMin * 60)
+    .sort((a, b) => a.start - b.start)
+    .map((e) => ({
+      id: `${userId}_${e.start}`,
+      userId,
+      date: e.date,
+      weekKey: weekKeyOf(e.date),
+      start: e.start,
+      end: e.end,
+      minutes: Math.round(e.durationSec / 60),
+      reason: '',
+      reasonNote: '',
+      evidence: null,
+      resolution: 'PENDING',
+      clientId: '',
+      process: '',
+      blockId: '',
+      needsReview: false,
+      createdAt: now,
+      updatedAt: now,
+    }))
+}
+
+// ===== Acciones de conciliación (RF-CON-03, RF-CON-10) =====
+
+// Divide un bloque: devuelve los minutos que quedan y los del bloque nuevo.
+export function splitMinutes(total: number, part: number): { keep: number; moved: number } {
+  if (!(part > 0) || part >= total) throw new Error('La parte a separar debe ser mayor a 0 y menor al total del bloque.')
+  return { keep: total - part, moved: part }
+}
+
+// Fusiona dos o más bloques en el primero; conserva la suma.
+export function mergeBlocks(blocks: TrackerBlock[]): Partial<TrackerBlock> {
+  if (blocks.length < 2) throw new Error('Para fusionar se necesitan dos o más bloques.')
+  const days = new Set(blocks.map((b) => b.date))
+  if (days.size > 1) throw new Error('Solo se pueden fusionar bloques del mismo día.')
+  const [first] = blocks
+  return {
+    minutes: blocks.reduce((s, b) => s + b.minutes, 0),
+    minutesMeasured: blocks.reduce((s, b) => s + b.minutesMeasured, 0),
+    start: Math.min(...blocks.map((b) => b.start)),
+    end: Math.max(...blocks.map((b) => b.end)),
+    eventIds: blocks.flatMap((b) => b.eventIds),
+    tools: topTools(
+      blocks.flatMap((b) => b.tools).map((t) => ({ app: t.app, title: t.title, durationSec: t.minutes * 60 })) as unknown as TrackerEvent[]
+    ),
+    origin: blocks.some((b) => b.origin !== 'AUTO') ? 'ADJUSTED' : first.origin,
+  }
+}
+
+// RN-04: un día no suma más de 24 h ni se registra en fechas futuras.
+export function validateDay(minutesTotal: number, dateKey: string, today: string): string | null {
+  if (dateKey > today) return 'No se puede registrar tiempo en fechas futuras.'
+  if (minutesTotal > 24 * 60) return 'El día no puede sumar más de 24 horas.'
+  return null
+}
+
+// CU-03 paso 5: qué impide confirmar el día.
+export function dayBlockers(blocks: TrackerBlock[], idle: IdlePeriod[]): string[] {
+  const out: string[] = []
+  const unclassified = blocks.filter((b) => b.status === 'UNCLASSIFIED' || (!b.clientId && b.status !== 'DISCARDED'))
+  if (unclassified.length) out.push(`${unclassified.length} bloque(s) sin cliente`)
+  const pendingIdle = idle.filter((p) => p.resolution === 'PENDING' || !p.reason)
+  if (pendingIdle.length) out.push(`${pendingIdle.length} inactividad(es) sin motivo`)
+  return out
+}
