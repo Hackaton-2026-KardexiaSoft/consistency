@@ -14,9 +14,9 @@ import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import { notifyUser } from '../../services/notify'
 import { formatClock, formatHours } from '../../services/billing'
 import { timeAgo } from '../../services/period'
-import { ArrowLeft, CircleCheck, History, Pause, Pencil, Play, Plus, Send, Square } from 'lucide-react'
-import { Avatar, Field, SectionCard, ToneCell } from '../../components/ui'
-import { PriorityTag, TaskStatusBadge } from './PriorityTag'
+import { ArrowLeft, CircleCheck, Pause, Pencil, Play, Plus, Send, Square } from 'lucide-react'
+import { Avatar, Field, Modal, ToneCell } from '../../components/ui'
+import { TaskStatusBadge } from './PriorityTag'
 import { deadlineText, taskTone } from './taskTone'
 import { Task, TaskStatus, TaskPriority, Project, Client, TimeEntry } from '../../models'
 
@@ -41,6 +41,7 @@ export default function TaskDetailPage() {
   const [sent, setSent] = useState(false)
   const [timerError, setTimerError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+  const [tab, setTab] = useState<'work' | 'comments' | 'time' | 'history'>('work')
 
   useEffect(() => {
     const u1 = tasksService.subscribeOne(taskId, setTask)
@@ -159,7 +160,6 @@ export default function TaskDetailPage() {
   const otherActive = !!timer.active && !mine
 
   const handleStart = async () => setTimerError(await timer.start(activity))
-  const due = task.dueDate ? new Date(task.dueDate + 'T12:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }).replace('.', '') : 'sin fecha'
 
   const tone = taskTone(task)
   const doneSubtasks = subtasks.filter((st) => st.done).length
@@ -175,174 +175,197 @@ export default function TaskDetailPage() {
     .filter((item, i, all) => !(item.done && all[i - 1]?.done && all[i - 1].at === item.at))
   const fmtDateTime = (ms: number) => new Date(ms).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
+  const tabs = [
+    { id: 'work', label: 'Trabajo', count: subtasks.length ? `${doneSubtasks}/${subtasks.length}` : undefined },
+    { id: 'comments', label: 'Comentarios', count: comments.length || undefined },
+    { id: 'time', label: 'Tiempo', count: formatHours(totalSeconds) },
+    { id: 'history', label: 'Historial', count: timeline.length || undefined },
+  ] as const
+  const propCell = 'grid min-w-0 content-start gap-1.5 border-0 border-solid border-border px-4 py-3 [&:not(:first-child)]:border-l max-md:[&:not(:first-child)]:border-l-0 max-md:border-t max-md:first:border-t-0'
+
   return (
-    <div className="mx-auto min-w-0 max-w-[1320px]">
+    <div className="mx-auto min-w-0 max-w-[1100px]">
       {back}
-      <header className="mb-6 grid gap-2">
-        <p className="eyebrow">{client?.name ?? 'Sin cliente'} · {project?.name ?? 'Sin proyecto'}</p>
-        <div className="flex flex-wrap items-center gap-3">
+      <header className="mb-5 flex flex-wrap items-start justify-between gap-4">
+        <div className="grid min-w-0 flex-[1_1_420px] gap-2">
+          <p className="eyebrow">{client?.name ?? 'Sin cliente'} · {project?.name ?? 'Sin proyecto'}</p>
           {editing
-            ? <input aria-label="Título de la tarea" className="field min-w-[280px] grow font-display text-[1.4rem] font-semibold" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+            ? <input aria-label="Título de la tarea" className="field w-full font-display text-[1.4rem] font-semibold" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
             : <h1 className="m-0">{task.title}</h1>}
-          <TaskStatusBadge status={task.status} overdue={isOverdue(task)} />
-          <PriorityTag priority={task.priority} />
+          <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
+            <TaskStatusBadge status={task.status} overdue={isOverdue(task)} />
+            {task.assignedBy && task.assignedBy !== task.assignedUserId && <span>Asignada por {userName(task.assignedBy)}</span>}
+          </p>
         </div>
-        <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-          <span className="inline-flex items-center gap-1.5"><Avatar name={userName(task.assignedUserId)} size={22} muted={!task.assignedUserId} />Asignada a <strong className="text-ink">{task.assignedUserId ? userName(task.assignedUserId) : 'nadie'}</strong></span>
-          {task.assignedBy && task.assignedBy !== task.assignedUserId && <span>· por {userName(task.assignedBy)}</span>}
-          <span>· Vence <time dateTime={task.dueDate} className={`font-mono ${tone === 'late' ? 'font-semibold text-danger-ink' : 'text-ink'}`}>{due}</time></span>
-        </p>
+
+        <section aria-label="Cronómetro de la tarea" className="flex flex-wrap items-center gap-2 rounded-[10px] bg-ink py-2 pr-2 pl-4 text-white">
+          <span className="grid leading-tight">
+            <span className="text-[0.62rem] font-semibold tracking-[0.1em] text-nav-label uppercase">{mine ? (timer.running ? 'En curso' : 'En pausa') : 'Cronómetro'}</span>
+            <span className="font-mono text-[1.3rem] font-medium tabular-nums">{mine ? formatClock(timer.elapsed) : '00:00:00'}</span>
+          </span>
+          {mine ? (
+            <>
+              {timer.running
+                ? <button className="inline-grid size-10 cursor-pointer place-items-center rounded-md border-0 bg-white/10 text-white hover:bg-white/20" onClick={timer.pause} aria-label="Pausar"><Pause size={16} aria-hidden="true" /></button>
+                : <button className="inline-grid size-10 cursor-pointer place-items-center rounded-md border-0 bg-white/10 text-white hover:bg-white/20" onClick={timer.resume} aria-label="Reanudar"><Play size={16} aria-hidden="true" /></button>}
+              <button className="inline-grid size-10 cursor-pointer place-items-center rounded-md border-0 bg-brass text-ink hover:bg-brass-hover" onClick={timer.stop} aria-label="Detener"><Square size={14} aria-hidden="true" /></button>
+            </>
+          ) : (
+            <button className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-md border-0 bg-brass px-3 text-sm font-semibold text-ink hover:bg-brass-hover disabled:opacity-50" onClick={handleStart} disabled={otherActive} title={otherActive ? 'Tienes un cronómetro en curso en otra actividad' : undefined}><Play size={15} aria-hidden="true" /> Iniciar</button>
+          )}
+          <button className="inline-flex min-h-10 cursor-pointer items-center rounded-md border-0 bg-transparent px-2.5 text-sm font-semibold text-nav-text hover:bg-white/10 hover:text-white" onClick={() => { setSent(false); setShowManual(true) }}>Solicitar registro</button>
+        </section>
       </header>
 
-      <div className="flex flex-wrap items-start gap-5">
-        <div className="grid min-w-0 flex-[2_1_520px] gap-5">
-          <SectionCard
-            title="Descripción"
-            actions={!isOperator && !editing && <button className="btn btn-ghost btn-sm" onClick={startEdit}><Pencil size={14} aria-hidden="true" /> Editar</button>}
-          >
-            {editing ? (
-              <div className="grid gap-3">
-                <textarea aria-label="Descripción" className="field min-h-[120px] w-full resize-y leading-relaxed" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
-                <div className="flex gap-2"><button className="btn btn-sm" onClick={saveEdit}>Guardar</button><button className="btn btn-ghost btn-sm" onClick={() => setEditing(false)}>Cancelar</button></div>
-              </div>
-            ) : (
-              <p className="m-0 leading-relaxed whitespace-pre-wrap">{task.description || <span className="text-muted">Sin descripción.</span>}</p>
-            )}
-          </SectionCard>
+      {otherActive && <p className="alert alert-info">Tienes un cronómetro en curso en otra actividad. Detenlo para iniciar este.</p>}
+      {timerError && <p role="alert" className="alert alert-error">{timerError}</p>}
+      {sent && <p role="status" className="alert alert-success">Solicitud enviada. Las horas se sumarán al aprobarla.</p>}
+      {saveError && <p role="alert" className="alert alert-error">{saveError}</p>}
+      {showManual && (
+        <Modal title="Solicitar registro de tiempo" description={task.title} onClose={() => setShowManual(false)} width={520}>
+          <LateTimeForm embedded activity={activity} onCancel={() => setShowManual(false)} onSent={() => { setSent(true); setShowManual(false) }} />
+        </Modal>
+      )}
 
-          <SectionCard
-            title="Subtareas"
-            actions={subtasks.length > 0 && <span className="font-mono text-sm text-muted">{doneSubtasks}/{subtasks.length}</span>}
-          >
-            {subtasks.length > 0 && (
-              <div aria-hidden="true" className="mb-3 h-1.5 overflow-hidden rounded-sm bg-subtle">
-                <div className="h-full bg-success" style={{ width: `${(doneSubtasks / subtasks.length) * 100}%` }} />
-              </div>
-            )}
-            <ul className="m-0 list-none p-0">
-              {subtasks.map((st) => (
-                <li key={st.id} className="border-0 border-b border-solid border-subtle">
-                  <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[0.92rem]">
-                    <input type="checkbox" className="size-4 accent-[var(--action)]" checked={st.done} onChange={() => toggleSubtask(st.id)} />
-                    <span className={st.done ? 'text-muted line-through' : undefined}>{st.title}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-3 flex gap-2">
-              <input aria-label="Nueva subtarea" className="field min-w-0 flex-1" placeholder="Agregar subtarea…" value={newSubtask} onChange={(e) => setNewSubtask(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addSubtask()} />
-              <button className="btn btn-ghost" onClick={addSubtask}><Plus size={16} aria-hidden="true" /> Agregar</button>
-            </div>
-          </SectionCard>
+      <section aria-label="Propiedades de la tarea" className="mb-6 grid overflow-hidden rounded-[10px] border border-solid border-border bg-surface md:grid-cols-[1.1fr_1.3fr_1fr_1.1fr_0.8fr]">
+        <div className={propCell}>
+          <span className="text-[0.66rem] font-semibold tracking-[0.08em] text-muted uppercase">Plazo</span>
+          <span className="flex items-center gap-2"><ToneCell tone={tone} size="sm" /><strong className="text-sm">{deadlineText(task)}</strong></span>
+        </div>
+        <Field label="Estado" className={propCell}>
+          <select className="field w-full" value={task.status} onChange={(e) => changeStatus(e.target.value as TaskStatus)}>
+            {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <Field label="Responsable" className={propCell}>
+          <select className="field w-full" value={task.assignedUserId} disabled={isOperator} onChange={(e) => changeAssignee(e.target.value)}>
+            <option value="">Sin asignar</option>
+            {users.filter((u) => u.active || u.id === task.assignedUserId).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        </Field>
+        <Field label="Prioridad" className={propCell}>
+          <select className="field w-full" value={task.priority} disabled={isOperator} onChange={(e) => save({ priority: e.target.value as TaskPriority })}>
+            {Object.entries(PRIORITY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </Field>
+        <Field label="Fecha límite" className={propCell}>
+          <input className="field w-full font-mono" type="date" value={task.dueDate} disabled={isOperator} onChange={(e) => save({ dueDate: e.target.value })} />
+        </Field>
+      </section>
 
-          <SectionCard title="Comentarios" actions={comments.length > 0 && <span className="font-mono text-sm text-muted">{comments.length}</span>}>
-            {comments.length === 0 && <p className="mt-0 text-sm text-muted">Aún no hay comentarios.</p>}
-            <ul className="m-0 grid list-none gap-4 p-0">
-              {comments.map((c) => (
-                <li key={c.id} className="flex gap-3">
-                  <Avatar name={c.userName} size={32} />
-                  <div className="min-w-0 flex-1 rounded-lg bg-canvas px-3.5 py-2.5 text-[0.9rem]">
-                    <p className="m-0 flex flex-wrap items-baseline gap-x-2"><strong className="text-[0.85rem]">{c.userName}</strong><small className="text-xs text-muted">{timeAgo(c.createdAt)}</small></p>
-                    <p className="mx-0 mt-1 mb-0 wrap-anywhere whitespace-pre-wrap">{c.text}</p>
-                  </div>
+      <div role="tablist" aria-label="Secciones de la tarea" className="mb-5 flex gap-1 overflow-x-auto border-0 border-b border-solid border-border">
+        {tabs.map(t => (
+          <button key={t.id} type="button" role="tab" id={`tarea-tab-${t.id}`} aria-selected={tab === t.id} aria-controls={`tarea-panel-${t.id}`} onClick={() => setTab(t.id)}
+            className={`-mb-px inline-flex min-h-11 cursor-pointer items-center gap-2 border-0 border-b-2 border-solid bg-transparent px-4 text-sm font-semibold whitespace-nowrap ${tab === t.id ? 'border-brass text-ink' : 'border-transparent text-muted hover:text-ink'}`}>
+            {t.label}{t.count !== undefined && <span className="rounded-full bg-subtle px-2 font-mono text-xs">{t.count}</span>}
+          </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" id={`tarea-panel-${tab}`} aria-labelledby={`tarea-tab-${tab}`} className="min-w-0">
+        {tab === 'work' && (
+          <div className="grid gap-8">
+            <section aria-labelledby="titulo-descripcion" className="grid gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="titulo-descripcion" className="m-0 text-[1.1rem]">Descripción</h2>
+                {!isOperator && !editing && <button className="btn btn-ghost btn-sm" onClick={startEdit}><Pencil size={14} aria-hidden="true" /> Editar</button>}
+              </div>
+              {editing ? (
+                <div className="grid gap-3">
+                  <textarea aria-label="Descripción" className="field min-h-[140px] w-full resize-y leading-relaxed" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+                  <div className="flex gap-2"><button className="btn btn-sm" onClick={saveEdit}>Guardar</button><button className="btn btn-ghost btn-sm" onClick={() => setEditing(false)}>Cancelar</button></div>
+                </div>
+              ) : (
+                <p className="m-0 max-w-[75ch] leading-relaxed whitespace-pre-wrap">{task.description || <span className="text-muted">Sin descripción.</span>}</p>
+              )}
+            </section>
+
+            <section aria-labelledby="titulo-subtareas" className="grid gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 id="titulo-subtareas" className="m-0 text-[1.1rem]">Subtareas</h2>
+                {subtasks.length > 0 && <span className="font-mono text-sm text-muted">{doneSubtasks}/{subtasks.length}</span>}
+              </div>
+              {subtasks.length > 0 && <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-sm bg-subtle"><div className="h-full bg-success" style={{ width: `${(doneSubtasks / subtasks.length) * 100}%` }} /></div>}
+              <ul className="m-0 list-none overflow-hidden rounded-[10px] border border-solid border-border bg-surface p-0">
+                {subtasks.map((st) => (
+                  <li key={st.id} className="border-0 border-b border-solid border-subtle">
+                    <label className="flex min-h-11 cursor-pointer items-center gap-3 px-4 text-[0.92rem]">
+                      <input type="checkbox" className="size-4 accent-[var(--action)]" checked={st.done} onChange={() => toggleSubtask(st.id)} />
+                      <span className={st.done ? 'text-muted line-through' : undefined}>{st.title}</span>
+                    </label>
+                  </li>
+                ))}
+                <li className="flex gap-2 bg-canvas px-3 py-2.5">
+                  <input aria-label="Nueva subtarea" className="field min-w-0 flex-1" placeholder="Agregar subtarea…" value={newSubtask} onChange={(e) => setNewSubtask(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addSubtask()} />
+                  <button className="btn btn-ghost" onClick={addSubtask}><Plus size={16} aria-hidden="true" /> Agregar</button>
                 </li>
-              ))}
-            </ul>
-            <div className="mt-4 flex items-start gap-3 border-0 border-t border-solid border-border pt-4">
+              </ul>
+            </section>
+          </div>
+        )}
+
+        {tab === 'comments' && (
+          <section aria-label="Comentarios" className="grid max-w-[760px] gap-5">
+            <div className="flex items-start gap-3">
               <Avatar name={profile.name} size={32} />
               <div className="grid min-w-0 flex-1 gap-2">
-                <textarea aria-label="Nuevo comentario" className="field min-h-[72px] w-full resize-y" rows={2} placeholder="Escribe un comentario…" value={commentText} onChange={(e) => setCommentText(e.target.value)} />
+                <textarea aria-label="Nuevo comentario" className="field min-h-[80px] w-full resize-y" rows={2} placeholder="Escribe un comentario…" value={commentText} onChange={(e) => setCommentText(e.target.value)} />
                 <button className="btn btn-sm justify-self-end" onClick={addComment} disabled={!commentText.trim()}><Send size={14} aria-hidden="true" /> Comentar</button>
               </div>
             </div>
-          </SectionCard>
-        </div>
-
-        <aside aria-label="Ficha de la tarea" className="grid min-w-0 flex-[1_1_300px] gap-5">
-          <section aria-label="Cronómetro" className="timer-card grid gap-1 text-left">
-            <span className="text-[0.68rem] font-semibold tracking-[0.08em] text-info-ink uppercase">{mine ? (timer.running ? 'Tiempo en curso' : 'Cronómetro en pausa') : 'Cronómetro'}</span>
-            <span className="timer-display my-1 text-[2.3rem]">{mine ? formatClock(timer.elapsed) : '00:00:00'}</span>
-            <div className="flex flex-wrap gap-2">
-              {mine ? (
-                <>
-                  {timer.running
-                    ? <button className="btn btn-ghost" onClick={timer.pause}><Pause size={15} aria-hidden="true" /> Pausar</button>
-                    : <button className="btn btn-ghost" onClick={timer.resume}><Play size={15} aria-hidden="true" /> Reanudar</button>}
-                  <button className="btn" onClick={timer.stop}><Square size={13} aria-hidden="true" /> Detener</button>
-                </>
-              ) : (
-                <button className="btn" onClick={handleStart} disabled={otherActive}><Play size={15} aria-hidden="true" /> Iniciar</button>
-              )}
-              <button className="btn btn-ghost" aria-expanded={showManual} onClick={() => { setSent(false); setShowManual(v => !v) }}>Solicitar registro</button>
-            </div>
-            {otherActive && <p className="mx-0 mt-2 mb-0 text-[0.82rem] text-muted">Tienes un cronómetro en curso en otra actividad. Detenlo para iniciar este.</p>}
-            {timerError && <p role="alert" className="mx-0 mt-2 mb-0 text-[0.82rem] text-danger-ink">{timerError}</p>}
-            {sent && <p role="status" className="mx-0 mt-2 mb-0 text-[0.82rem] text-success-ink">Solicitud enviada. Las horas se sumarán al aprobarla.</p>}
-            {showManual && <div className="mt-3"><LateTimeForm activity={activity} onSent={() => { setSent(true); setShowManual(false) }} /></div>}
-          </section>
-
-          <SectionCard title="Detalles">
-            {saveError && <p role="alert" className="alert alert-error">{saveError}</p>}
-            <div className="mb-4 flex items-center gap-3 rounded-lg bg-canvas px-3 py-2.5">
-              <ToneCell tone={tone} />
-              <span className="grid gap-0.5"><strong className="text-sm">{deadlineText(task)}</strong><span className="text-xs text-muted">Semáforo de vencimiento</span></span>
-            </div>
-            <div className="grid gap-3.5">
-              <Field label="Estado">
-                <select className="field w-full" value={task.status} onChange={(e) => changeStatus(e.target.value as TaskStatus)}>
-                  {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </select>
-              </Field>
-              <Field label="Responsable">
-                <select className="field w-full" value={task.assignedUserId} disabled={isOperator} onChange={(e) => changeAssignee(e.target.value)}>
-                  <option value="">Sin asignar</option>
-                  {users.filter((u) => u.active || u.id === task.assignedUserId).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Prioridad">
-                <select className="field w-full" value={task.priority} disabled={isOperator} onChange={(e) => save({ priority: e.target.value as TaskPriority })}>
-                  {Object.entries(PRIORITY_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </select>
-              </Field>
-              <div className="grid grid-cols-2 gap-3">
-                <Field label="Fecha límite">
-                  <input className="field w-full font-mono" type="date" value={task.dueDate} disabled={isOperator} onChange={(e) => save({ dueDate: e.target.value })} />
-                </Field>
-                <Field label="Horas est.">
-                  <input className="field w-full font-mono" type="number" min="0" step="0.5" value={task.estimatedHours ?? 0} disabled={isOperator} onChange={(e) => save({ estimatedHours: Number(e.target.value) })} />
-                </Field>
-              </div>
-            </div>
-          </SectionCard>
-
-          <SectionCard title="Tiempo registrado">
-            <p className="m-0 font-mono text-[1.9rem] leading-none font-medium text-ink">
-              {formatHours(totalSeconds)}{!!task.estimatedHours && <span className="text-base font-normal text-muted"> / {task.estimatedHours} h</span>}
-            </p>
-            {estimatedSeconds > 0 && (
-              <div aria-hidden="true" className="mt-3 h-1.5 overflow-hidden rounded-sm bg-subtle">
-                <div className={`h-full ${totalSeconds > estimatedSeconds ? 'bg-danger' : 'bg-action'}`} style={{ width: `${Math.min(100, (totalSeconds / estimatedSeconds) * 100)}%` }} />
-              </div>
+            {comments.length === 0 ? <p className="m-0 text-sm text-muted">Aún no hay comentarios.</p> : (
+              <ul className="m-0 grid list-none gap-4 p-0">
+                {[...comments].reverse().map((c) => (
+                  <li key={c.id} className="flex gap-3">
+                    <Avatar name={c.userName} size={32} />
+                    <div className="min-w-0 flex-1 rounded-lg border border-solid border-border bg-surface px-4 py-3 text-[0.9rem]">
+                      <p className="m-0 flex flex-wrap items-baseline gap-x-2"><strong className="text-[0.85rem]">{c.userName}</strong><small className="text-xs text-muted">{timeAgo(c.createdAt)}</small></p>
+                      <p className="mx-0 mt-1 mb-0 wrap-anywhere whitespace-pre-wrap">{c.text}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             )}
-            <div className="mt-4">
+          </section>
+        )}
+
+        {tab === 'time' && (
+          <section aria-label="Tiempo registrado" className="grid gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]">
+            <div className="grid content-start gap-3 rounded-[10px] border border-solid border-border bg-surface p-5">
+              <span className="text-[0.66rem] font-semibold tracking-[0.08em] text-muted uppercase">Total registrado</span>
+              <p className="m-0 font-mono text-[2rem] leading-none font-medium text-ink">{formatHours(totalSeconds)}</p>
+              {estimatedSeconds > 0 ? (
+                <>
+                  <div aria-hidden="true" className="h-2 overflow-hidden rounded-sm bg-subtle"><div className={`h-full ${totalSeconds > estimatedSeconds ? 'bg-danger' : 'bg-action'}`} style={{ width: `${Math.min(100, (totalSeconds / estimatedSeconds) * 100)}%` }} /></div>
+                  <span className="text-sm text-muted">de <span className="font-mono">{task.estimatedHours} h</span> estimadas</span>
+                </>
+              ) : <span className="text-sm text-muted">Sin horas estimadas</span>}
+              <Field label="Horas estimadas">
+                <input className="field w-32 font-mono" type="number" min="0" step="0.5" value={task.estimatedHours ?? 0} disabled={isOperator} onChange={(e) => save({ estimatedHours: Number(e.target.value) })} />
+              </Field>
+            </div>
+            <div className="rounded-[10px] border border-solid border-border bg-surface p-5">
+              <h2 className="mt-0 mb-4 text-[1.05rem]">Por persona</h2>
               {perPerson.length === 0 && <p className="m-0 text-sm text-muted">Aún no hay tiempo registrado.</p>}
               {perPerson.map((pp) => (
-                <div className="bar-row grid-cols-[minmax(0,1fr)_minmax(0,1fr)_56px]" key={pp.userId}>
+                <div className="bar-row grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_64px]" key={pp.userId}>
                   <span className="bar-label">{userName(pp.userId)}</span>
                   <div className="bar-track"><div className="bar-fill" style={{ width: `${(pp.seconds / maxSeconds) * 100}%` }} /></div>
                   <span className="bar-value">{formatHours(pp.seconds)}</span>
                 </div>
               ))}
             </div>
-          </SectionCard>
+          </section>
+        )}
 
-          <SectionCard title="Historial" actions={<History size={16} aria-hidden="true" className="text-muted" />}>
+        {tab === 'history' && (
+          <section aria-label="Historial de la tarea" className="max-w-[640px]">
             {timeline.length === 0 ? (
               <p className="m-0 text-sm text-muted">Esta tarea todavía no tiene cambios de estado registrados.</p>
             ) : (
               <ol className="m-0 list-none p-0">
                 {timeline.map((item, i) => (
-                  <li key={`${item.at}-${i}`} className="relative grid grid-cols-[18px_1fr] gap-3 pb-4 last:pb-0">
+                  <li key={`${item.at}-${i}`} className="relative grid grid-cols-[18px_1fr] gap-3 pb-5 last:pb-0">
                     {i < timeline.length - 1 && <span aria-hidden="true" className="absolute top-5 bottom-0 left-[8px] w-px bg-border" />}
                     <span aria-hidden="true" className={`mt-0.5 grid size-[18px] place-items-center rounded-full ${item.done ? 'bg-success text-white' : 'border-2 border-solid border-control bg-surface'}`}>
                       {item.done && <CircleCheck size={12} strokeWidth={2.6} />}
@@ -355,8 +378,8 @@ export default function TaskDetailPage() {
                 ))}
               </ol>
             )}
-          </SectionCard>
-        </aside>
+          </section>
+        )}
       </div>
     </div>
   )

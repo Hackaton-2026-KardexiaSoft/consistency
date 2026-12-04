@@ -1,5 +1,4 @@
 export { FilterBar, Field } from './FilterBar'
-export { FormPanel } from './FormPanel'
 export { SegmentedControl, type SegmentOption } from './SegmentedControl'
 export { KpiCard, KpiGrid } from './KpiCard'
 export { EmptyState } from './EmptyState'
