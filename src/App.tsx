@@ -32,6 +32,7 @@ import ReportsPage from './modules/reports/ReportsPage'
 import PanelUserPage from './modules/panel_user/PanelUser'
 import FiscalCalendarPage from './modules/calendar/FiscalCalendarPage'
 import SettingsLayout from './modules/settings/SettingsLayout'
+import { VersionUpdate } from './components/VersionUpdate'
 
 function RootRedirect() {
   const { profile, loading } = useAuth()
@@ -46,6 +47,7 @@ function RootRedirect() {
 export default function App() {
   return (
     <BrowserRouter>
+      <VersionUpdate />
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />

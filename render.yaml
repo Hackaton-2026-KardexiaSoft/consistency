@@ -4,6 +4,7 @@ services:
     runtime: static
     buildCommand: npm ci --include=dev && npm run build
     staticPublishPath: ./dist
+    branch: main
     autoDeployTrigger: 'off'
     envVars:
       - key: NODE_VERSION
@@ -24,6 +25,10 @@ services:
         sync: false
       - key: VITE_FIREBASE_APP_ID
         sync: false
+    headers:
+      - path: /version.json
+        name: Cache-Control
+        value: 'no-store'
     routes:
       - type: rewrite
         source: '/*'

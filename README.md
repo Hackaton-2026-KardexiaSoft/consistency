@@ -115,6 +115,12 @@ en la carpeta `dist/`.
 | `v0.1.0` | Aplicación contable, configuración de Firebase, reglas de acceso y datos de prueba. |
 | `v0.2.0` | Pruebas de integración y navegador, CI para Gitflow, funciones de notificación opcionales y monitoreo local. |
 
+## Publicación en Render
+
+El workflow **Construcción** publica `main` en `siscount-frontend` tras superar las pruebas unitarias y la compilación. Usa el deploy hook guardado en el secreto `RENDER_DEPLOY_HOOK` de GitHub Actions y confirma el commit servido en `/version.json`.
+
+El sitio estático debe servir `/version.json` con `Cache-Control: no-store`. Cada despliegue exitoso invalida el CDN de Render. Siscount consulta el manifiesto al volver a la pestaña y cada 30 segundos. Si detecta una versión nueva, actualiza la pestaña cuando está inactiva. Cuando detecta una edición o un diálogo abierto, muestra el botón **Actualizar** para que se pueda guardar el trabajo antes de cambiar de versión.
+
 ## Pruebas locales
 
 - `npm test` ejecuta las pruebas unitarias.
