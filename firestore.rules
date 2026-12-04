@@ -639,5 +639,112 @@ service cloud.firestore {
         && request.resource.data.active is bool;
       allow delete: if hasAnyRole(['ADMIN','SUPERUSER']);
     }
+
+    // ==========================================
+    // TIME TRACKER (ERS v0.3)
+    // ==========================================
+
+    function isAdminRole() {
+      return hasAnyRole(['ADMIN', 'SUPERUSER']);
+    }
+
+    function isMine(data) {
+      return isSignedIn() && isActive() && data.userId == request.auth.uid;
+    }
+
+    // RF-APR-03: una semana aprobada queda cerrada para el colaborador.
+    function weekOpen(userId, weekKey) {
+      return !exists(/databases/$(database)/documents/weekApprovals/$(userId + '_' + weekKey));
+    }
+
+    // Eventos crudos: los escribe el agente (o el simulador) con la sesión del propio colaborador.
+    match /trackerEvents/{eventId} {
+      allow read: if reviewer() || isMine(resource.data);
+      allow create, update: if isMine(request.resource.data)
+        && request.resource.data.kind in ['WINDOW', 'IDLE', 'SERVER']
+        && request.resource.data.app is string && request.resource.data.app.size() <= 300
+        && request.resource.data.title is string && request.resource.data.title.size() <= 1000
+        && request.resource.data.url is string && request.resource.data.url.size() <= 1000
+        && request.resource.data.start is int && request.resource.data.end is int
+        && request.resource.data.end >= request.resource.data.start
+        && request.resource.data.date is string;
+      allow delete: if isAdminRole() || isMine(resource.data);
+    }
+
+    // Bloques: el colaborador concilia los suyos; el coordinador aprueba, devuelve o reabre.
+    match /trackerBlocks/{blockId} {
+      allow read: if reviewer() || isMine(resource.data);
+      allow create: if isAdminRole()
+        || (isMine(request.resource.data)
+          && request.resource.data.status in ['SUGGESTED', 'UNCLASSIFIED', 'PENDING']
+          && request.resource.data.frozenCost == null
+          && weekOpen(request.auth.uid, request.resource.data.weekKey));
+      allow update: if reviewer()
+        || (isMine(resource.data)
+          && resource.data.status != 'APPROVED'
+          && request.resource.data.status in ['SUGGESTED', 'UNCLASSIFIED', 'PENDING', 'CONFIRMED', 'DISCARDED']
+          && request.resource.data.userId == resource.data.userId
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['frozenCost', 'frozenHourlyCost', 'frozenLevel', 'approvedBy', 'approvedAt', 'userId', 'date', 'weekKey'])
+          && (resource.data.status != 'DISCARDED' || request.resource.data.status == 'DISCARDED')
+          && weekOpen(request.auth.uid, resource.data.weekKey));
+      allow delete: if isAdminRole()
+        || (isMine(resource.data) && resource.data.status != 'APPROVED' && weekOpen(request.auth.uid, resource.data.weekKey));
+    }
+
+    // Inactividad con motivo y evidencia: solo la ven el colaborador, su coordinador y la administradora (RF-INA-03).
+    match /idlePeriods/{periodId} {
+      allow read: if reviewer() || isMine(resource.data);
+      allow create, update: if reviewer()
+        || (isMine(request.resource.data)
+          && weekOpen(request.auth.uid, request.resource.data.weekKey)
+          && (request.resource.data.evidence == null
+            || (request.resource.data.evidence.dataUrl is string && request.resource.data.evidence.dataUrl.size() <= 1000000)));
+      allow delete: if isAdminRole();
+    }
+
+    match /weekApprovals/{approvalId} {
+      allow read: if reviewer() || isMine(resource.data);
+      allow create: if reviewer() && request.resource.data.approvedBy == request.auth.uid;
+      allow delete: if reviewer();
+      allow update: if false;
+    }
+
+    // Costo por hora por nivel: dato sensible; el coordinador lo lee para congelar el costo al aprobar.
+    match /levelCosts/{costId} {
+      allow read: if reviewer();
+      allow write: if isAdminRole();
+    }
+
+    match /classificationRules/{ruleId} {
+      allow read: if isSignedIn() && isActive();
+      allow create: if isAdminRole()
+        || (isSignedIn() && isActive() && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.learned == true && request.resource.data.pattern is string
+          && request.resource.data.pattern.size() >= 3);
+      allow update, delete: if isAdminRole();
+    }
+
+    match /workOrders/{orderId} {
+      allow read: if isSignedIn() && isActive();
+      allow write: if reviewer();
+    }
+
+    // Bitácora: solo inserción, nadie la edita ni la borra (RF-ADM-06).
+    match /auditLog/{entryId} {
+      allow read: if isAdminRole();
+      allow create: if isSignedIn() && isActive() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /devices/{deviceId} {
+      allow read: if reviewer() || isMine(resource.data);
+      allow create, update: if isMine(request.resource.data);
+      allow delete: if isAdminRole();
+    }
+
+    match /trackerSettings/{settingId} {
+      allow read: if isSignedIn() && isActive();
+      allow write: if isAdminRole();
+    }
   }
 }

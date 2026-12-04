@@ -31,6 +31,11 @@ import ReportsPage from './modules/reports/ReportsPage'
 import PanelUserPage from './modules/panel_user/PanelUser'
 import FiscalCalendarPage from './modules/calendar/FiscalCalendarPage'
 import InboxPage from './modules/tracker/inbox/InboxPage'
+import ApprovalPage from './modules/tracker/approval/ApprovalPage'
+import PlanningPage from './modules/tracker/planning/PlanningPage'
+import MonitorPage from './modules/tracker/monitor/MonitorPage'
+import MarginPage from './modules/tracker/costing/MarginPage'
+import TrackerSettingsPage from './modules/tracker/settings/SettingsPage'
 
 function RootRedirect() {
   const { profile, loading } = useAuth()
@@ -90,6 +95,9 @@ export default function App() {
           >
             <Route index element={<DashboardPage />} />
             <Route path="inbox" element={<InboxPage />} />
+            <Route path="approval" element={<ApprovalPage />} />
+            <Route path="planning" element={<PlanningPage />} />
+            <Route path="monitor" element={<MonitorPage />} />
             <Route path="clients" element={<ClientsPage />} />
             <Route path="projects" element={<ProjectsPage />} />
             <Route path="projects/:projectId" element={<ProjectDetailPage />} />
@@ -124,6 +132,11 @@ export default function App() {
           >
             <Route index element={<DashboardPage />} />
             <Route path="inbox" element={<InboxPage />} />
+            <Route path="approval" element={<ApprovalPage />} />
+            <Route path="planning" element={<PlanningPage />} />
+            <Route path="monitor" element={<MonitorPage />} />
+            <Route path="margin" element={<MarginPage />} />
+            <Route path="tracker-settings" element={<TrackerSettingsPage />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="rates" element={<RatesPage />} />
             <Route path="costs" element={<CostsPage />} />

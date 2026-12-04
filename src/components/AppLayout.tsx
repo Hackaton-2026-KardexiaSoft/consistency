@@ -17,40 +17,59 @@ interface NavItem {
   section?: string
 }
 
+// Time Tracker (ERS v0.3): primero, porque es el flujo principal de la demo.
+const trackerNav = (base: string, role: 'OPERATOR' | 'SUPERVISOR' | 'ADMIN'): NavItem[] => {
+  const s = 'Time Tracker'
+  const items: NavItem[] = [{ label: 'Mi bandeja del día', to: `${base}/inbox`, section: s }]
+  if (role !== 'OPERATOR') {
+    items.push(
+      { label: 'Aprobación semanal', to: `${base}/approval`, section: s },
+      { label: 'Planeación y carga', to: `${base}/planning`, section: s },
+      { label: 'Monitor en vivo', to: `${base}/monitor`, section: s }
+    )
+  }
+  if (role === 'ADMIN') {
+    items.push(
+      { label: 'Margen por cliente', to: `${base}/margin`, section: s },
+      { label: 'Configuración del tracker', to: `${base}/tracker-settings`, section: s }
+    )
+  }
+  return items
+}
+
 const nav = (
   base: string,
   extra: NavItem[] = [],
   withClients = true
 ): NavItem[] => [
-  { label: 'Dashboard', to: base },
-  { label: 'Mi bandeja del día', to: `${base}/inbox`, section: 'Time Tracker' },
+  { label: 'Dashboard', to: base, section: 'General' },
   ...(withClients
-    ? [{ label: 'Dashboard del equipo', to: `${base}/team` }]
+    ? [{ label: 'Dashboard del equipo', to: `${base}/team`, section: 'General' }]
     : []),
-  { label: 'Tareas', to: `${base}/tasks` },
-  { label: 'Tablero Kanban', to: `${base}/kanban` },
-  { label: 'Registro de tiempos', to: `${base}/time-tracker` },
-  { label: 'Historial de actividades', to: `${base}/activities` },
-  { label: 'Sugerencias de horas', to: `${base}/suggestions` },
-  { label: 'Mi captura', to: `${base}/capture` },
+  { label: 'Tareas', to: `${base}/tasks`, section: 'General' },
+  { label: 'Tablero Kanban', to: `${base}/kanban`, section: 'General' },
+  { label: 'Registro de tiempos', to: `${base}/time-tracker`, section: 'General' },
+  { label: 'Historial de actividades', to: `${base}/activities`, section: 'General' },
+  { label: 'Sugerencias de horas', to: `${base}/suggestions`, section: 'General' },
+  { label: 'Mi captura', to: `${base}/capture`, section: 'General' },
   ...(withClients
     ? [
-        { label: 'Clientes', to: `${base}/clients` },
-        { label: 'Proyectos', to: `${base}/projects` }
+        { label: 'Clientes', to: `${base}/clients`, section: 'General' },
+        { label: 'Proyectos', to: `${base}/projects`, section: 'General' }
       ]
     : []),
-  { label: 'Obligaciones fiscales', to: `${base}/obligations` },
-  { label: 'Calendario fiscal', to: `${base}/calendar` },
+  { label: 'Obligaciones fiscales', to: `${base}/obligations`, section: 'General' },
+  { label: 'Calendario fiscal', to: `${base}/calendar`, section: 'General' },
   ...(withClients
-    ? [{ label: 'Reportes', to: `${base}/reports` }]
+    ? [{ label: 'Reportes', to: `${base}/reports`, section: 'General' }]
     : []),
-  { label: 'Notificaciones', to: `${base}/notifications` },
+  { label: 'Notificaciones', to: `${base}/notifications`, section: 'General' },
   ...extra,
-  { label: 'Mi perfil', to: `${base}/panel-user` }
+  { label: 'Mi perfil', to: `${base}/panel-user`, section: 'Cuenta' }
 ]
 
 // Superusuario y Administrador comparten menú.
-const ADMIN_NAV = nav('/admin', [
+const ADMIN_NAV = [...trackerNav('/admin', 'ADMIN'), ...nav('/admin', [
   {
     label: 'Usuarios',
     to: '/admin/users',
@@ -71,13 +90,13 @@ const ADMIN_NAV = nav('/admin', [
     to: '/admin/costs',
     section: 'Administración'
   }
-])
+])]
 
 const NAV_BY_ROLE: Record<Role, NavItem[]> = {
   SUPERUSER: ADMIN_NAV,
   ADMIN: ADMIN_NAV,
-  SUPERVISOR: nav('/supervisor'),
-  OPERATOR: nav('/operator', [], false)
+  SUPERVISOR: [...trackerNav('/supervisor', 'SUPERVISOR'), ...nav('/supervisor')],
+  OPERATOR: [...trackerNav('/operator', 'OPERATOR'), ...nav('/operator', [], false)]
 }
 
 const ROLE_LABEL: Record<Role, string> = {
@@ -247,7 +266,7 @@ export default function AppLayout() {
             onError={hideBrokenLogo}
           />
           <span className="sidebar-brand-text">
-            Proyecto Contable
+            Time Tracker Contable
           </span>
         </div>
 
