@@ -5,8 +5,10 @@ import { useEffect, useState } from 'react'
 import {
   collection,
   doc,
+  getCountFromServer,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   QueryConstraint,
@@ -32,6 +34,8 @@ import type {
 import { DEFAULT_PARAMS } from './types'
 import { classifyEvents } from './engine/classify'
 import { consolidate, mergeWithExisting, planIdlePeriods } from './engine/consolidate'
+import { todayKey } from './engine/dates'
+import { retentionCutoff, retentionDue } from './engine/retention'
 
 export const COL = {
   events: 'trackerEvents',
@@ -156,6 +160,74 @@ export async function audit(actor: AppUser, entity: string, entityId: string, ac
   } catch (err) {
     console.warn('No se pudo registrar en bitácora:', err)
   }
+}
+
+// ===== Retención de eventos crudos (RNF-10) =====
+// Sin servidor no hay tarea programada: la primera sesión de administración del día
+// borra los eventos con más de 90 días. Bloques, inactividad y aprobaciones se conservan.
+export interface RetentionRun {
+  lastRunDay: string
+  lastRunAt: number
+  lastCutoff: string
+  lastDeleted: number
+  runBy: string
+}
+
+const retentionRef = () => doc(db, COL.settings, 'retention')
+const PURGE_PAGE = 400
+
+export function useRetentionRun(): RetentionRun | null {
+  const [run, setRun] = useState<RetentionRun | null>(null)
+  useEffect(
+    () =>
+      onSnapshot(
+        retentionRef(),
+        (snap) => setRun(snap.exists() ? (snap.data() as RetentionRun) : null),
+        () => setRun(null)
+      ),
+    []
+  )
+  return run
+}
+
+export async function countExpiredEvents(today = todayKey()): Promise<number> {
+  const snap = await getCountFromServer(query(collection(db, COL.events), where('date', '<', retentionCutoff(today))))
+  return snap.data().count
+}
+
+export async function purgeRawEvents(actor: AppUser, today = todayKey()): Promise<number> {
+  const cutoff = retentionCutoff(today)
+  let deleted = 0
+  for (;;) {
+    const snap = await getDocs(query(collection(db, COL.events), where('date', '<', cutoff), limit(PURGE_PAGE)))
+    if (snap.empty) break
+    const batch = writeBatch(db)
+    snap.docs.forEach((d) => batch.delete(d.ref))
+    await batch.commit()
+    deleted += snap.size
+    if (snap.size < PURGE_PAGE) break
+  }
+  const run: RetentionRun = { lastRunDay: today, lastRunAt: Date.now(), lastCutoff: cutoff, lastDeleted: deleted, runBy: actor.id }
+  await setDoc(retentionRef(), run)
+  if (deleted > 0) await audit(actor, 'eventos', 'retencion', 'purgar', { anterioresA: cutoff }, { borrados: deleted })
+  return deleted
+}
+
+let dailyRetention: Promise<void> | null = null
+
+export function runDailyRetention(actor: AppUser): Promise<void> {
+  if (actor.role !== 'ADMIN' && actor.role !== 'SUPERUSER') return Promise.resolve()
+  if (!dailyRetention) {
+    dailyRetention = (async () => {
+      const today = todayKey()
+      const snap = await getDoc(retentionRef())
+      if (!retentionDue(snap.exists() ? (snap.data() as RetentionRun).lastRunDay : null, today)) return
+      await purgeRawEvents(actor, today)
+    })().finally(() => {
+      dailyRetention = null
+    })
+  }
+  return dailyRetention
 }
 
 // ===== Procesar el día: clasificar, englobar y detectar inactividad (CU-02) =====
