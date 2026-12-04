@@ -178,7 +178,8 @@ function ParamsTab({ actor }: { actor: AppUser }) {
   )
 }
 
-const eventos = (n: number) => `${n} ${n === 1 ? 'evento' : 'eventos'}`
+// «1 evento anterior», «N eventos anteriores».
+const eventosAnteriores = (n: number) => (n === 1 ? '1 evento anterior' : `${n} eventos anteriores`)
 
 // RNF-10: los eventos crudos se borran a los 90 días; lo demás se conserva.
 function RetentionCard({ actor }: { actor: AppUser }) {
@@ -205,9 +206,9 @@ function RetentionCard({ actor }: { actor: AppUser }) {
       </p>
       <p className="muted">
         {run
-          ? `Última purga: ${fmtDay(run.lastRunDay)}, ${eventos(run.lastDeleted)} anteriores al ${fmtDay(run.lastCutoff)}.`
+          ? `Última purga: ${fmtDay(run.lastRunDay)}, ${eventosAnteriores(run.lastDeleted)} al ${fmtDay(run.lastCutoff)}.`
           : 'Todavía no corre ninguna purga.'}{' '}
-        {expired === null ? '' : expired === 0 ? 'No hay eventos vencidos.' : `Hay ${eventos(expired)} anteriores al ${fmtDay(retentionCutoff(today))}.`}
+        {expired === null ? '' : expired === 0 ? 'No hay eventos vencidos.' : `Hay ${eventosAnteriores(expired)} al ${fmtDay(retentionCutoff(today))}.`}
       </p>
       <button
         className="btn btn-ghost"
@@ -215,7 +216,7 @@ function RetentionCard({ actor }: { actor: AppUser }) {
         onClick={() =>
           exec(async () => {
             const n = await purgeRawEvents(actor, today)
-            return n === 0 ? 'No había eventos vencidos.' : `Se ${n === 1 ? 'borró' : 'borraron'} ${eventos(n)} anteriores al ${fmtDay(retentionCutoff(today))}.`
+            return n === 0 ? 'No había eventos vencidos.' : `Se ${n === 1 ? 'borró' : 'borraron'} ${eventosAnteriores(n)} al ${fmtDay(retentionCutoff(today))}.`
           })
         }
       >
