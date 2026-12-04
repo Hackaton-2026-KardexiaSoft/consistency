@@ -16,6 +16,7 @@ import {
   planIdleResolution,
   planSplit,
   splitMinutes,
+  validateAdjust,
 } from './consolidate'
 import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
@@ -321,6 +322,19 @@ describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
     expect(() => planSplit(M, 30, [activity])).toThrow(/^No hay tiempo que separar: el bloque incluye 1:15 de la inactividad de 14:01–15:16/)
     // Sin inactividad se reparte como siempre.
     expect(planSplit({ ...B, minutesMeasured: 40 }, 21, [kept])).toEqual({ keep: 21, moved: 21, keepMeasured: 20, movedMeasured: 20 })
+  })
+
+  it('ajustar no deja el bloque por debajo de la inactividad mantenida en él (#9)', () => {
+    const lunch = idle({ id: 'u1_comida', start: at(12, 0), end: at(13, 2), minutes: 62, resolution: 'KEEP', blockId: 'A' })
+    const kept = idle({ resolution: 'KEEP', blockId: 'A' })
+    expect(validateAdjust('A', 76, [kept])).toBeNull()
+    expect(validateAdjust('A', 75, [kept])).toBe(
+      'La duración debe ser mayor a 1:15: el bloque incluye la inactividad de 14:01–15:16, que mantuviste en la actividad. Para quitar ese tiempo, cambia la inactividad.'
+    )
+    expect(validateAdjust('A', 100, [kept, lunch])).toMatch(/^La duración debe ser mayor a 2:17: el bloque incluye las inactividades de 12:00–13:02 y 14:01–15:16/)
+    // Lo registrado como actividad sí se puede ajustar; sin inactividad no hay límite.
+    expect(validateAdjust('M', 30, [idle({ resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })])).toBeNull()
+    expect(validateAdjust('B', 1, [kept])).toBeNull()
   })
 })
 

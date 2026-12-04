@@ -305,6 +305,15 @@ export function planSplit(block: Pick<TrackerBlock, 'id' | 'minutes' | 'minutesM
   return { keep, moved, keepMeasured, movedMeasured: block.minutesMeasured - keepMeasured }
 }
 
+// RF-CON-08: el ajuste no puede dejar el bloque con menos minutos que la inactividad mantenida en él
+// (al volver a resolverla no habría de dónde descontarla); ese tiempo se quita cambiando la inactividad.
+export function validateAdjust(blockId: string, minutes: number, dayIdle: HeldIdle[] = []): string | null {
+  const idle = idleIn(blockId, dayIdle, ['KEEP'])
+  const kept = sumMinutes(idle)
+  if (!kept || minutes > kept) return null
+  return `La duración debe ser mayor a ${fmtHM(kept)}: el bloque incluye ${idleRanges(idle)}, que mantuviste en la actividad. Para quitar ese tiempo, cambia la inactividad.`
+}
+
 // Fusiona dos o más bloques en el primero; conserva la suma.
 export function mergeBlocks(blocks: TrackerBlock[]): Partial<TrackerBlock> {
   if (blocks.length < 2) throw new Error('Para fusionar se necesitan dos o más bloques.')

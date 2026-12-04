@@ -8,7 +8,7 @@ import { OUTSIDE_REASONS } from '../types'
 import { audit, COL, rulesService } from '../data'
 import { isGenericPattern } from '../engine/classify'
 import type { IdleChoice } from '../engine/consolidate'
-import { emptyBlock, mergeBlocks, planIdleResolution, planSplit } from '../engine/consolidate'
+import { emptyBlock, mergeBlocks, planIdleResolution, planSplit, validateAdjust } from '../engine/consolidate'
 
 const now = () => Date.now()
 
@@ -50,10 +50,13 @@ export async function discard(actor: AppUser, block: TrackerBlock): Promise<void
   await updateBlock(actor, block, { status: 'DISCARDED' }, 'descartar')
 }
 
-// RF-CON-08, RN-17: ajustar duración exige motivo y conserva lo medido.
-export async function adjustMinutes(actor: AppUser, block: TrackerBlock, minutes: number, reason: string): Promise<void> {
+// RF-CON-08, RN-17: ajustar duración exige motivo y conserva lo medido. No baja de la inactividad
+// mantenida en el bloque (validateAdjust con las inactividades del día).
+export async function adjustMinutes(actor: AppUser, block: TrackerBlock, minutes: number, reason: string, dayIdle: IdlePeriod[]): Promise<void> {
   if (!(minutes > 0) || minutes > 24 * 60) throw new Error('La duración debe estar entre 1 minuto y 24 horas.')
   if (reason.trim().length < 3) throw new Error('Escribe el motivo del ajuste.')
+  const idleError = validateAdjust(block.id, Math.round(minutes), dayIdle)
+  if (idleError) throw new Error(idleError)
   await updateBlock(actor, block, { minutes: Math.round(minutes), origin: 'ADJUSTED', adjustReason: reason.trim(), status: block.clientId ? 'PENDING' : 'UNCLASSIFIED' }, 'ajustar')
 }
 
