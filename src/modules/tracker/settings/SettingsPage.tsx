@@ -8,12 +8,13 @@ import { clientsService } from '../../clients/clientsService'
 import type { AppUser, Client } from '../../../models'
 import type { AuditEntry, ClassificationRule, LevelCost, ProcessKey, RuleKind, TaxpayerType } from '../types'
 import { PROCESS_LABEL, TAXPAYER_LABEL } from '../types'
-import { audit, COL, levelCostsService, rulesService, saveParams, useLive, useParams, validateParams } from '../data'
+import { audit, COL, countExpiredEvents, levelCostsService, purgeRawEvents, rulesService, saveParams, useLive, useParams, useRetentionRun, validateParams } from '../data'
 import { validateLevelCost } from '../engine/costing'
 import { ClientSelect, ErrorNote, money, ProcessSelect } from '../ui'
 import { useClients } from '../ui'
 import { seedDemoData, simulateApprovedMonth } from './demoData'
-import { monthOf, shiftMonth, todayKey } from '../engine/dates'
+import { fmtDay, monthOf, shiftMonth, todayKey } from '../engine/dates'
+import { RAW_EVENT_RETENTION_DAYS, retentionCutoff } from '../engine/retention'
 
 type Tab = 'params' | 'clients' | 'people' | 'costs' | 'rules' | 'audit'
 
@@ -165,6 +166,54 @@ function ParamsTab({ actor }: { actor: AppUser }) {
           </button>
         </div>
       </div>
+      <RetentionCard actor={actor} />
+    </div>
+  )
+}
+
+const eventos = (n: number) => `${n} ${n === 1 ? 'evento' : 'eventos'}`
+
+// RNF-10: los eventos crudos se borran a los 90 días; lo demás se conserva.
+function RetentionCard({ actor }: { actor: AppUser }) {
+  const run = useRetentionRun()
+  const { busy, run: exec, view } = useFeedback()
+  const [expired, setExpired] = useState<number | null>(null)
+  const today = todayKey()
+  useEffect(() => {
+    let alive = true
+    countExpiredEvents(today)
+      .then((n) => alive && setExpired(n))
+      .catch(() => alive && setExpired(null))
+    return () => {
+      alive = false
+    }
+  }, [today, run?.lastRunAt])
+  return (
+    <div className="card">
+      <h2>Retención de eventos crudos</h2>
+      {view}
+      <p className="muted">
+        Los eventos que manda el agente se conservan {RAW_EVENT_RETENTION_DAYS} días y luego se borran solos (RNF-10). Los bloques, la inactividad con su evidencia y las aprobaciones no se borran. La purga corre
+        una vez al día, con la primera sesión de administración.
+      </p>
+      <p className="muted">
+        {run
+          ? `Última purga: ${fmtDay(run.lastRunDay)}, ${eventos(run.lastDeleted)} anteriores al ${fmtDay(run.lastCutoff)}.`
+          : 'Todavía no corre ninguna purga.'}{' '}
+        {expired === null ? '' : expired === 0 ? 'No hay eventos vencidos.' : `Hay ${eventos(expired)} anteriores al ${fmtDay(retentionCutoff(today))}.`}
+      </p>
+      <button
+        className="btn btn-ghost"
+        disabled={busy || expired === 0}
+        onClick={() =>
+          exec(async () => {
+            const n = await purgeRawEvents(actor, today)
+            return n === 0 ? 'No había eventos vencidos.' : `Se ${n === 1 ? 'borró' : 'borraron'} ${eventos(n)} anteriores al ${fmtDay(retentionCutoff(today))}.`
+          })
+        }
+      >
+        Aplicar ahora
+      </button>
     </div>
   )
 }
