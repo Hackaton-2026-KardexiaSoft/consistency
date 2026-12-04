@@ -464,6 +464,8 @@ function PeopleTab({ actor }: { actor: AppUser }) {
             .sort((a, b) => a.name.localeCompare(b.name))
             .map((u) => {
               const devs = devices.items.filter((d) => d.userId === u.id)
+              // Las reglas de users no dejan que una ADMIN edite a un SUPERUSER: no se ofrece el cambio.
+              const lockedRow = actor.role === 'ADMIN' && u.role === 'SUPERUSER'
               return (
                 <tr key={u.id}>
                   <td>
@@ -472,7 +474,7 @@ function PeopleTab({ actor }: { actor: AppUser }) {
                   </td>
                   <td>{u.role}</td>
                   <td>
-                    <select className="field" disabled={busy} value={u.level ?? ''} onChange={(e) => update(u, { level: Number(e.target.value) })}>
+                    <select className="field" disabled={busy || lockedRow} title={lockedRow ? 'Solo un superusuario edita a otro superusuario' : undefined} value={u.level ?? ''} onChange={(e) => update(u, { level: Number(e.target.value) })}>
                       <option value="">—</option>
                       {[1, 2, 3, 4, 5, 6].map((n) => (
                         <option key={n} value={n}>
@@ -494,7 +496,7 @@ function PeopleTab({ actor }: { actor: AppUser }) {
                     </select>
                   </td>
                   <td className="num">
-                    <input type="number" min="1" max="80" defaultValue={u.weeklyHours ?? 40} style={{ width: 64 }} onBlur={(e) => Number(e.target.value) !== (u.weeklyHours ?? 40) && update(u, { weeklyHours: Number(e.target.value) })} />
+                    <input type="number" min="1" max="80" disabled={busy || lockedRow} defaultValue={u.weeklyHours ?? 40} style={{ width: 64 }} onBlur={(e) => Number(e.target.value) !== (u.weeklyHours ?? 40) && update(u, { weeklyHours: Number(e.target.value) })} />
                   </td>
                   <td>
                     {devs.length
