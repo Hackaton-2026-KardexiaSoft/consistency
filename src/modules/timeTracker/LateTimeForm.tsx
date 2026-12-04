@@ -78,7 +78,7 @@ export default function LateTimeForm({ activity, children, onSent, title = 'Soli
     {error && <p role="alert" className="alert alert-error m-0">{error}</p>}
     <div className="flex flex-wrap justify-end gap-2">
       {onCancel && <button className="btn btn-ghost" type="button" disabled={busy} onClick={onCancel}>Cancelar</button>}
-      <button className="btn" disabled={busy}>{busy ? 'Enviando…' : 'Enviar solicitud'}</button>
+      <button type="submit" className="btn" disabled={busy}>{busy ? 'Enviando…' : 'Enviar solicitud'}</button>
     </div>
   </form>
 }

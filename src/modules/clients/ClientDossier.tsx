@@ -74,7 +74,7 @@ function ClientContacts({ clientId, admin }: { clientId: string; admin: boolean 
         <label className="inline-flex min-h-10 items-center gap-2"><input type="checkbox" name="payments" className="size-4" /> Encargado de pagos</label>
         <span className="ml-auto flex gap-2">
           <button type="button" className="btn btn-ghost" disabled={saving} onClick={() => setAdding(false)}>Cancelar</button>
-          <button className="btn" disabled={saving}>{saving ? 'Guardando…' : 'Guardar contacto'}</button>
+          <button type="submit" className="btn" disabled={saving}>{saving ? 'Guardando…' : 'Guardar contacto'}</button>
         </span>
       </div>
     </form>}

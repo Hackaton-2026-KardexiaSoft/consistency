@@ -32,7 +32,7 @@ export default function ProfitabilityView({ report, clientName, userName }: Prop
         </p>
       )}
 
-      <h4 className="mt-0 mb-2 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Margen de utilidad por cliente</h4>
+      <h3 className="mt-0 mb-2 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Margen de utilidad por cliente</h3>
       <div className="min-w-0 overflow-x-auto print:overflow-visible">
         <table className="report-table">
           <thead><tr><th>Cliente</th><th className="num">Horas</th><th className="num">Ingreso</th><th className="num">Costo</th><th className="num">Utilidad</th><th className="num">Margen</th></tr></thead>
@@ -58,7 +58,7 @@ export default function ProfitabilityView({ report, clientName, userName }: Prop
         </table>
       </div>
 
-      <h4 className="mt-6 mb-2 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Costo operativo por colaborador</h4>
+      <h3 className="mt-6 mb-2 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Costo operativo por colaborador</h3>
       <div className="min-w-0 overflow-x-auto print:overflow-visible">
         <table className="report-table">
           <thead><tr><th>Colaborador</th><th className="num">Horas</th><th className="num">Costo por hora</th><th className="num">Costo operativo</th></tr></thead>

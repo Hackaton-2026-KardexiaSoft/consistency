@@ -1,5 +1,5 @@
 import { PageHeader } from '../../components/PageHeader'
-import { SegmentedControl } from '../../components/ui'
+import { Field, SegmentedControl } from '../../components/ui'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { Calendar, dateFnsLocalizer, Views } from 'react-big-calendar'
@@ -398,53 +398,30 @@ export default function FiscalCalendarPage() {
         }
       />
 
-      {settingsError && <p role="alert">{settingsError}</p>}
+      {settingsError && <p role="alert" className="alert alert-error">{settingsError}</p>}
 
       {canConfigure && (
-        <details className="mb-4 rounded-xl border border-solid border-border bg-surface px-4">
-          <summary className="cursor-pointer py-3 text-sm font-semibold">Configurar semáforo</summary>
-          <form
-          className="toolbar items-end"
-          onSubmit={handleSaveSettings}
-        >
-          <label className="form-field">
-            Rojo: hasta cuántos días antes
-            <input
-              type="number"
-              min={0}
-              max={364}
-              required
-              value={currentDraft.redDays}
-              onChange={(e) => setDraft({
-                ...currentDraft,
-                redDays: Number(e.target.value),
-              })}
-            />
-          </label>
-          <label className="form-field">
-            Amarillo: hasta cuántos días antes
-            <input
-              type="number"
-              min={1}
-              max={365}
-              required
-              value={currentDraft.yellowDays}
-              onChange={(e) => setDraft({
-                ...currentDraft,
-                yellowDays: Number(e.target.value),
-              })}
-            />
-          </label>
-          <button type="submit" className="btn" disabled={saving}>
-            {saving ? 'Guardando…' : 'Guardar configuración'}
-          </button>
-          {saveMessage && <p role="status">{saveMessage}</p>}
+        <details className="group mb-4 rounded-[10px] border border-solid border-border bg-surface">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={15} aria-hidden="true" className="text-muted transition-transform group-open:rotate-90" />
+            Configurar semáforo
+            <span className="ml-auto font-normal text-muted">Rojo ≤ <span className="font-mono">{settings.redDays}</span> días · Amarillo ≤ <span className="font-mono">{settings.yellowDays}</span> días</span>
+          </summary>
+          <form className="flex flex-wrap items-end gap-3 border-0 border-t border-solid border-border px-4 py-4" onSubmit={handleSaveSettings}>
+            <Field label="Rojo: días antes o menos">
+              <input className="field w-40 font-mono" type="number" min={0} max={364} required value={currentDraft.redDays} onChange={(e) => setDraft({ ...currentDraft, redDays: Number(e.target.value) })} />
+            </Field>
+            <Field label="Amarillo: días antes o menos">
+              <input className="field w-40 font-mono" type="number" min={1} max={365} required value={currentDraft.yellowDays} onChange={(e) => setDraft({ ...currentDraft, yellowDays: Number(e.target.value) })} />
+            </Field>
+            <button type="submit" className="btn" disabled={saving}>{saving ? 'Guardando…' : 'Guardar configuración'}</button>
+            {saveMessage && <p role="status" className="m-0 text-sm text-muted">{saveMessage}</p>}
           </form>
         </details>
       )}
 
-      {loading && <p role="status">Cargando eventos…</p>}
-      {error && <p role="alert">{error}</p>}
+      {loading && <p role="status" className="text-sm text-muted">Cargando eventos…</p>}
+      {error && <p role="alert" className="alert alert-error">{error}</p>}
 
       <section className="rounded-xl border border-solid border-border bg-surface md:hidden" aria-label="Agenda del mes">
         <div className="flex flex-wrap items-center justify-between gap-2 p-3">

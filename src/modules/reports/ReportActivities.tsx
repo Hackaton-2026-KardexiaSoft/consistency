@@ -107,7 +107,7 @@ export default function ReportActivities({ records, clients, users, canEditClien
   const [savedId, setSavedId] = useState<string | null>(null)
   if (!records.length) return null
   return <section>
-    <h4 className="mt-8 mb-1 border-0 border-t border-solid border-border pt-6 font-display text-[1.05rem] font-semibold text-ink">Detalle de actividades por cliente</h4>
+    <h3 className="mt-8 mb-1 border-0 border-t border-solid border-border pt-6 font-display text-[1.05rem] font-semibold text-ink">Detalle de actividades por cliente</h3>
     {records.map(row => {
       const values = detailValues(row)
       const missing = missingFields(row.detail)

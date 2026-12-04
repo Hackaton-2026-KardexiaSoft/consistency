@@ -63,7 +63,7 @@ export default function DossierDocuments({ client, profile }: { client: Client; 
         <Field label="Archivo" className="min-w-0 flex-1">
           <input className="field w-full min-w-0 file:mr-3 file:cursor-pointer file:rounded-md file:border-0 file:bg-surface file:px-3 file:py-1.5 file:font-semibold file:text-ink" name="file" type="file" required disabled={busy || !loaded} />
         </Field>
-        <button className="btn" disabled={busy || !loaded}><Upload size={16} aria-hidden="true" />{busy ? 'Subiendo…' : 'Adjuntar'}</button>
+        <button type="submit" className="btn" disabled={busy || !loaded}><Upload size={16} aria-hidden="true" />{busy ? 'Subiendo…' : 'Adjuntar'}</button>
       </form>}
     {error && <p role="alert" className="alert alert-error">{error}</p>}
     {!loaded && <p role="status" className="text-sm text-muted">Cargando documentos…</p>}
