@@ -1,7 +1,7 @@
 import { PageHeader } from '../../components/PageHeader'
 import React, { useEffect, useMemo, useState } from 'react'
 import { tasksService } from '../tasks/tasksService'
-import { isOverdue } from '../tasks/TasksPage'
+import { isOverdue } from '../tasks/taskLabels'
 import { timeEntriesService, startOfWeek } from '../timeTracker/timeTrackerService'
 import { useUsers } from '../users/useUsers'
 import { Link } from 'react-router-dom'

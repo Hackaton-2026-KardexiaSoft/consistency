@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { where } from 'firebase/firestore'
 import { tasksService } from './tasksService'
-import { STATUS_LABEL, PRIORITY_LABEL, isOverdue } from './TasksPage'
+import { STATUS_LABEL, PRIORITY_LABEL, isOverdue } from './taskLabels'
 import { buildStatusPatch } from './statusHistory'
 import { projectsService } from '../projects/projectsService'
 import { clientsService } from '../clients/clientsService'
@@ -40,6 +40,7 @@ export default function TaskDetailPage() {
   const [showManual, setShowManual] = useState(false)
   const [sent, setSent] = useState(false)
   const [timerError, setTimerError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   useEffect(() => {
     const u1 = tasksService.subscribeOne(taskId, setTask)
@@ -65,8 +66,8 @@ export default function TaskDetailPage() {
   const base = homeRouteForRole(profile.role)
   const back = <Link className="mb-3 inline-flex min-h-10 items-center gap-1.5 text-sm font-semibold text-muted no-underline hover:text-ink print:hidden" to={`${base}/tasks`}><ArrowLeft size={16} aria-hidden="true" /> Volver a tareas</Link>
 
-  if (task === undefined) return <div className="mx-auto min-w-0 max-w-[1450px]">{back}<p>Cargando…</p></div>
-  if (task === null) return <div className="min-w-0">{back}<p>La tarea no existe o no tienes acceso a ella.</p></div>
+  if (task === undefined) return <div className="mx-auto min-w-0 max-w-[1450px]">{back}<p role="status" className="text-muted">Cargando…</p></div>
+  if (task === null) return <div className="min-w-0">{back}<p className="text-muted">La tarea no existe o no tienes acceso a ella.</p></div>
 
   const isOperator = profile.role === 'OPERATOR'
   const project = projects.find((p) => p.id === task.projectId)
@@ -82,6 +83,7 @@ export default function TaskDetailPage() {
   const changeStatus = async (status: TaskStatus) => {
     if (!task || status === task.status) return
 
+    setSaveError(null)
     try {
       const patch = buildStatusPatch(task, status, profile)
 
@@ -95,7 +97,7 @@ export default function TaskDetailPage() {
       }
     } catch (error) {
       console.error('Error al actualizar estado:', error)
-      alert('No se pudo actualizar el estado de la tarea.')
+      setSaveError('No se pudo actualizar el estado de la tarea. Comprueba tu conexión y permisos.')
     }
   }
 
@@ -280,6 +282,7 @@ export default function TaskDetailPage() {
           </section>
 
           <SectionCard title="Detalles">
+            {saveError && <p role="alert" className="alert alert-error">{saveError}</p>}
             <div className="mb-4 flex items-center gap-3 rounded-lg bg-canvas px-3 py-2.5">
               <ToneCell tone={tone} />
               <span className="grid gap-0.5"><strong className="text-sm">{deadlineText(task)}</strong><span className="text-xs text-muted">Semáforo de vencimiento</span></span>

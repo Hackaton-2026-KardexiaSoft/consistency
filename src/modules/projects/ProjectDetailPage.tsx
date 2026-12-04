@@ -5,7 +5,7 @@ import { projectsService } from './projectsService'
 import { clientsService } from '../clients/clientsService'
 import { tasksService } from '../tasks/tasksService'
 import { timeEntriesService } from '../timeTracker/timeTrackerService'
-import { isOverdue } from '../tasks/TasksPage'
+import { isOverdue } from '../tasks/taskLabels'
 import { ArrowLeft, CalendarRange, ListTodo, UserRound } from 'lucide-react'
 import { Avatar, EmptyState, KpiCard, KpiGrid, SectionCard, ToneCell } from '../../components/ui'
 import { PriorityTag, TaskStatusBadge } from '../tasks/PriorityTag'
@@ -50,8 +50,8 @@ export default function ProjectDetailPage() {
   const base = homeRouteForRole(profile.role)
   const back = <Link className="mb-3 inline-flex min-h-10 items-center gap-1.5 text-sm font-semibold text-muted no-underline hover:text-ink print:hidden" to={`${base}/projects`}><ArrowLeft size={16} aria-hidden="true" /> Volver a proyectos</Link>
 
-  if (project === undefined) return <div className="min-w-0">{back}<p>Cargando…</p></div>
-  if (project === null) return <div className="min-w-0">{back}<p>El proyecto no existe o no tienes acceso a él.</p></div>
+  if (project === undefined) return <div className="min-w-0">{back}<p role="status" className="text-muted">Cargando…</p></div>
+  if (project === null) return <div className="min-w-0">{back}<p className="text-muted">El proyecto no existe o no tienes acceso a él.</p></div>
 
   const userName = (id: string) => (id ? users.find((u) => u.id === id)?.name ?? '—' : 'Sin asignar')
   const sortedTasks = [...tasks].sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'))

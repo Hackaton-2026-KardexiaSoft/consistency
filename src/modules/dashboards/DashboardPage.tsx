@@ -5,7 +5,7 @@ import { addDays, format } from 'date-fns'
 import { where } from 'firebase/firestore'
 import { homeRouteForRole, useAuth } from '../../hooks/useAuth'
 import { tasksService } from '../tasks/tasksService'
-import { isOverdue, PRIORITY_LABEL } from '../tasks/TasksPage'
+import { isOverdue, PRIORITY_LABEL } from '../tasks/taskLabels'
 import { clientsService } from '../clients/clientsService'
 import { projectsService } from '../projects/projectsService'
 import {
@@ -439,16 +439,8 @@ export default function DashboardPage() {
           </div>
 
           <div className={`grid min-w-0 gap-4 ${isOperator ? '' : 'md:grid-cols-2'}`}>
-            <div className="stat-card">
-              <span className="stat-label">Horas totales</span>
-              <strong className="stat-value">{entries ? formatHours(totalSeconds) : '—'}</strong>
-              <span className="stat-sub">{!entries ? pendingText : delta === null ? 'Sin datos del mes anterior' : `${delta >= 0 ? '+' : ''}${delta}% frente al mes anterior`}</span>
-            </div>
-            {!isOperator && <div className="stat-card">
-              <span className="stat-label">Cobro estimado</span>
-              <strong className="stat-value">{entries && rates ? formatCompactMoney(estimatedCharge(current, rates)) : '—'}</strong>
-              <span className="stat-sub">{!entries || !rates ? pendingText : unpriced > 0 ? `${formatHours(unpriced)} sin tarifa definida` : 'Según la tarifa vigente por cliente'}</span>
-            </div>}
+            <KpiCard size="md" label="Horas totales" value={entries ? formatHours(totalSeconds) : '—'} detail={!entries ? pendingText : delta === null ? 'Sin datos del mes anterior' : `${delta >= 0 ? '+' : ''}${delta}% frente al mes anterior`} />
+            {!isOperator && <KpiCard size="md" label="Cobro estimado" value={entries && rates ? formatCompactMoney(estimatedCharge(current, rates)) : '—'} detail={!entries || !rates ? pendingText : unpriced > 0 ? `${formatHours(unpriced)} sin tarifa definida` : 'Según la tarifa vigente por cliente'} />}
           </div>
 
           <div className={`grid min-w-0 gap-4 ${isOperator ? '' : 'lg:grid-cols-2'}`}>
