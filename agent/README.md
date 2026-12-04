@@ -232,13 +232,15 @@ python agente_firestore.py --configurar --pausar   # igual, pero espera Enter al
 | `source` | string | `AGENT` |
 | `createdAt` | int (ms) | cuándo se encoló |
 
-### `devices/{deviceId}` (heartbeat cada ~15 s)
+### `devices/{uid}_{deviceId}` (heartbeat cada ~15 s)
 
 `userId`, `userName`, `name`, `os`, `agentVersion`, `lastSync` (ms), `status`
 (`CAPTURING` | `PAUSED`), `currentApp`, `currentTitle`, `currentUrl` (vacíos si lo actual está
 excluido o en pausa), `idle` (bool), `consentAt` (ms o null) y `queued` (eventos en cola).
 
 Las reglas (`firestore.rules`) solo aceptan estos documentos del propio usuario activo.
+
+Un documento por usuario y equipo. Los documentos anteriores con id `{deviceId}` quedan sin actualizar; la administradora los puede borrar.
 
 ## Probar con los emuladores de Firebase
 
