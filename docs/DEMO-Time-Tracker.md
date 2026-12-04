@@ -85,7 +85,7 @@ Usuarios de prueba: `seed-admin@demo.test`, `seed-sup-1@demo.test`, `seed-sup-2@
 
 ## 6. Agente de captura
 
-El agente para Windows está en `agent/` (detalle en `agent/README.md`). Escribe en `trackerEvents` y manda un latido a `devices` con el usuario de la plataforma; respeta las exclusiones y el umbral de inactividad de *Configuración del tracker* (si nadie ha guardado los parámetros, el agente usa 1 min).
+El agente para Windows está en `agent/` (detalle en `agent/README.md`). Escribe en `trackerEvents` y manda un latido a `devices` con el usuario de la plataforma; respeta las exclusiones y el umbral de inactividad de *Configuración del tracker* (si nadie ha guardado los parámetros, el agente usa 5 min, igual que la app).
 
 En la PC de cada colaborador:
 
