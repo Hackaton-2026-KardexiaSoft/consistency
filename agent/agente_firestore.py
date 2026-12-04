@@ -1398,6 +1398,12 @@ class Agent:
         print(f"El equipo estuvo suspendido o el reloj cambió ({(now - previa) // 60000} min): ese lapso no se cuenta.")
 
     def sample(self, now: int | None = None) -> None:
+        if self.inactivo:
+            # RF-CAP-08: el usuario quedó inactivo o deshabilitado; aunque el ciclo alcance a muestrear
+            # otra vez antes de detenerse, nada de lo abierto se encola (como al salir de run()).
+            self.segment = None
+            self.retenidos = []
+            return
         now = int(time.time() * 1000) if now is None else now
         self.revisar_salto(now)
         self.atender_sesion(now)

@@ -1134,6 +1134,18 @@ def test_usuario_inactivo_al_releer_parametros_deja_de_capturar(con_firebase, ca
     assert "deja de capturar" in capsys.readouterr().out
 
 
+def test_con_el_usuario_desactivado_sample_ya_no_encola_nada(agente, monkeypatch):
+    """RF-CAP-08: aunque el ciclo alcance a muestrear otra vez antes de detenerse."""
+    e = Escena(agente, monkeypatch)
+    e.muestrear(MIN)
+    agente.desactivar("prueba")
+    e.ventana = ("notepad.exe", "nota")
+    e.muestrear(MIN)
+    e.ventana = ("EXCEL.EXE", "Libro1.xlsx - Excel")
+    e.muestrear(6 * MIN)
+    assert e.eventos() == [] and agente.segment is None and agente.retenidos == []
+
+
 def test_usuario_borrado_deja_de_capturar(con_firebase):
     fb, _s, a = con_firebase
     del fb.usuarios["u1"]
