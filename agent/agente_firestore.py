@@ -85,6 +85,8 @@ SALTO_MAX_SECONDS = 60  # más de 1 min entre dos muestras = equipo suspendido, 
 FLUSH_SECONDS = 60  # envío de eventos cerrados (CU-01: cada 60 s)
 HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
 PARAMS_SECONDS = 600  # relee exclusiones, umbral y si el usuario sigue activo (RF-ADM-05: < 15 min)
+DIAS_APARTADOS = 7  # filas apartadas de la cola (otra cuenta, ilegibles, rechazadas): se borran a los 7 días
+MAX_ENVIOS_AISLAR = 40  # tope de envíos por vuelta para encontrar las filas que Firestore rechaza
 PUERTO_EXTENSION = 8765  # la extensión del navegador manda aquí la URL de la pestaña activa
 MAX_SEGMENT_SECONDS = 300  # ningún evento dura más de 5 min, de ningún tipo, para que llegue pronto (RNF-02)
 MAX_SEGMENT_MS = MAX_SEGMENT_SECONDS * 1000
@@ -580,13 +582,17 @@ def intentar_al_arrancar(fn, intentos: int = 1, espera: float = 5):
 
 # ---------------------------------------------------------------- cola local cifrada
 class Queue:
+    # Filas que se apartan para que no detengan el envío de todo lo demás: eventos de otra cuenta, filas
+    # que ya no se pueden descifrar y eventos que Firestore rechaza (C3). Se borran a los DIAS_APARTADOS días.
+    APARTADAS = ("otra_cuenta", "ilegibles", "rechazados")
+
     def __init__(self, path: Path | str | None = None):
         self.db = sqlite3.connect(path or QUEUE_FILE, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS cola (id TEXT PRIMARY KEY, payload BLOB)")
-        # Eventos de otra cuenta (se cambió de sesión en este equipo) y filas que ya no se pueden
-        # descifrar: se apartan para que no bloqueen el envío de todo lo demás.
-        self.db.execute("CREATE TABLE IF NOT EXISTS otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")
-        self.db.execute("CREATE TABLE IF NOT EXISTS ilegibles (id TEXT PRIMARY KEY, payload BLOB)")
+        for tabla in self.APARTADAS:
+            self.db.execute(f"CREATE TABLE IF NOT EXISTS {tabla} (id TEXT PRIMARY KEY, payload BLOB, apartado_en INTEGER)")
+            if "apartado_en" not in {c[1] for c in self.db.execute(f"PRAGMA table_info({tabla})")}:
+                self.db.execute(f"ALTER TABLE {tabla} ADD COLUMN apartado_en INTEGER")  # cola de una versión anterior
         # Respaldo del tramo abierto (una sola fila): si Windows se apaga sin cerrar el agente.
         self.db.execute("CREATE TABLE IF NOT EXISTS abierto (id INTEGER PRIMARY KEY CHECK (id = 1), payload BLOB)")
         self.db.commit()
@@ -624,15 +630,62 @@ class Queue:
         return eventos
 
     def _mover(self, ids: list[str], tabla: str, origen: str = "cola") -> None:
+        ahora = int(time.time() * 1000)
         with self.lock:
             for i in ids:
-                self.db.execute(f"INSERT OR REPLACE INTO {tabla} SELECT id, payload FROM {origen} WHERE id = ?", (i,))
+                if tabla == "cola":
+                    self.db.execute(f"INSERT OR REPLACE INTO cola (id, payload) SELECT id, payload FROM {origen} WHERE id = ?", (i,))
+                else:
+                    self.db.execute(
+                        f"INSERT OR REPLACE INTO {tabla} (id, payload, apartado_en) SELECT id, payload, ? FROM {origen} WHERE id = ?",
+                        (ahora, i),
+                    )
                 self.db.execute(f"DELETE FROM {origen} WHERE id = ?", (i,))
             self.db.commit()
 
     def apartar(self, ids: list[str]) -> None:
         """Aparta eventos de otra cuenta: se envían si esa cuenta vuelve a iniciar sesión aquí."""
         self._mover(ids, "otra_cuenta")
+
+    def rechazar(self, ids: list[str]) -> None:
+        """Aparta eventos que Firestore rechazó (no cumplen las reglas): ya no detienen a los demás (C3)."""
+        self._mover(ids, "rechazados")
+
+    def apartadas(self, tabla: str) -> list[str]:
+        with self.lock:
+            return [i for (i,) in self.db.execute(f"SELECT id FROM {tabla} ORDER BY id")]
+
+    def descartar_ajenos(self, uid: str) -> int:
+        """Tras un cambio de cuenta (C3): borra los eventos de otras cuentas, en la cola y apartados."""
+        with self.lock:
+            filas = {t: self.db.execute(f"SELECT id, payload FROM {t}").fetchall() for t in ("cola", "otra_cuenta")}
+        borrar: dict[str, list[str]] = {"cola": [], "otra_cuenta": []}
+        for tabla, rows in filas.items():
+            for i, p in rows:
+                try:
+                    ajeno = self._open(p).get("userId") != uid
+                except Exception:  # noqa: BLE001 - ilegible: en la cola lo aparta take(); apartado, se borra
+                    ajeno = tabla == "otra_cuenta"
+                if ajeno:
+                    borrar[tabla].append(i)
+        with self.lock:
+            for tabla, ids in borrar.items():
+                self.db.executemany(f"DELETE FROM {tabla} WHERE id = ?", [(i,) for i in ids])
+            self.db.commit()
+        return sum(len(ids) for ids in borrar.values())
+
+    def purgar_apartados(self, ahora_ms: int | None = None, dias: float = DIAS_APARTADOS) -> int:
+        """Borra lo apartado hace más de `dias` días. Devuelve cuántas filas se borraron."""
+        ahora = int(time.time() * 1000) if ahora_ms is None else ahora_ms
+        limite = ahora - int(dias * 86_400_000)
+        borradas = 0
+        with self.lock:
+            for tabla in self.APARTADAS:
+                # Lo apartado por una versión anterior (sin fecha) cuenta desde hoy.
+                self.db.execute(f"UPDATE {tabla} SET apartado_en = ? WHERE apartado_en IS NULL", (ahora,))
+                borradas += self.db.execute(f"DELETE FROM {tabla} WHERE apartado_en <= ?", (limite,)).rowcount
+            self.db.commit()
+        return borradas
 
     def recuperar(self, uid: str) -> int:
         """Regresa a la cola los eventos apartados de esta cuenta. Devuelve cuántos."""
@@ -1207,6 +1260,7 @@ class Agent:
                 return
             self.close_segment(now)  # lo capturado hasta aquí es de la cuenta anterior
             self.liberar()
+            self.enviar_antes_de_cambiar()  # C3: lo pendiente de la cuenta anterior sale con su propia sesión
             self.s.adoptar(guardada)
             self.user = {}
             self.usuario_verificado = False  # se confirma que la cuenta nueva esté activa antes de enviar
@@ -1218,6 +1272,8 @@ class Agent:
             self.inicio_ms = now
             if n := self.q.recuperar(self.s.uid):
                 print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
+            if n := self.q.descartar_ajenos(self.s.uid):
+                print(f"Se descartaron {n} eventos de otra cuenta que no se pudieron enviar antes del cambio.")
             print(f"Se inició sesión con otra cuenta ({guardada.get('email') or self.s.uid}): el agente sigue con ella.")
 
     def load_params(self) -> bool:
@@ -1479,6 +1535,38 @@ class Agent:
             return  # sin sesión: los eventos esperan en la cola cifrada
         if not self.params_al_dia():
             return  # RN-08: sin exclusiones vigentes no se envía nada
+        try:
+            if not self._enviar_cola():
+                return
+            if not self.online:
+                print("Conexión recuperada: se reenviaron los eventos en cola.")
+            self.online = True
+        except SesionVencida:
+            self.aviso_sesion()
+        except UsuarioInactivo as e:
+            self.desactivar(f"la cuenta está deshabilitada ({e})")
+        except Exception as e:  # noqa: BLE001
+            if isinstance(e, ErrorFirestore) and e.status == 403:
+                self.revisar_ya = True  # quizá el usuario quedó inactivo: se revisa sin esperar 10 min
+            if self.online:
+                print("No se pudieron enviar los eventos; quedan en la cola cifrada:", str(e)[:200])
+            self.online = False
+
+    def enviar_antes_de_cambiar(self) -> None:
+        """Antes de adoptar otra cuenta: lo pendiente de la anterior se envía con su sesión (C3).
+
+        Lo que no salga (sin red, sesión vencida) se descarta después del cambio: con la cuenta nueva
+        no se puede enviar y no se guarda la actividad de otra persona en este equipo.
+        """
+        if self.s.necesita_login or self.inactivo or self.sesion_cerrada or not self.params_cargados:
+            return
+        try:
+            self._enviar_cola(revisar_rechazos=False)
+        except Exception as e:  # noqa: BLE001
+            print("No se pudo enviar lo pendiente de la cuenta anterior:", str(e)[:200])
+
+    def _enviar_cola(self, revisar_rechazos: bool = True) -> bool:
+        """Envía un lote de la cola. False si no había nada que enviar."""
         pending = self.q.take()
         # Lo capturado antes de conocer las exclusiones (p. ej. con la sesión vencida) se filtra aquí.
         excluidos = [
@@ -1496,23 +1584,54 @@ class Agent:
             print(f"Se apartan {len(ajenos)} eventos de otra cuenta; se envían si esa cuenta vuelve a iniciar sesión aquí.")
             pending = [(i, d) for i, d in pending if d.get("userId") == self.s.uid]
         if not pending:
-            return
+            return False
         try:
             self.s.commit([(f"trackerEvents/{i}", d) for i, d in pending])
-            self.q.drop([i for i, _ in pending])
-            if not self.online:
-                print("Conexión recuperada: se reenviaron los eventos en cola.")
-            self.online = True
-        except SesionVencida:
-            self.aviso_sesion()
-        except UsuarioInactivo as e:
-            self.desactivar(f"la cuenta está deshabilitada ({e})")
-        except Exception as e:  # noqa: BLE001
-            if isinstance(e, ErrorFirestore) and e.status == 403:
-                self.revisar_ya = True  # quizá el usuario quedó inactivo: se revisa sin esperar 10 min
-            if self.online:
-                print("No se pudieron enviar los eventos; quedan en la cola cifrada:", str(e)[:200])
-            self.online = False
+        except ErrorFirestore as e:
+            # C3: con el usuario activo, un lote rechazado trae alguna fila que no cumple las reglas.
+            if not revisar_rechazos or e.status not in (400, 403) or not self.load_params():
+                raise
+            self.aislar_rechazados(pending)
+            return True
+        self.q.drop([i for i, _ in pending])
+        return True
+
+    def aislar_rechazados(self, pending: list[tuple[str, dict]]) -> None:
+        """C3: Firestore rechazó el lote y el usuario sigue activo. Se envía por mitades hasta dar con las
+        filas rechazadas, que se apartan; las demás salen. Lo que no alcance a revisarse en esta vuelta
+        (MAX_ENVIOS_AISLAR) se queda en la cola para la siguiente.
+        """
+        rechazadas: list[str] = []
+        por_revisar: list[list[tuple[str, dict]]] = []
+
+        def partir(lote: list[tuple[str, dict]]) -> None:
+            if len(lote) == 1:
+                rechazadas.append(lote[0][0])
+                self.q.rechazar([lote[0][0]])
+            else:
+                mitad = len(lote) // 2
+                por_revisar.extend([lote[mitad:], lote[:mitad]])  # pop() toma primero la primera mitad
+
+        partir(pending)
+        envios = 0
+        try:
+            while por_revisar and envios < MAX_ENVIOS_AISLAR:
+                lote = por_revisar.pop()
+                envios += 1
+                try:
+                    self.s.commit([(f"trackerEvents/{i}", d) for i, d in lote])
+                except ErrorFirestore as e:
+                    if e.status not in (400, 403):
+                        raise
+                    partir(lote)
+                    continue
+                self.q.drop([i for i, _ in lote])
+        finally:
+            if rechazadas:
+                print(
+                    f"Firestore rechazó {len(rechazadas)} eventos que no cumplen sus reglas; se apartan para que "
+                    f"no detengan el envío de los demás y se borran a los {DIAS_APARTADOS} días."
+                )
 
     def heartbeat(self) -> None:
         if self.s.necesita_login or self.inactivo or not self.params_cargados:
@@ -1574,6 +1693,7 @@ class Agent:
                     self.revisar_ya = False
                     last_params = t
                     self.load_params()
+                    self.q.purgar_apartados()
                 if t - last_flush >= FLUSH_SECONDS:
                     last_flush = t
                     self.flush()
@@ -1586,6 +1706,8 @@ class Agent:
 
     def run(self) -> None:
         self.ancla = self.inicio_ms = int(time.time() * 1000)
+        if n := self.q.purgar_apartados():
+            print(f"Se borraron {n} eventos apartados hace más de {DIAS_APARTADOS} días.")
         if self.s.uid and (n := self.q.recuperar(self.s.uid)):
             print(f"Se recuperaron {n} eventos pendientes de esta cuenta.")
         if self.online:

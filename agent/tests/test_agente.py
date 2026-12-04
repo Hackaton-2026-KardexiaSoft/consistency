@@ -92,6 +92,9 @@ class FirebaseFalso:
         self.params = {"excludedApps": [], "excludedDomains": [], "idleThresholdMin": 5, "inheritWindowMin": 10}
         self.escrituras: list[dict] = []
         self.status_commit = 200
+        self.rechaza: set[str] = set()  # ids de eventos que las reglas rechazan (C3)
+        self.commits = 0
+        self.token_de: dict[str, str] = {}  # id del evento → sesión con la que se escribió
 
     def post(self, url, json=None, data=None, headers=None, timeout=None):  # noqa: A002 - firma de requests
         if "securetoken.googleapis.com" in url:
@@ -104,9 +107,14 @@ class FirebaseFalso:
             return Resp(200, {"id_token": f"id-{token}", "user_id": uid, "refresh_token": token, "expires_in": "3600"})
         if url.endswith(":commit"):
             assert headers["Authorization"].startswith("Bearer id-")
+            self.commits += 1
             if self.status_commit != 200:
                 return Resp(self.status_commit, {"error": {"message": "PERMISSION_DENIED"}})
+            ids = [w["update"]["name"].rsplit("/", 1)[1] for w in json["writes"]]
+            if self.rechaza.intersection(ids):  # Firestore rechaza el lote completo
+                return Resp(403, {"error": {"message": "PERMISSION_DENIED"}})
             self.escrituras.extend(json["writes"])
+            self.token_de.update({i: headers["Authorization"] for i in ids})
             return Resp(200, {})
         raise AssertionError(f"POST inesperado: {url}")
 
@@ -893,6 +901,39 @@ def test_apartar_y_recuperar_eventos_de_otra_cuenta(cola):
     assert dict(cola.take()) == {"e1": {"userId": "u2"}}
 
 
+def test_lo_apartado_se_borra_a_los_7_dias(cola):
+    for i in ("a", "b", "c"):
+        cola.put(i, {"userId": "u2"})
+    cola.apartar(["a"])
+    cola.rechazar(["b"])
+    with cola.lock:  # apartado por una versión anterior, sin fecha
+        cola.db.execute("INSERT INTO ilegibles (id, payload) VALUES ('viejo', x'00')")
+        cola.db.commit()
+    ahora = int(time.time() * 1000)
+    assert cola.purgar_apartados(ahora + 6 * 86_400_000) == 0
+    assert cola.purgar_apartados(ahora + 7 * 86_400_000 + 5000) == 2
+    assert cola.apartadas("otra_cuenta") == cola.apartadas("rechazados") == []
+    assert cola.apartadas("ilegibles") == ["viejo"]  # cuenta desde la primera purga que lo vio
+    assert [i for i, _ in cola.take()] == ["c"]
+
+
+def test_cola_de_una_version_anterior_recibe_la_fecha_de_apartado(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(af, "win32crypt", None)
+    db = sqlite3.connect(tmp_path / "c.db")
+    db.execute("CREATE TABLE cola (id TEXT PRIMARY KEY, payload BLOB)")
+    db.execute("CREATE TABLE otra_cuenta (id TEXT PRIMARY KEY, payload BLOB)")
+    db.execute("INSERT INTO otra_cuenta VALUES ('x', ?)", (base64.b64encode(b'{"userId": "u2"}'),))
+    db.commit()
+    db.close()
+    q = af.Queue(tmp_path / "c.db")
+    assert q.recuperar("u2") == 1 and q.size() == 1
+    q.rechazar(["x"])
+    assert q.apartadas("rechazados") == ["x"] and q.purgar_apartados(dias=0) == 1
+    q.db.close()
+
+
 def test_cola_cifrada_con_dpapi(tmp_path, monkeypatch):
     win32crypt = pytest.importorskip("win32crypt")
     monkeypatch.setattr(af, "win32crypt", win32crypt)
@@ -1100,15 +1141,46 @@ def test_otra_cuenta_inicia_sesion_y_el_agente_sigue_con_ella(monkeypatch, con_f
     af.actualizar_config({"refreshToken": "de-otra", "uid": "u9", "email": "beto@x.mx"})  # --login de Beto
     a.flush()  # el hilo de sincronización lo detecta y no envía nada a medias
     assert a.cambio_pendiente and not a.inactivo and fb.escrituras == []
-    e.muestrear(MIN)  # el hilo principal cierra lo de u1 y sigue con u9
+    e.muestrear(MIN)  # el hilo principal cierra lo de u1, lo envía con la sesión de u1 y sigue con u9
     assert s.uid == "u9" and not a.detener.is_set() and not a.cambio_pendiente
+    de_ana = [d for d in escritos(fb, "trackerEvents")]
+    assert de_ana and {d["userId"] for d in de_ana} == {"u1"}  # C3: salió antes del cambio
     e.muestrear(MIN)
     e.cerrar()
     a.flush()
-    assert {d["userId"] for d in escritos(fb, "trackerEvents")} == {"u9"}  # verificó a Beto y envió lo suyo
-    apartados = a.q.db.execute("SELECT COUNT(*) FROM otra_cuenta").fetchone()[0]
-    assert apartados >= 1  # lo de u1 no se perdió: se envía si u1 vuelve a entrar aquí
-    assert a.q.size() == 0
+    assert {d["userId"] for d in escritos(fb, "trackerEvents")} == {"u1", "u9"}  # verificó a Beto y envió lo suyo
+    for d in escritos(fb, "trackerEvents"):
+        token = fb.token_de[f"{d['deviceId']}_{d['start']}"]
+        assert token == ("Bearer id-bueno" if d["userId"] == "u1" else "Bearer id-de-otra")
+    assert a.q.size() == 0 and a.q.apartadas("otra_cuenta") == []  # nada de Ana se queda en este equipo
+
+
+def test_cambio_de_cuenta_sin_red_descarta_lo_de_la_anterior(monkeypatch, con_firebase, capsys):
+    """C3: con la cuenta nueva no se puede enviar lo de la anterior, y no se guarda la actividad de otra persona."""
+    fb, s, a = con_firebase
+    fb.refresh_validos.add("de-otra")
+    fb.uid_de["de-otra"] = "u9"
+    fb.usuarios["u9"] = {"active": True, "name": "Beto"}
+    e = Escena(a, monkeypatch)
+    e.muestrear(2 * MIN)
+    a.q.put("de-otra-cuenta", evento(userId="u7", start=T0 - 30 * MIN, end=T0 - 29 * MIN))
+    a.q.apartar(["de-otra-cuenta"])
+    a.q.put("beto-de-antes", evento(userId="u9", start=T0 - 20 * MIN, end=T0 - 19 * MIN))
+    a.q.apartar(["beto-de-antes"])  # Beto ya había usado este equipo
+    af.actualizar_config({"refreshToken": "de-otra", "uid": "u9", "email": "beto@x.mx"})
+    a.flush()
+    fb.status_commit = 503  # el servidor no responde justo en el cambio
+    e.muestrear(MIN)
+    assert s.uid == "u9"
+    salida = capsys.readouterr().out
+    assert "No se pudo enviar lo pendiente de la cuenta anterior" in salida and "Se descartaron" in salida
+    assert {d["userId"] for _, d in a.q.take()} == {"u9"} and a.q.apartadas("otra_cuenta") == []
+    fb.status_commit = 200
+    e.muestrear(MIN)
+    e.cerrar()
+    a.flush()
+    enviados = escritos(fb, "trackerEvents")
+    assert {d["userId"] for d in enviados} == {"u9"} and any(d["start"] == T0 - 20 * MIN for d in enviados)
 
 
 def test_logout_con_el_agente_corriendo_deja_de_capturar_y_enviar(monkeypatch, con_firebase):
@@ -1173,12 +1245,64 @@ def test_cuenta_deshabilitada_a_mitad_deja_de_capturar(con_firebase):
     assert a.inactivo and a.detener.is_set()
 
 
-def test_un_403_al_enviar_adelanta_la_revision_del_usuario(con_firebase):
+def test_un_403_con_el_usuario_activo_aparta_solo_las_filas_rechazadas(con_firebase, capsys):
+    """C3: una fila que no cumple las reglas ya no detiene la cola."""
+    fb, _s, a = con_firebase
+    ids = [f"{DEVICE}_{T0 + k * MIN}" for k in range(7)]
+    for k, i in enumerate(ids):
+        a.q.put(i, evento(start=T0 + k * MIN, end=T0 + (k + 1) * MIN))
+    fb.rechaza = {ids[2], ids[5]}
+    a.flush()
+    assert sorted(fb.eventos()) == sorted(set(ids) - fb.rechaza)
+    assert a.q.size() == 0 and a.q.apartadas("rechazados") == sorted(fb.rechaza)
+    assert fb.commits <= 1 + 2 * len(ids)  # por mitades: nunca más envíos que filas por dos
+    assert "rechazó 2 eventos" in capsys.readouterr().out and a.online
+    a.q.put(f"{DEVICE}_{T0 + 9 * MIN}", evento(start=T0 + 9 * MIN, end=T0 + 10 * MIN))
+    antes = fb.commits
+    a.flush()
+    assert fb.commits == antes + 1 and a.q.size() == 0  # lo siguiente ya sale en un solo envío
+
+
+def test_un_403_con_el_usuario_inactivo_no_aparta_nada(con_firebase):
+    fb, _s, a = con_firebase
+    fb.status_commit = 403
+    fb.usuarios["u1"]["active"] = False
+    a.q.put("e", evento())
+    a.flush()
+    assert a.inactivo and a.q.size() == 1 and a.q.apartadas("rechazados") == []
+
+
+def test_un_403_sin_poder_revisar_al_usuario_deja_todo_en_la_cola(con_firebase, monkeypatch):
     fb, _s, a = con_firebase
     fb.status_commit = 403
     a.q.put("e", evento())
+
+    def sin_red(*_a, **_k):
+        raise af.requests.ConnectionError("sin red")
+
+    monkeypatch.setattr(af.requests, "get", sin_red)
     a.flush()
-    assert a.revisar_ya and a.q.size() == 1
+    assert a.revisar_ya and a.q.size() == 1 and a.q.apartadas("rechazados") == []
+
+
+def test_si_se_cae_la_red_al_aislar_lo_no_revisado_se_queda_en_la_cola(con_firebase, monkeypatch):
+    fb, _s, a = con_firebase
+    ids = [f"{DEVICE}_{T0 + k * MIN}" for k in range(8)]
+    for k, i in enumerate(ids):
+        a.q.put(i, evento(start=T0 + k * MIN, end=T0 + (k + 1) * MIN))
+    fb.rechaza = {ids[6]}
+    post = fb.post
+
+    def se_cae_al_tercer_envio(url, **k):
+        if url.endswith(":commit") and fb.commits >= 2:
+            raise af.requests.ConnectionError("sin red")
+        return post(url, **k)
+
+    monkeypatch.setattr(af.requests, "post", se_cae_al_tercer_envio)
+    a.flush()
+    enviados, en_cola = set(fb.eventos()), {i for i, _ in a.q.take()}
+    assert enviados and not enviados & en_cola and enviados | en_cola == set(ids)  # nada se pierde
+    assert a.q.apartadas("rechazados") == [] and not a.online
 
 
 def sin_red_hasta(monkeypatch, fb):

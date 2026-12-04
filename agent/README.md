@@ -152,6 +152,10 @@ funciona igual, sin ícono, y los avisos van a la consola o a la bitácora.
 - **Sin red:** los eventos se guardan en `%APPDATA%\TimeTrackerAgent\cola.db` (SQLite, cada
   evento cifrado con DPAPI) y se reenvían solos cuando vuelve la conexión. El id del evento es
   `{deviceId}_{inicio}`, así que reenviar nunca duplica.
+- **Un evento rechazado no detiene la cola:** si Firestore rechaza un envío y el usuario sigue
+  activo, el agente envía por mitades hasta dar con los eventos que no cumplen las reglas, los
+  aparta y manda los demás. Lo apartado (eventos rechazados, de otra cuenta o que ya no se
+  pueden descifrar) se borra a los 7 días.
 - **Apagado sin cerrar el agente:** después de cada muestra el tramo abierto se respalda
   cifrado en la cola. Si Windows se apaga, se cierra la sesión o el proceso muere, al volver a
   arrancar se recupera: si pasó menos de 1 min sigue el mismo tramo; si no, se cierra en la
@@ -164,8 +168,8 @@ funciona igual, sin ícono, y los avisos van a la consola o a la bitácora.
 - **Cambiar de cuenta en la misma PC:** `--login` con la otra cuenta (o `--logout` y luego
   `--login`). El agente que ya corre cierra lo capturado con la cuenta anterior y sigue con la
   nueva en menos de un minuto; con `--logout` deja de capturar hasta que alguien inicie sesión.
-  Los eventos pendientes de la cuenta anterior se apartan y se envían si esa cuenta vuelve a
-  entrar en el equipo.
+  Antes del cambio, lo pendiente de la cuenta anterior se envía con su propia sesión; lo que no
+  se pueda enviar (sin red) se descarta, para no guardar la actividad de otra persona en el equipo.
 
 ### Argumentos
 
