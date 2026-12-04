@@ -861,12 +861,21 @@ service cloud.firestore {
       allow write: if isAdminRole();
     }
 
+    // RF-CLA-07: la regla aprendida desde la bandeja solo asigna cliente (learnRule manda process '').
     match /classificationRules/{ruleId} {
       allow read: if isSignedIn() && isActive();
       allow create: if isAdminRole()
-        || (isSignedIn() && isActive() && request.resource.data.createdBy == request.auth.uid
-          && request.resource.data.learned == true && request.resource.data.pattern is string
-          && request.resource.data.pattern.size() >= 3);
+        || (isSignedIn() && isActive()
+          && request.resource.data.keys().hasOnly(['kind', 'pattern', 'clientId', 'process', 'learned', 'active', 'createdBy', 'createdByName', 'createdAt'])
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.learned == true
+          && request.resource.data.active == true
+          && request.resource.data.kind in ['KEYWORD', 'URL', 'APP', 'PATH']
+          && request.resource.data.process == ''
+          && request.resource.data.clientId is string && request.resource.data.clientId != ''
+          && exists(/databases/$(database)/documents/clients/$(request.resource.data.clientId))
+          && request.resource.data.pattern is string
+          && request.resource.data.pattern.size() >= 3 && request.resource.data.pattern.size() <= 200);
       allow update, delete: if isAdminRole();
     }
 
