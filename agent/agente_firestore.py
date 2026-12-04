@@ -21,8 +21,14 @@ directo en Firestore con la sesión del colaborador, igual que la app web.
 
 Uso:
     pip install -r requirements.txt
-    python agente_firestore.py            # la primera vez pide correo y contraseña
-    python agente_firestore.py --logout   # olvida la sesión guardada
+    python agente_firestore.py               # la primera vez muestra el aviso y pide correo y contraseña
+    python agente_firestore.py --login       # vuelve a iniciar sesión (por ejemplo, si la sesión expiró)
+    python agente_firestore.py --configurar  # aviso y login si hace falta; termina sin capturar
+    python agente_firestore.py --logout      # olvida la sesión guardada
+
+El login interactivo solo ocurre al arrancar (o con --login / --configurar). Si la
+sesión vence mientras corre, el agente no pide nada: sigue capturando, guarda los
+eventos en la cola cifrada y avisa una vez; los envía cuando se vuelve a iniciar sesión.
 """
 from __future__ import annotations
 
@@ -65,7 +71,8 @@ SAMPLE_SECONDS = 5  # muestreo de la ventana activa
 SALTO_MAX_SECONDS = 60  # más de 1 min entre dos muestras = equipo suspendido, hibernado o proceso congelado
 FLUSH_SECONDS = 60  # envío de eventos cerrados (CU-01: cada 60 s)
 HEARTBEAT_SECONDS = 15  # estado para el monitor en vivo
-PARAMS_SECONDS = 600  # relee exclusiones y umbral (RF-ADM-05: < 15 min)
+PARAMS_SECONDS = 600  # relee exclusiones, umbral y si el usuario sigue activo (RF-ADM-05: < 15 min)
+PUERTO_EXTENSION = 8765  # la extensión del navegador manda aquí la URL de la pestaña activa
 MAX_SEGMENT_SECONDS = 300  # ningún evento dura más de 5 min, de ningún tipo, para que llegue pronto (RNF-02)
 MAX_SEGMENT_MS = MAX_SEGMENT_SECONDS * 1000
 IDLE_MIN_SECONDS = 60  # umbral mínimo (y de respaldo) de inactividad: 1 min sin teclado ni ratón
@@ -125,6 +132,30 @@ def load_config() -> dict:
 
 def save_config(cfg: dict) -> None:
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+def leer_config_guardada() -> dict:
+    """config.json tal como está en disco (otro proceso pudo iniciar sesión mientras el agente corre)."""
+    try:
+        return json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+
+
+def actualizar_config(cambios: dict) -> None:
+    """Guarda solo estos campos sobre lo que haya en disco, sin pisar lo que otro proceso escribió."""
+    actual = leer_config_guardada()
+    actual.update(cambios)
+    save_config(actual)
+
+
+def avisar(texto: str) -> None:
+    """Aviso para el colaborador."""
+    print(texto)
+
+
+def salir_con_aviso(texto: str) -> None:
+    sys.exit(texto)
 
 
 def umbral_inactividad(params: dict) -> int:
@@ -215,6 +246,28 @@ def from_value(v: dict):
     return None
 
 
+class SesionVencida(Exception):
+    """El refresh token ya no sirve: hay que volver a iniciar sesión (--login)."""
+
+
+class UsuarioInactivo(Exception):
+    """La cuenta está deshabilitada o ya no existe en Auth: no se captura nada (RF-CAP-08)."""
+
+
+class ErrorFirestore(RuntimeError):
+    def __init__(self, status: int, texto: str):
+        super().__init__(f"Firestore respondió {status}: {texto}")
+        self.status = status
+
+
+def motivo_error(r) -> str:
+    """Código de error de la API REST de Firebase (TOKEN_EXPIRED, USER_DISABLED, ...)."""
+    try:
+        return str(r.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return f"HTTP {r.status_code}"
+
+
 class Session:
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -222,8 +275,12 @@ class Session:
         self.uid = cfg.get("uid", "")
         self.expires = 0.0
         self.lock = threading.Lock()
+        # El refresh token falló: no se envía nada ni se pide login dentro del ciclo (los eventos
+        # esperan en la cola cifrada) hasta que otro proceso guarde una sesión nueva.
+        self.necesita_login = False
 
     def login(self) -> None:
+        """Login por consola. Solo al arrancar (sin sesión, con --login o con --configurar)."""
         print("Inicia sesión con tu cuenta del Time Tracker.")
         email = input("Correo: ").strip()
         password = getpass.getpass("Contraseña: ")
@@ -240,31 +297,58 @@ class Session:
         self.uid = data["localId"]
         self.id_token = data["idToken"]
         self.expires = time.time() + int(data.get("expiresIn", 3600)) - 120
+        self.necesita_login = False
 
     def token(self) -> str:
+        """idToken vigente. Nunca pide datos por consola: si el refresh token ya no sirve, SesionVencida."""
         with self.lock:
+            if self.necesita_login:
+                raise SesionVencida("hace falta iniciar sesión")
             if self.id_token and time.time() < self.expires:
                 return self.id_token
             if not self.cfg.get("refreshToken"):
-                self.login()
-                return self.id_token
+                self.necesita_login = True
+                raise SesionVencida("no hay sesión guardada")
             r = requests.post(
                 f"{auth_base()}securetoken.googleapis.com/v1/token?key={self.cfg['apiKey']}",
                 data={"grant_type": "refresh_token", "refresh_token": self.cfg["refreshToken"]},
                 timeout=15,
             )
             if r.status_code != 200:
-                print("La sesión expiró; vuelve a iniciar sesión.")
-                self.cfg.pop("refreshToken", None)
-                self.login()
-                return self.id_token
+                motivo = motivo_error(r)
+                if motivo.startswith(("USER_DISABLED", "USER_NOT_FOUND")):
+                    raise UsuarioInactivo(motivo)
+                if r.status_code in (400, 401, 403):
+                    self.necesita_login = True
+                    raise SesionVencida(motivo)
+                raise RuntimeError(f"No se pudo renovar la sesión ({motivo}); se reintenta.")
             data = r.json()
             self.id_token = data["id_token"]
             self.uid = data["user_id"]
-            self.cfg["refreshToken"] = data["refresh_token"]
-            save_config(self.cfg)
             self.expires = time.time() + int(data.get("expires_in", 3600)) - 120
+            if data.get("refresh_token") and data["refresh_token"] != self.cfg.get("refreshToken"):
+                self.cfg["refreshToken"] = data["refresh_token"]
+                actualizar_config({"refreshToken": data["refresh_token"]})
             return self.id_token
+
+    def retomar(self) -> str | None:
+        """Adopta la sesión que otro proceso (--login, --configurar) haya guardado en config.json.
+
+        Devuelve "retomada", "otra_cuenta" (inició sesión otro usuario: hay que reiniciar) o None.
+        """
+        guardada = leer_config_guardada()
+        token = guardada.get("refreshToken")
+        if not token or token == self.cfg.get("refreshToken"):
+            return None
+        uid = guardada.get("uid") or self.uid
+        if self.uid and uid != self.uid:
+            return "otra_cuenta"
+        with self.lock:
+            self.cfg.update({"refreshToken": token, "uid": uid, "email": guardada.get("email", self.cfg.get("email", ""))})
+            self.id_token = ""
+            self.expires = 0.0
+            self.necesita_login = False
+        return "retomada"
 
     def headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token()}"}
@@ -273,7 +357,10 @@ class Session:
         r = requests.get(f"{firestore_base(self.cfg['projectId'])}/{path}", headers=self.headers(), timeout=15)
         if r.status_code == 404:
             return None
-        r.raise_for_status()
+        if r.status_code == 401:
+            self.id_token = ""  # token revocado: se renueva en la siguiente llamada
+        if r.status_code >= 300:
+            raise ErrorFirestore(r.status_code, r.text[:300])
         return {k: from_value(v) for k, v in r.json().get("fields", {}).items()}
 
     def commit(self, docs: list[tuple[str, dict]], merge_fields: bool = False) -> None:
@@ -286,8 +373,10 @@ class Session:
                 w["updateMask"] = {"fieldPaths": list(data.keys())}
             writes.append(w)
         r = requests.post(f"{base}:commit", json={"writes": writes}, headers=self.headers(), timeout=20)
+        if r.status_code == 401:
+            self.id_token = ""
         if r.status_code >= 300:
-            raise RuntimeError(f"Firestore respondió {r.status_code}: {r.text[:300]}")
+            raise ErrorFirestore(r.status_code, r.text[:300])
 
 
 # ---------------------------------------------------------------- cola local cifrada
@@ -404,6 +493,29 @@ class Receptor(BaseHTTPRequestHandler):
         pass
 
 
+class ServidorLocal(HTTPServer):
+    """Receptor de la extensión con el puerto en exclusiva: si ya lo tiene otro agente, no abre.
+
+    HTTPServer usa SO_REUSEADDR, que en Windows deja abrir el mismo puerto dos veces; así
+    corrían dos agentes a la vez (por ejemplo, el de Inicio y uno abierto a mano).
+    """
+
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def abrir_receptor() -> HTTPServer | None:
+    """El receptor de la extensión, o None si ya hay un agente corriendo en este equipo."""
+    try:
+        return ServidorLocal(("127.0.0.1", PUERTO_EXTENSION), Receptor)
+    except OSError:
+        return None
+
+
 # ---------------------------------------------------------------- agente
 class Agent:
     def __init__(self, session: Session, queue: Queue, cfg: dict, user: dict):
@@ -424,6 +536,9 @@ class Agent:
         self.online = True
         self.current = {"app": "", "title": "", "url": "", "idle": False}
         self.detener = threading.Event()
+        self.avisado_login = False
+        self.inactivo = False  # RF-CAP-08: usuario inactivo o deshabilitado; se deja de capturar
+        self.revisar_ya = False  # pedir al hilo de sincronización que relea usuario y parámetros
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -438,11 +553,49 @@ class Agent:
                 return True
         return False
 
+    def aviso_sesion(self) -> None:
+        if not self.avisado_login:
+            self.avisado_login = True
+            avisar(
+                "La sesión del Time Tracker expiró o se revocó. Sigo capturando y guardo los eventos en la "
+                "cola cifrada; para enviarlos, inicia sesión otra vez con «Time Tracker - iniciar sesión» "
+                "(o: python agente_firestore.py --login)."
+            )
+
+    def desactivar(self, motivo: str) -> None:
+        if not self.inactivo:
+            self.inactivo = True
+            avisar(f"El agente deja de capturar: {motivo} (RF-CAP-08).")
+        self.detener.set()
+
+    def puede_enviar(self) -> bool:
+        """False mientras haga falta iniciar sesión. Toma la sesión nueva si otro proceso la guardó."""
+        cambio = self.s.retomar()
+        if cambio == "otra_cuenta":
+            self.desactivar("se inició sesión con otra cuenta en este equipo; vuelve a abrir el agente")
+        elif cambio == "retomada":
+            print("Sesión renovada: se reanuda el envío de los eventos en cola.")
+            self.avisado_login = False
+            self.revisar_ya = True  # con la sesión nueva se verifica otra vez que el usuario siga activo
+        return not self.s.necesita_login and not self.inactivo
+
     def load_params(self) -> None:
+        """Relee si el usuario sigue activo (RF-CAP-08) y los parámetros de captura (RF-ADM-05)."""
+        if not self.puede_enviar():
+            return
         try:
+            user = self.s.get_doc(f"users/{self.s.uid}")
+            if not user or not user.get("active"):
+                self.desactivar("tu usuario está inactivo o ya no existe")
+                return
+            self.user = user
             p = self.s.get_doc("trackerSettings/params")
             if p:
                 self.params = {**self.params, **p}  # se reemplaza entero: el muestreo lo lee desde otro hilo
+        except SesionVencida:
+            self.aviso_sesion()
+        except UsuarioInactivo as e:
+            self.desactivar(f"la cuenta está deshabilitada ({e})")
         except Exception as e:  # noqa: BLE001
             print("No se pudieron leer los parámetros:", e)
 
@@ -571,6 +724,8 @@ class Agent:
             self.segment = {**seg, "start": corte, "excluded": excluded}
 
     def flush(self) -> None:
+        if not self.puede_enviar():
+            return  # sin sesión: los eventos esperan en la cola cifrada
         pending = self.q.take()
         if not pending:
             return
@@ -580,12 +735,20 @@ class Agent:
             if not self.online:
                 print("Conexión recuperada: se reenviaron los eventos en cola.")
             self.online = True
+        except SesionVencida:
+            self.aviso_sesion()
+        except UsuarioInactivo as e:
+            self.desactivar(f"la cuenta está deshabilitada ({e})")
         except Exception as e:  # noqa: BLE001
+            if isinstance(e, ErrorFirestore) and e.status == 403:
+                self.revisar_ya = True  # quizá el usuario quedó inactivo: se revisa sin esperar 10 min
             if self.online:
-                print("Sin conexión con Firestore; los eventos quedan en la cola cifrada:", str(e)[:200])
+                print("No se pudieron enviar los eventos; quedan en la cola cifrada:", str(e)[:200])
             self.online = False
 
     def heartbeat(self) -> None:
+        if self.s.necesita_login or self.inactivo:
+            return
         status = "PAUSED" if self.paused else "CAPTURING"
         cur = self.current if not self.paused else {"app": "", "title": "", "url": "", "idle": False}
         try:
@@ -611,6 +774,10 @@ class Agent:
                     )
                 ]
             )
+        except SesionVencida:
+            self.aviso_sesion()
+        except UsuarioInactivo as e:
+            self.desactivar(f"la cuenta está deshabilitada ({e})")
         except Exception:  # noqa: BLE001
             pass
 
@@ -621,7 +788,8 @@ class Agent:
         while not self.detener.is_set():
             t = time.time()
             try:
-                if t - last_params >= PARAMS_SECONDS:
+                if self.revisar_ya or t - last_params >= PARAMS_SECONDS:
+                    self.revisar_ya = False
                     last_params = t
                     self.load_params()
                 if t - last_flush >= FLUSH_SECONDS:
@@ -649,11 +817,16 @@ class Agent:
         finally:
             self.detener.set()
             hilo.join(timeout=45)
-            self.close_segment(int(time.time() * 1000))
-            self.liberar()
-            self.flush()
-            self.paused = True
-            self.heartbeat()
+            if self.inactivo:
+                # RF-CAP-08: lo abierto desde que el usuario quedó inactivo no se guarda ni se envía.
+                self.segment = None
+                self.retenidos = []
+            else:
+                self.close_segment(int(time.time() * 1000))
+                self.liberar()
+                self.flush()
+                self.paused = True
+                self.heartbeat()
             print("Agente detenido.")
 
 
@@ -688,6 +861,10 @@ def start_tray(agent: Agent) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Agente de captura del Time Tracker")
+    parser.add_argument("--login", action="store_true", help="iniciar sesión otra vez (por ejemplo, si la sesión expiró)")
+    parser.add_argument(
+        "--configurar", action="store_true", help="aceptar el aviso e iniciar sesión si hace falta; termina sin capturar"
+    )
     parser.add_argument("--logout", action="store_true", help="olvidar la sesión guardada")
     args = parser.parse_args()
 
@@ -699,8 +876,15 @@ def main() -> None:
         print("Sesión olvidada.")
         return
 
+    interactivo = sys.stdin is not None and sys.stdin.isatty()
+
     # RNF-11 / HU-34: consentimiento antes de capturar.
     if not cfg.get("consentAt"):
+        if not interactivo:
+            salir_con_aviso(
+                "Falta aceptar el aviso de privacidad del Time Tracker. Abre «Time Tracker - iniciar sesión» "
+                "en el menú Inicio (o ejecuta: python agente_firestore.py --configurar)."
+            )
         print(AVISO)
         if input("¿Aceptas el aviso y la captura? (s/n): ").strip().lower() not in ("s", "si", "sí"):
             sys.exit("Sin consentimiento no se captura nada.")
@@ -708,15 +892,48 @@ def main() -> None:
         save_config(cfg)
 
     session = Session(cfg)
-    session.token()
-    user = session.get_doc(f"users/{session.uid}") or {}
-    if not user or not user.get("active"):
-        sys.exit("El usuario no existe o está inactivo: no se captura nada (RF-CAP-08).")
+    if args.login or not cfg.get("refreshToken"):
+        if not interactivo:
+            salir_con_aviso(
+                "No hay una sesión guardada del Time Tracker. Abre «Time Tracker - iniciar sesión» en el "
+                "menú Inicio (o ejecuta: python agente_firestore.py --login)."
+            )
+        session.login()
+    else:
+        try:
+            session.token()
+        except SesionVencida:
+            if interactivo:
+                print("La sesión guardada ya no es válida.")
+                session.login()
+            # Sin consola (pythonw) no se puede pedir nada: se captura a la cola y se avisa.
+        except UsuarioInactivo as e:
+            sys.exit(f"La cuenta está deshabilitada ({e}): no se captura nada (RF-CAP-08).")
 
-    servidor = HTTPServer(("127.0.0.1", 8765), Receptor)
+    user: dict = {}
+    if not session.necesita_login:
+        user = session.get_doc(f"users/{session.uid}") or {}
+        if not user.get("active"):
+            sys.exit("El usuario no existe o está inactivo: no se captura nada (RF-CAP-08).")
+
+    if args.configurar:
+        print(
+            f"Listo: sesión de {cfg.get('email') or session.uid} guardada. El agente la usa al arrancar; "
+            "si ya está corriendo, la toma en menos de un minuto."
+        )
+        return
+
+    servidor = abrir_receptor()
+    if servidor is None:
+        if args.login:
+            print("Sesión guardada. El agente que ya está corriendo la tomará en menos de un minuto.")
+            return
+        sys.exit("Ya hay un agente del Time Tracker corriendo en este equipo.")
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
 
     agent = Agent(session, Queue(), cfg, user)
+    if session.necesita_login:
+        agent.aviso_sesion()
     start_tray(agent)
     agent.run()
 
