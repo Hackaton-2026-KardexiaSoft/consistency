@@ -3,13 +3,11 @@
 import { doc, getDoc, getDocs, collection, query, where } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import type { AppUser, Client } from '../../../models'
-import type { ClientFee, LevelCost, ProcessKey, TaxpayerType, TrackerBlock, TrackerParams } from '../types'
+import type { ClientFee, IdlePeriod, LevelCost, TaxpayerType, TrackerBlock, TrackerParams } from '../types'
 import { DEFAULT_PARAMS } from '../types'
 import { audit, clearClientFeeFields, COL, commitInChunks, FEE_FIELDS, feeDoc, saveParams, withFees } from '../data'
-import { emptyBlock } from '../engine/consolidate'
-import { lastDayOfMonth, parseDateKey, todayKey } from '../engine/dates'
-import { freezeCost, levelCostAt } from '../engine/costing'
-import { demoFee, missingFeeFields, previousValues } from './demoPlan'
+import { fmtMonth, todayKey, weekKeyOf } from '../engine/dates'
+import { demoFee, finishedWorkdays, missingFeeFields, planSimulatedMonth, planWeekApprovals, previousValues, simulationMessage } from './demoPlan'
 
 const STOP = new Set(['grupo', 'comercializadora', 'servicios', 'sa', 'de', 'cv', 'sc', 'la', 'el', 'los', 'las', 'y', 'del', 'cia', 'industrias', 'distribuidora', 'constructora', 'despacho', 'sapi', 'srl', 's.a.', 'c.v.'])
 
@@ -153,63 +151,40 @@ export async function seedDemoData(actor: AppUser): Promise<string> {
 }
 
 // Mes simulado con horas ya aprobadas (anexo A.4, frente 1): da contenido al tablero de margen.
-const PROCESS_MIX: ProcessKey[] = ['CONTABILIDAD', 'CONTABILIDAD', 'IMPUESTOS', 'NOMINAS', 'FACTURACION', 'COMUNICACION', 'IMPUESTOS', 'NOMINAS']
-
+// Solo usa semanas terminadas y cierra cada semana simulada con su weekApprovals (#15, #32).
 export async function simulateApprovedMonth(actor: AppUser, month: string): Promise<string> {
+  const today = todayKey()
+  const days = finishedWorkdays(month, today)
+  if (!days.length) throw new Error(`Ninguna semana de ${fmtMonth(month)} ha terminado todavía. El mes simulado solo usa semanas terminadas: elige un mes anterior.`)
   const { clients, users, costs } = await loadDemoContext()
   const staff = users.filter((u) => u.active && u.role === 'OPERATOR')
   const active = clients.filter((c) => c.status === 'ACTIVE')
   if (!staff.length || !active.length) throw new Error('Se necesitan contadores y clientes activos.')
-  const existing = await getDocs(query(collection(db, COL.blocks), where('month', '==', month)))
-  const already = new Set(existing.docs.map((d) => d.id))
-  const ops: Parameters<typeof commitInChunks>[0] = []
-  const workdays = Array.from({ length: lastDayOfMonth(month) }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`).filter((d) => {
-    const dow = parseDateKey(d).getDay()
-    return dow !== 0 && dow !== 6
+  const weeks = [...new Set(days.map(weekKeyOf))] // a lo más 6: cabe en un filtro «in»
+  const [monthSnap, weekBlocksSnap, idleSnap, approvalsSnap] = await Promise.all([
+    getDocs(query(collection(db, COL.blocks), where('month', '==', month))),
+    getDocs(query(collection(db, COL.blocks), where('weekKey', 'in', weeks))),
+    getDocs(query(collection(db, COL.idle), where('weekKey', 'in', weeks))),
+    getDocs(query(collection(db, COL.weeks), where('weekKey', 'in', weeks))),
+  ])
+  const closedWeeks = new Set(approvalsSnap.docs.map((d) => d.id))
+  const now = Date.now()
+  const planned = planSimulatedMonth({ month, days, clients: active, staff, costs, existingIds: new Set(monthSnap.docs.map((d) => d.id)), closedWeeks, actorId: actor.id, now })
+  const { create, open } = planWeekApprovals({
+    month,
+    today,
+    blocks: [...weekBlocksSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as TrackerBlock), ...planned.map((p) => ({ id: p.id, ...p.block }))],
+    idle: idleSnap.docs.map((d) => d.data() as IdlePeriod),
+    closedWeeks,
+    actor,
+    now,
   })
-  const cursor = new Map<string, number>() // usuario+día → siguiente hora libre
-  let count = 0
-  active.forEach((client, ci) => {
-    const user = staff.find((u) => u.id === (client.accountantId || client.responsibleUserId)) ?? staff[ci % staff.length]
-    const hourly = levelCostAt(costs, user.level ?? 1, workdays[0]) ?? 300
-    const fee = client.monthlyFee || 4000
-    // La mayoría deja margen; uno de cada cinco consume más horas de las que paga (margen negativo).
-    const factor = ci % 5 === 0 ? 1.4 : 0.45 + (ci % 4) * 0.1
-    let remaining = Math.max(120, Math.round((fee / hourly) * 60 * factor))
-    let k = 0
-    while (remaining > 0) {
-      const date = workdays[(ci * 3 + k * 2) % workdays.length]
-      const minutes = Math.min(remaining, 30 + ((ci * 17 + k * 23) % 75))
-      remaining -= minutes
-      const id = `simblk_${client.id}_${month}_${k}`
-      k += 1
-      if (already.has(id)) continue
-      const slot = `${user.id}_${date}`
-      const t = cursor.get(slot) ?? parseDateKey(date).getTime() + 9 * 3600000
-      cursor.set(slot, t + (minutes + 10) * 60000)
-      const block: Omit<TrackerBlock, 'id'> = {
-        ...emptyBlock(user.id, date),
-        clientId: client.id,
-        process: PROCESS_MIX[(ci + k) % PROCESS_MIX.length],
-        start: t,
-        end: t + minutes * 60000,
-        minutes,
-        minutesMeasured: minutes,
-        status: 'APPROVED',
-        detection: (['PATH', 'ALIAS', 'HEADER', 'LEARNED'] as const)[(ci + k) % 4],
-        tools: [{ app: 'EXCEL.EXE', title: `Papel de trabajo ${client.aliases?.[0] ?? client.name}.xlsx`, minutes }],
-        isRework: (ci + k) % 13 === 0,
-        reworkCause: (ci + k) % 13 === 0 ? 'Información del cliente fuera de plazo' : '',
-        isExtra: (ci + k) % 17 === 0,
-        approvedBy: actor.id,
-        approvedAt: Date.now(),
-        ...freezeCost({ minutes, date }, user.level ?? 1, costs),
-      }
-      count += 1
-      ops.push((b) => b.set(doc(db, COL.blocks, id), block))
-    }
-  })
-  await commitInChunks(ops)
-  await audit(actor, 'datos de prueba', month, 'simular mes aprobado', null, { bloques: count })
-  return count ? `Se simularon ${count} bloques aprobados de ${month}.` : `El mes ${month} ya estaba simulado.`
+  await commitInChunks(planned.map((p) => (b) => b.set(doc(db, COL.blocks, p.id), p.block)))
+  // Lotes de 10: la regla de weekApprovals lee el usuario de cada semana (canReview) y un lote admite 20 lecturas.
+  await commitInChunks(
+    create.map(({ id, ...approval }) => (b) => b.set(doc(db, COL.weeks, id), approval)),
+    10
+  )
+  await audit(actor, 'datos de prueba', month, 'simular mes aprobado', null, { bloques: planned.length, semanas: create.length, abiertas: open.length })
+  return simulationMessage({ month, days, blocks: planned.length, weeks: create.length, open: open.length })
 }
