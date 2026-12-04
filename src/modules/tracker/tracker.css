@@ -7,6 +7,9 @@
 .pill.tt-neutral { background: #eef0f6; color: var(--muted); }
 
 .tt-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: .8rem; margin-bottom: 1.1rem; }
+/* Tarjeta de indicador: misma tarjeta que el resto de Siscount (.card), que el rediseño ya no define como .stat-card. */
+.stat-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: .9rem 1.1rem; display: grid; gap: .3rem; align-content: start; min-width: 0; }
+.stat-value { font-family: var(--font-numeric); font-size: 1.45rem; font-weight: 600; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
 .tt-stat .stat-value { font-size: 1.45rem; }
 .tt-stat.tt-ok { border-color: #a7f3d0; }
 .tt-stat.tt-warn { border-color: #fcd34d; background: #fffbeb; }
