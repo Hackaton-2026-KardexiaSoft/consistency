@@ -60,7 +60,7 @@ export default function PlanningPage() {
   const generate = () =>
     wrap(async () => {
       const existing = new Set(ordersQ.items.map((o) => o.id))
-      const fresh = generateOrders(clients, month).filter((o) => !existing.has(o.id))
+      const fresh = generateOrders(clients, month, users).filter((o) => !existing.has(o.id))
       await commitInChunks(
         fresh.map((o) => (b) => {
           const { id, ...data } = o

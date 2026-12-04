@@ -31,7 +31,7 @@ import type {
 } from './types'
 import { DEFAULT_PARAMS } from './types'
 import { classifyEvents } from './engine/classify'
-import { consolidate, idlePeriodsFrom, mergeWithExisting } from './engine/consolidate'
+import { consolidate, mergeWithExisting, planIdlePeriods } from './engine/consolidate'
 
 export const COL = {
   events: 'trackerEvents',
@@ -178,7 +178,7 @@ export async function processDay(
   ])
   const events = evSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as TrackerEvent)
   const blocks = blSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as TrackerBlock)
-  const idleIds = new Set(idSnap.docs.map((d) => d.id))
+  const savedIdle = idSnap.docs.map((d) => ({ id: d.id, ...d.data() }) as IdlePeriod)
 
   const used = new Set(blocks.flatMap((b) => b.eventIds))
   const fresh = events.filter((e) => !used.has(e.id))
@@ -192,7 +192,8 @@ export async function processDay(
     excludedDomains: ctx.params.excludedDomains,
   })
   const plan = mergeWithExisting(consolidate(classified, userId), blocks)
-  const idle = idlePeriodsFrom(fresh, userId, ctx.params.idleThresholdMin).filter((p) => !idleIds.has(p.id))
+  // Une los trozos IDLE del agente antes del umbral; alarga los periodos pendientes que siguieron creciendo.
+  const idle = planIdlePeriods(fresh, savedIdle, userId, ctx.params.idleThresholdMin)
 
   const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = []
   for (const nb of plan.create) {
@@ -200,12 +201,14 @@ export async function processDay(
     ops.push((b) => b.set(ref, nb))
   }
   for (const up of plan.update) ops.push((b) => b.update(doc(db, COL.blocks, up.id), up.data))
-  for (const p of idle) {
+  for (const p of idle.create) {
     const { id, ...data } = p
     ops.push((b) => b.set(doc(db, COL.idle, id), data))
   }
+  const now = Date.now()
+  for (const x of idle.extend) ops.push((b) => b.update(doc(db, COL.idle, x.id), { end: x.end, minutes: x.minutes, updatedAt: now }))
   await commitInChunks(ops)
-  return { events: fresh.length, created: plan.create.length, updated: plan.update.length, idle: idle.length }
+  return { events: fresh.length, created: plan.create.length, updated: plan.update.length, idle: idle.create.length + idle.extend.length }
 }
 
 export async function commitInChunks(ops: ((b: ReturnType<typeof writeBatch>) => void)[], size = 400): Promise<void> {

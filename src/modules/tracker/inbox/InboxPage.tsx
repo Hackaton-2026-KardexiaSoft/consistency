@@ -6,7 +6,7 @@ import { useAuth } from '../../../hooks/useAuth'
 import type { ClassificationRule, IdlePeriod, TrackerBlock, TrackerEvent, WeekApproval, WorkOrder } from '../types'
 import { COL, processDay, useDoc, useLive, useParams } from '../data'
 import { addDays, fmtDay, fmtHM, todayKey, weekKeyOf } from '../engine/dates'
-import { dayBlockers, validateDay } from '../engine/consolidate'
+import { dayBlockers, planIdlePeriods, validateDay } from '../engine/consolidate'
 import { isExcluded } from '../engine/classify'
 import { ErrorNote, Stat, useClients } from '../ui'
 import BlockCard from './BlockCard'
@@ -51,13 +51,19 @@ export default function InboxPage() {
   const blocks = useMemo(() => [...blocksQ.items].sort((a, b) => a.start - b.start), [blocksQ.items])
   const idle = useMemo(() => [...idleQ.items].sort((a, b) => a.start - b.start), [idleQ.items])
   const eventsById = useMemo(() => new Map(eventsQ.items.map((e) => [e.id, e])), [eventsQ.items])
-  const used = useMemo(() => new Set([...blocks.flatMap((b) => b.eventIds), ...idle.map((p) => p.id)]), [blocks, idle])
-  // Eventos que todavía producirían algo: actividad no excluida sin bloque, o inactividad larga sin periodo.
-  const pendingEvents = eventsQ.items.filter((e) =>
-    e.kind === 'IDLE'
-      ? e.durationSec >= trackerParams.idleThresholdMin * 60 && !used.has(`${e.userId}_${e.start}`)
-      : e.durationSec >= 60 && !used.has(e.id) && !isExcluded(e, trackerParams.excludedApps, trackerParams.excludedDomains)
-  ).length
+  const used = useMemo(() => new Set(blocks.flatMap((b) => b.eventIds)), [blocks])
+  // Lo que todavía produciría algo: actividad no excluida sin bloque, o inactividad (trozos unidos,
+  // con el mismo cálculo que processDay) que crea o alarga un periodo.
+  const idlePlan = useMemo(
+    () => planIdlePeriods(eventsQ.items, idle, uid ?? '', trackerParams.idleThresholdMin),
+    [eventsQ.items, idle, uid, trackerParams.idleThresholdMin]
+  )
+  const pendingEvents =
+    eventsQ.items.filter(
+      (e) => e.kind !== 'IDLE' && e.durationSec >= 60 && !used.has(e.id) && !isExcluded(e, trackerParams.excludedApps, trackerParams.excludedDomains)
+    ).length +
+    idlePlan.create.length +
+    idlePlan.extend.length
 
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setError('')
@@ -239,7 +245,9 @@ export default function InboxPage() {
               run(async () => {
                 const prevClient = b.clientId
                 await act.reassign(profile, b, d)
-                if (d.clientId && d.clientId !== prevClient && b.tools.length) setModal({ kind: 'rule', block: { ...b, ...d } as TrackerBlock })
+                // El trabajo en servidor se liga por la orden planeada (RF-CLA-04): una regla por título no aplicaría.
+                const process = d.process ?? b.process
+                if (d.clientId && d.clientId !== prevClient && b.tools.length && process !== 'TRABAJO_SERVIDOR') setModal({ kind: 'rule', block: { ...b, ...d } as TrackerBlock })
                 const twin = d.clientId && blocks.find((x) => x.id !== b.id && x.clientId === d.clientId && x.process === (d.process ?? b.process) && ['SUGGESTED', 'PENDING'].includes(x.status))
                 if (twin) setMsg(`Hay otro bloque de ${byId.get(d.clientId!)?.name} con el mismo proceso: selecciónalos y usa «Fusionar» si es el mismo trabajo (RF-CON-09).`)
               })

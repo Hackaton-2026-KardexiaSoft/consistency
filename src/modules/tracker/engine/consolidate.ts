@@ -141,35 +141,109 @@ export function mergeWithExisting(fresh: NewBlock[], existing: TrackerBlock[], n
   return plan
 }
 
-// Periodos de inactividad iguales o mayores al umbral (RF-CAP-07).
-export function idlePeriodsFrom(
+// ===== Inactividad (RF-CAP-07, RN-19) =====
+// El agente corta la inactividad en trozos de máximo 5 min. Antes de aplicar el umbral se unen
+// los trozos IDLE contiguos del mismo usuario y equipo: el umbral se mide sobre la ausencia completa.
+export const IDLE_JOIN_GAP_MS = 1000
+
+export interface IdleSpan {
+  userId: string
+  deviceId: string
+  date: string
+  start: number
+  end: number
+}
+
+export function joinIdleSpans(events: TrackerEvent[]): IdleSpan[] {
+  const chunks = events
+    .filter((e) => e.kind === 'IDLE' && e.end > e.start)
+    .sort((a, b) => a.userId.localeCompare(b.userId) || (a.deviceId ?? '').localeCompare(b.deviceId ?? '') || a.start - b.start)
+  const out: IdleSpan[] = []
+  for (const e of chunks) {
+    const last = out[out.length - 1]
+    if (last && last.userId === e.userId && last.deviceId === (e.deviceId ?? '') && e.start - last.end <= IDLE_JOIN_GAP_MS) {
+      last.end = Math.max(last.end, e.end)
+    } else {
+      out.push({ userId: e.userId, deviceId: e.deviceId ?? '', date: e.date, start: e.start, end: e.end })
+    }
+  }
+  return out.sort((a, b) => a.start - b.start)
+}
+
+export type NewIdlePeriod = Omit<IdlePeriod, 'id'> & { id: string }
+
+export interface IdlePlan {
+  create: NewIdlePeriod[]
+  // Periodo pendiente que siguió creciendo (llegaron más trozos de la misma ausencia).
+  extend: { id: string; end: number; minutes: number }[]
+}
+
+const minutesBetween = (start: number, end: number) => Math.round((end - start) / 60000)
+
+function newIdlePeriod(userId: string, date: string, start: number, end: number, now: number): NewIdlePeriod {
+  return {
+    id: `${userId}_${start}`,
+    userId,
+    date,
+    weekKey: weekKeyOf(date),
+    start,
+    end,
+    minutes: minutesBetween(start, end),
+    reason: '',
+    reasonNote: '',
+    evidence: null,
+    resolution: 'PENDING',
+    clientId: '',
+    process: '',
+    blockId: '',
+    needsReview: false,
+    createdAt: now,
+    updatedAt: now,
+  }
+}
+
+// Qué periodos hay que crear o alargar a partir de los eventos del día y de los periodos ya guardados.
+// La bandeja usa este mismo resultado para saber si falta procesar algo.
+export function planIdlePeriods(
   events: TrackerEvent[],
+  existing: Pick<IdlePeriod, 'id' | 'start' | 'end' | 'resolution'>[],
   userId: string,
   thresholdMin: number,
   now = Date.now()
-): (Omit<IdlePeriod, 'id'> & { id: string })[] {
-  return events
-    .filter((e) => e.kind === 'IDLE' && e.durationSec >= thresholdMin * 60)
-    .sort((a, b) => a.start - b.start)
-    .map((e) => ({
-      id: `${userId}_${e.start}`,
-      userId,
-      date: e.date,
-      weekKey: weekKeyOf(e.date),
-      start: e.start,
-      end: e.end,
-      minutes: Math.round(e.durationSec / 60),
-      reason: '',
-      reasonNote: '',
-      evidence: null,
-      resolution: 'PENDING',
-      clientId: '',
-      process: '',
-      blockId: '',
-      needsReview: false,
-      createdAt: now,
-      updatedAt: now,
-    }))
+): IdlePlan {
+  const plan: IdlePlan = { create: [], extend: [] }
+  const threshold = thresholdMin * 60000
+  const saved = existing.map((p) => ({ ...p }))
+  for (const span of joinIdleSpans(events.filter((e) => e.userId === userId))) {
+    // Partes de la ausencia que ningún periodo guardado cubre todavía.
+    let cursor = span.start
+    const gaps: [number, number][] = []
+    for (const p of [...saved].sort((a, b) => a.start - b.start)) {
+      if (p.end <= cursor || p.start >= span.end) continue
+      if (p.start > cursor) gaps.push([cursor, p.start])
+      cursor = Math.max(cursor, p.end)
+    }
+    if (cursor < span.end) gaps.push([cursor, span.end])
+    for (const [start, end] of gaps) {
+      const before = saved.find((p) => p.resolution === 'PENDING' && Math.abs(start - p.end) <= IDLE_JOIN_GAP_MS)
+      if (before) {
+        before.end = end
+        const prev = plan.extend.find((x) => x.id === before.id)
+        if (prev) Object.assign(prev, { end, minutes: minutesBetween(before.start, end) })
+        else plan.extend.push({ id: before.id, end, minutes: minutesBetween(before.start, end) })
+      } else if (end - start >= threshold) {
+        const p = newIdlePeriod(userId, span.date, start, end, now)
+        plan.create.push(p)
+        saved.push({ id: p.id, start, end, resolution: 'PENDING' })
+      }
+    }
+  }
+  return plan
+}
+
+// Periodos de inactividad iguales o mayores al umbral (RF-CAP-07), sin periodos previos.
+export function idlePeriodsFrom(events: TrackerEvent[], userId: string, thresholdMin: number, now = Date.now()): NewIdlePeriod[] {
+  return planIdlePeriods(events, [], userId, thresholdMin, now).create
 }
 
 // ===== Acciones de conciliación (RF-CON-03, RF-CON-10) =====

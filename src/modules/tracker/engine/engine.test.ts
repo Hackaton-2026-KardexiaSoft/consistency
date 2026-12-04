@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
 import type { ClassificationRule, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
 import { classifyClient, classifyEvents, classifyProcess, isExcluded } from './classify'
-import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, splitMinutes } from './consolidate'
+import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, planIdlePeriods, splitMinutes } from './consolidate'
 import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
 import { fmtHM, weekKeyOf } from './dates'
@@ -127,6 +127,36 @@ describe('englobe', () => {
     expect(idle[0].minutes).toBe(6)
   })
 
+  it('une los trozos de inactividad del agente antes de aplicar el umbral', () => {
+    const s = T0 + 3 * 3600000
+    // Tres trozos contiguos de 5 min (el agente corta cada 300 s) = una sola ausencia de 15 min.
+    const chunks = [0, 1, 2].map((i) => ev({ kind: 'IDLE', start: s + i * 300000, durationSec: 300 }))
+    const ten = idlePeriodsFrom(chunks, 'u1', 10)
+    expect(ten).toHaveLength(1)
+    expect(ten[0]).toMatchObject({ start: s, end: s + 900000, minutes: 15 })
+    expect(idlePeriodsFrom(chunks, 'u1', 3)).toHaveLength(1)
+    // Otro equipo o un hueco de más de 1 s separan las ausencias.
+    const otherPc = ev({ kind: 'IDLE', deviceId: 'pc2', start: s + 900000, durationSec: 300 })
+    expect(idlePeriodsFrom([...chunks, otherPc], 'u1', 10)).toHaveLength(1)
+    const gap = ev({ kind: 'IDLE', start: s + 905000, durationSec: 240 })
+    expect(idlePeriodsFrom([...chunks, gap], 'u1', 10)[0].minutes).toBe(15)
+  })
+
+  it('alarga un periodo pendiente y no toca uno ya resuelto cuando llegan más trozos', () => {
+    const s = T0 + 5 * 3600000
+    const first = [0, 1].map((i) => ev({ kind: 'IDLE', start: s + i * 300000, durationSec: 300 }))
+    const [p] = idlePeriodsFrom(first, 'u1', 5)
+    const more = [...first, ...[2, 3].map((i) => ev({ kind: 'IDLE', start: s + i * 300000, durationSec: 300 }))]
+    const pending = planIdlePeriods(more, [{ ...p, resolution: 'PENDING' }], 'u1', 5)
+    expect(pending.create).toHaveLength(0)
+    expect(pending.extend).toEqual([{ id: p.id, end: s + 1200000, minutes: 20 }])
+    const resolved = planIdlePeriods(more, [{ ...p, resolution: 'DISCARD' }], 'u1', 5)
+    expect(resolved.extend).toHaveLength(0)
+    expect(resolved.create).toHaveLength(1)
+    expect(resolved.create[0]).toMatchObject({ start: s + 600000, minutes: 10 })
+    expect(planIdlePeriods(first, [{ ...p, resolution: 'PENDING' }], 'u1', 5)).toEqual({ create: [], extend: [] })
+  })
+
   it('valida dividir y fusionar (RF-CON-10)', () => {
     expect(splitMinutes(60, 20)).toEqual({ keep: 40, moved: 20 })
     expect(() => splitMinutes(60, 60)).toThrow()
@@ -190,6 +220,18 @@ describe('planeación', () => {
   it('respeta el nivel requerido (RN-11)', () => {
     expect(canAssign({ level: 1 }, { requiredLevel: 3 })).toBe(false)
     expect(canAssign({ level: 4 }, { requiredLevel: 3 })).toBe(true)
+  })
+
+  it('asigna al contador de cartera y no al coordinador responsable (RF-PLA-07, RN-11)', () => {
+    const users = [
+      { id: 'sup', role: 'SUPERVISOR', active: true, level: 5 },
+      { id: 'op1', role: 'OPERATOR', active: true, level: 1 },
+    ] as never[]
+    const porCoordinador = generateOrders([client('A', { taxpayerTypes: ['PM'], responsibleUserId: 'sup' })], '2026-12', users)
+    expect(porCoordinador.every((o) => o.assignedUserId === '' && o.status === 'GENERATED')).toBe(true)
+    const porCartera = generateOrders([client('A', { taxpayerTypes: ['PM'], responsibleUserId: 'sup', accountantId: 'op1' })], '2026-12', users)
+    expect(porCartera.find((o) => o.templateKey === 'CONTA_MES')?.assignedUserId).toBe('op1') // nivel 1
+    expect(porCartera.find((o) => o.templateKey === 'ISR_PROV')?.assignedUserId).toBe('') // requiere nivel 2
   })
 
   it('marca sobrecarga (HU-31)', () => {

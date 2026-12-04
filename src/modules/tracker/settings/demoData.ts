@@ -70,7 +70,8 @@ export async function seedDemoData(actor: AppUser, clients: Client[], users: App
       data.extraHourlyRate = 650
       data.cfdiPerMonth = 20 + ((i * 13) % 300)
     }
-    if (!c.responsibleUserId && operators.length) data.responsibleUserId = operators[i % operators.length].id
+    // Cartera fija (RF-PLA-07): si el responsable general ya es un contador se respeta; si es un coordinador, se reparte.
+    if (!c.accountantId && operators.length) data.accountantId = operators.find((o) => o.id === c.responsibleUserId)?.id ?? operators[i % operators.length].id
     if (Object.keys(data).length) {
       changedClients += 1
       ops.push((b) => b.update(doc(db, 'clients', c.id), { ...data, updatedAt: Date.now() }))
@@ -128,7 +129,7 @@ export async function simulateApprovedMonth(actor: AppUser, month: string, clien
   const cursor = new Map<string, number>() // usuario+día → siguiente hora libre
   let count = 0
   active.forEach((client, ci) => {
-    const user = staff.find((u) => u.id === client.responsibleUserId) ?? staff[ci % staff.length]
+    const user = staff.find((u) => u.id === (client.accountantId || client.responsibleUserId)) ?? staff[ci % staff.length]
     const hourly = levelCostAt(costs, user.level ?? 1, workdays[0]) ?? 300
     const fee = client.monthlyFee || 4000
     // La mayoría deja margen; uno de cada cinco consume más horas de las que paga (margen negativo).

@@ -27,7 +27,7 @@ function folder(c: Client): string {
 
 export function buildSimulatedDay(clients: Client[], userId: string, date: string, deviceName = 'PC-DEMO'): TrackerEvent[] {
   const pool = clients.filter((c) => c.status === 'ACTIVE')
-  const mine = pool.filter((c) => c.responsibleUserId === userId)
+  const mine = pool.filter((c) => c.accountantId === userId || (!c.accountantId && c.responsibleUserId === userId))
   const pick = [...mine, ...pool.filter((c) => !mine.includes(c))].slice(0, 4)
   while (pick.length < 4 && pool.length) pick.push(pool[pick.length % pool.length])
   const [a, b, c, d] = pick

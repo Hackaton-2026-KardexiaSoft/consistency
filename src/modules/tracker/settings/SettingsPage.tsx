@@ -193,7 +193,7 @@ function ClientsTab({ actor }: { actor: AppUser }) {
             <th>Alias</th>
             <th>Rutas</th>
             <th className="num">Iguala</th>
-            <th>Responsable</th>
+            <th>Contador de cartera</th>
             <th />
           </tr>
         </thead>
@@ -208,7 +208,7 @@ function ClientsTab({ actor }: { actor: AppUser }) {
               <td>{(c.aliases ?? []).join(', ') || <span className="muted">—</span>}</td>
               <td style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis' }}>{(c.paths ?? []).join(', ') || <span className="muted">—</span>}</td>
               <td className="num">{c.monthlyFee ? money(c.monthlyFee) : <span className="pill tt-warn">Sin iguala</span>}</td>
-              <td>{users.find((u) => u.id === c.responsibleUserId)?.name ?? '—'}</td>
+              <td>{users.find((u) => u.id === c.accountantId)?.name ?? <span className="muted">—</span>}</td>
               <td>
                 <button className="chip-btn" onClick={() => setEditing(c)}>
                   Editar
@@ -264,7 +264,7 @@ function ClientEditor({
   const [cfdi, setCfdi] = useState(String(client.cfdiPerMonth ?? ''))
   const [adjust, setAdjust] = useState(client.annualAdjustment ?? '')
   const [extraRate, setExtraRate] = useState(client.extraHourlyRate ? String(client.extraHourlyRate) : '')
-  const [responsible, setResponsible] = useState(client.responsibleUserId ?? '')
+  const [accountant, setAccountant] = useState(client.accountantId ?? '')
   const [error, setError] = useState('')
 
   const save = () => {
@@ -293,7 +293,7 @@ function ClientEditor({
       cfdiPerMonth: cfdi ? Number(cfdi) : 0,
       annualAdjustment: adjust,
       extraHourlyRate: extraRate ? Number(extraRate) : 0,
-      responsibleUserId: responsible,
+      accountantId: accountant,
     })
   }
 
@@ -308,10 +308,10 @@ function ClientEditor({
               <input value={rfc} onChange={(e) => setRfc(e.target.value)} placeholder="XAXX010101000" />
             </label>
             <label>
-              Responsable (cartera fija)
-              <select value={responsible} onChange={(e) => setResponsible(e.target.value)}>
-                <option value="">— Sin responsable —</option>
-                {staff.map((u) => (
+              Contador de cartera (dueño de sus órdenes)
+              <select value={accountant} onChange={(e) => setAccountant(e.target.value)}>
+                <option value="">— Sin contador —</option>
+                {staff.filter((u) => u.role === 'OPERATOR').map((u) => (
                   <option key={u.id} value={u.id}>
                     {u.name}
                   </option>

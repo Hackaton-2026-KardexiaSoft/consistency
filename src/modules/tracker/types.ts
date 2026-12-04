@@ -324,7 +324,8 @@ export interface ClientTracking {
   cfdiPerMonth?: number
   annualAdjustment?: string // YYYY-MM-DD
   extraHourlyRate?: number // tarifa por hora de extras
-  responsibleUserId?: string
+  responsibleUserId?: string // responsable general de la plataforma (puede ser un coordinador)
+  accountantId?: string // contador de cartera fija: dueño por defecto de sus órdenes (RF-PLA-07)
 }
 
 // ===== Campos del usuario que usa el tracker =====

@@ -53,8 +53,19 @@ export function taxpayerTypesOf(client: Client): TaxpayerType[] {
   return base
 }
 
+// RF-PLA-07: el contador de cartera es el responsable por defecto de las órdenes del cliente.
+// Si no se capturó, se usa el responsable general solo cuando es un contador.
+export function portfolioOwnerId(client: Client, users?: AppUser[]): string {
+  if (client.accountantId) return client.accountantId
+  const r = client.responsibleUserId ?? ''
+  if (!users) return r
+  const u = users.find((x) => x.id === r)
+  return u && u.active && u.role === 'OPERATOR' ? r : ''
+}
+
 // CU-09 / HU-30: órdenes del mes para cada cliente activo. Id determinista: no se duplica (RN-09).
-export function generateOrders(clients: Client[], month: string, now = Date.now()): WorkOrder[] {
+// Con la lista de usuarios se respeta RN-11: si el contador no tiene el nivel, la orden queda sin asignar.
+export function generateOrders(clients: Client[], month: string, users?: AppUser[], now = Date.now()): WorkOrder[] {
   const m = Number(month.slice(5, 7))
   const out: WorkOrder[] = []
   for (const client of clients.filter((c) => c.status === 'ACTIVE')) {
@@ -69,8 +80,10 @@ export function generateOrders(clients: Client[], month: string, now = Date.now(
               { period: `${month}-Q2`, dueDate: due(month, 31), label: `2ª quincena ${MONTH_SHORT[m - 1]}` },
             ]
           : [{ period: month, dueDate: due(month, t.dueDay), label: `${MONTH_SHORT[m - 1]} ${month.slice(0, 4)}` }]
+      const owner = portfolioOwnerId(client, users)
+      const fits = !users || canAssign(users.find((u) => u.id === owner), t)
       for (const p of periods) {
-        const assignedUserId = client.responsibleUserId ?? ''
+        const assignedUserId = owner && fits ? owner : ''
         out.push({
           id: `${client.id}_${t.key}_${p.period}`,
           clientId: client.id,

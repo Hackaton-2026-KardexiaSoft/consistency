@@ -61,6 +61,7 @@ const KEYWORDS: [ProcessKey, string[]][] = [
 
 const APP_PROCESS: [string, ProcessKey][] = [
   ['mstsc', 'TRABAJO_SERVIDOR'],
+  ['msrdc', 'TRABAJO_SERVIDOR'],
   ['coi', 'CONTABILIDAD'],
   ['contpaq', 'CONTABILIDAD'],
   ['noi', 'NOMINAS'],
