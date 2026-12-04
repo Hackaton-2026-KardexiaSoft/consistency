@@ -47,6 +47,7 @@ import sys
 import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -67,6 +68,12 @@ try:
     import win32crypt  # parte de pywin32: DPAPI para cifrar la cola local
 except ImportError:  # pragma: no cover
     win32crypt = None
+
+try:
+    import pythoncom  # parte de pywin32: COM para la ruta del documento activo de Office
+    import win32com.client
+except ImportError:  # pragma: no cover
+    pythoncom = win32com = None
 
 VERSION = "1.0.0"
 SAMPLE_SECONDS = 5  # muestreo de la ventana activa
@@ -651,22 +658,109 @@ def es_sesion_sin_usuario(hwnd: int, pid: int, app: str) -> bool:
     return not hwnd or not pid or app.lower() in PROCESOS_SIN_USUARIO
 
 
-def ventana_activa() -> tuple[str, str] | None:
-    """(app, título) de la ventana en primer plano, o None si la sesión está bloqueada o no hay ventana."""
+def ventana_activa() -> tuple[str, str, int] | None:
+    """(app, título, pid) de la ventana en primer plano, o None si la sesión está bloqueada o no hay ventana."""
     hwnd = win32gui.GetForegroundWindow()
     if not hwnd:
         return None
     try:
         _, pid = win32process.GetWindowThreadProcessId(hwnd)
     except Exception:  # noqa: BLE001 - la ventana se cerró entre las dos llamadas
-        return "desconocido", ""
+        return "desconocido", "", 0
     try:
         app = psutil.Process(pid).name()
     except (psutil.Error, ValueError):
         app = "desconocido"
     if es_sesion_sin_usuario(hwnd, pid, app):
         return None
-    return app, win32gui.GetWindowText(hwnd)
+    return app, win32gui.GetWindowText(hwnd), pid
+
+
+# ---------------------------------------------------------------- ruta del archivo activo (RF-CAP-09)
+# Aplicación de Office → (ProgID de COM, propiedad con el documento activo).
+OFFICE_COM = {
+    "excel.exe": ("Excel.Application", "ActiveWorkbook"),
+    "winword.exe": ("Word.Application", "ActiveDocument"),
+    "powerpnt.exe": ("PowerPoint.Application", "ActivePresentation"),
+}
+
+
+def ruta_valida(ruta: str) -> str:
+    """Ruta local o de red tal cual; si es de OneDrive/SharePoint (https), sin query ni fragmento."""
+    if ruta.lower().startswith(("http://", "https://")):
+        return limpiar_url(ruta)
+    return ruta[:1000]
+
+
+def ruta_office(app: str, title: str) -> str:
+    """Ruta completa del documento activo de Excel, Word o PowerPoint, si es el de la ventana.
+
+    Con varias instancias de Office, COM devuelve la primera: por eso se exige que el nombre
+    del documento (con o sin extensión, según cómo lo muestre Windows) esté en el título.
+    """
+    prog = OFFICE_COM.get(app.lower())
+    if not prog or win32com is None:
+        return ""
+    try:
+        doc = getattr(win32com.client.GetActiveObject(prog[0]), prog[1])
+        nombre, ruta = str(doc.Name), str(doc.FullName)
+    except Exception:  # noqa: BLE001 - Office cerrado, ocupado (editando una celda) o sin documento
+        return ""
+    titulo = title.lower()
+    if not nombre or not (nombre.lower() in titulo or Path(nombre).stem.lower() in titulo):
+        return ""
+    return ruta_valida(ruta)
+
+
+def ruta_por_linea_de_comandos(pid: int, title: str) -> str:
+    """Archivo con el que se abrió el programa (doble clic), si su nombre está en el título."""
+    if not pid:
+        return ""
+    try:
+        argumentos = psutil.Process(pid).cmdline()[1:]
+    except (psutil.Error, OSError, ValueError):
+        return ""
+    titulo = title.lower()
+    for arg in reversed(argumentos):
+        ruta = Path(arg.strip('"'))
+        try:
+            if ruta.is_absolute() and ruta.name and ruta.name.lower() in titulo and ruta.is_file():
+                return ruta_valida(str(ruta))
+        except (OSError, ValueError):
+            continue
+    return ""
+
+
+def ruta_archivo(app: str, title: str, pid: int) -> str:
+    return ruta_office(app, title) or ruta_por_linea_de_comandos(pid, title)
+
+
+class BuscadorRutas:
+    """Busca la ruta en un hilo aparte con tiempo límite.
+
+    Una llamada COM a un Office colgado puede no volver nunca; así el muestreo no se detiene.
+    Mientras una búsqueda siga atorada, las siguientes devuelven "" sin esperar.
+    """
+
+    def __init__(self, buscar=ruta_archivo, espera: float = 1.5):
+        self.buscar = buscar
+        self.espera = espera
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="rutas", initializer=self._iniciar_com)
+        self.pendiente = None
+
+    @staticmethod
+    def _iniciar_com() -> None:
+        if pythoncom is not None:
+            pythoncom.CoInitialize()
+
+    def __call__(self, app: str, title: str, pid: int) -> str:
+        if self.pendiente is not None and not self.pendiente.done():
+            return ""
+        self.pendiente = self.pool.submit(self.buscar, app, title, pid)
+        try:
+            return self.pendiente.result(timeout=self.espera) or ""
+        except Exception:  # noqa: BLE001 - tiempo agotado o error: el evento va sin ruta
+            return ""
 
 
 class Receptor(BaseHTTPRequestHandler):
@@ -755,6 +849,7 @@ class Agent:
         self.revisar_ya = False  # pedir al hilo de sincronización que relea usuario y parámetros
         self.notificar = print  # avisos breves; la bandeja los cambia por un globo de notificación
         self.idle_desde = 0  # inicio del periodo de inactividad abierto (para el aviso al volver)
+        self.rutas = BuscadorRutas()  # RF-CAP-09: ruta del archivo activo al cambiar de ventana
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -881,7 +976,7 @@ class Agent:
                     "app": seg["app"][:300],
                     "title": seg["title"][:1000],
                     "url": seg["url"][:1000],
-                    "path": "",
+                    "path": seg.get("path", "")[:1000],
                     "start": ini,
                     "end": fin,
                     "durationSec": int(dur),
@@ -944,7 +1039,8 @@ class Agent:
         if self.segment and self.segment["kind"] == "IDLE":
             self.aviso_inactividad(self.idle_desde, now)
         self.liberar(ultima_entrada)  # hubo entrada después de estos tramos: fueron trabajo
-        app, title = ventana
+        app, title = ventana[0], ventana[1]
+        pid = ventana[2] if len(ventana) > 2 else 0
         url = url_actual if app.lower() in BROWSERS else ""
         kind = "SERVER" if app.lower() in SERVER_APPS else "WINDOW"
         excluded = self.excluded(app, url)
@@ -953,7 +1049,8 @@ class Agent:
         same = seg and seg["kind"] == kind and seg["app"] == app and seg["title"] == title and seg["url"] == url
         if not same:
             self.close_segment(now)
-            self.segment = {"kind": kind, "app": app, "title": title, "url": url, "start": now, "excluded": excluded}
+            path = self.rutas(app, title, pid) if kind == "WINDOW" and not excluded else ""
+            self.segment = {"kind": kind, "app": app, "title": title, "url": url, "path": path, "start": now, "excluded": excluded}
         elif now - seg["start"] >= MAX_SEGMENT_MS:
             # Misma ventana (también Escritorio Remoto) por 5 min: se corta en el minuto exacto y sigue.
             corte = corte_alineado(seg["start"], now)

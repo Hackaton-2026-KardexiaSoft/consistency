@@ -36,6 +36,15 @@ CAMPOS_DEVICE = {
     "userId", "userName", "name", "os", "agentVersion", "lastSync", "status", "currentApp",
     "currentTitle", "currentUrl", "idle", "consentAt", "queued",
 }
+RUTA_OFFICE = af.ruta_office
+RUTA_POR_LINEA_DE_COMANDOS = af.ruta_por_linea_de_comandos
+
+
+@pytest.fixture(autouse=True)
+def sin_rutas_reales(monkeypatch):
+    """Que ninguna prueba lea el Excel o Word que esté abierto en esta máquina."""
+    monkeypatch.setattr(af, "ruta_office", lambda app, title: "")
+    monkeypatch.setattr(af, "ruta_por_linea_de_comandos", lambda pid, title: "")
 
 
 # ------------------------------------------------------------------ dobles y utilidades
@@ -194,9 +203,11 @@ def sin_enciman(eventos: list[dict]) -> bool:
 def test_se_importa_sin_pywin32(tmp_path):
     codigo = (
         "import sys\n"
-        "for m in ('win32gui', 'win32process', 'win32crypt'): sys.modules[m] = None\n"
+        "for m in ('win32gui', 'win32process', 'win32crypt', 'pythoncom', 'win32com', 'win32com.client'):\n"
+        "    sys.modules[m] = None\n"
         "import agente_firestore as a\n"
-        "assert a.win32gui is None and a.win32process is None and a.win32crypt is None\n"
+        "assert a.win32gui is None and a.win32process is None and a.win32crypt is None and a.win32com is None\n"
+        "assert a.ruta_office('EXCEL.EXE', 'Libro1.xlsx - Excel') == ''\n"
         "print('ok')\n"
     )
     entorno = {**os.environ, "APPDATA": str(tmp_path)}
@@ -934,6 +945,88 @@ def test_receptor_rechaza_sin_cortar_la_conexion(monkeypatch):
 ])
 def test_limpiar_url(entrada, esperado):
     assert af.limpiar_url(entrada) == esperado
+
+
+# ------------------------------------------------------------------ ruta del archivo (RF-CAP-09)
+def office_falso(monkeypatch, nombre, ruta, error=None):
+    import types
+
+    def activo(prog):
+        if error:
+            raise error
+        doc = types.SimpleNamespace(Name=nombre, FullName=ruta)
+        return types.SimpleNamespace(ActiveWorkbook=doc, ActiveDocument=doc, ActivePresentation=doc)
+
+    monkeypatch.setattr(af, "win32com", types.SimpleNamespace(client=types.SimpleNamespace(GetActiveObject=activo)))
+
+
+def test_ruta_de_office_solo_si_es_el_documento_de_la_ventana(monkeypatch):
+    ruta = r"C:\Clientes\ACME\Contabilidad\Balanza noviembre.xlsx"
+    office_falso(monkeypatch, "Balanza noviembre.xlsx", ruta)
+    assert RUTA_OFFICE("EXCEL.EXE", "Balanza noviembre.xlsx - Excel") == ruta
+    assert RUTA_OFFICE("excel.exe", "Balanza noviembre - Excel") == ruta  # Windows oculta la extensión
+    assert RUTA_OFFICE("EXCEL.EXE", "Nomina.xlsx - Excel") == ""  # otra instancia u otro libro
+    assert RUTA_OFFICE("WINWORD.EXE", "Balanza noviembre.xlsx - Word") == ruta
+    assert RUTA_OFFICE("notepad.exe", "Balanza noviembre.xlsx - Bloc de notas") == ""
+    office_falso(monkeypatch, "Balanza.xlsx", "https://d.docs.live.net/abc123/Balanza.xlsx?web=1#x")
+    assert RUTA_OFFICE("EXCEL.EXE", "Balanza.xlsx - Excel") == "https://d.docs.live.net/abc123/Balanza.xlsx"
+    office_falso(monkeypatch, "", "", error=OSError("Office está ocupado"))
+    assert RUTA_OFFICE("EXCEL.EXE", "Balanza.xlsx - Excel") == ""
+
+
+def test_ruta_por_linea_de_comandos(monkeypatch, tmp_path):
+    import types
+
+    archivo = tmp_path / "Declaración ACME.pdf"
+    archivo.write_text("")
+    linea = ["AcroRd32.exe", "/n", f'"{archivo}"']
+    monkeypatch.setattr(af.psutil, "Process", lambda pid: types.SimpleNamespace(cmdline=lambda: linea))
+    assert RUTA_POR_LINEA_DE_COMANDOS(42, "Declaración ACME.pdf - Adobe Acrobat Reader") == str(archivo)
+    assert RUTA_POR_LINEA_DE_COMANDOS(42, "Otro.pdf - Adobe Acrobat Reader") == ""
+    assert RUTA_POR_LINEA_DE_COMANDOS(0, "Declaración ACME.pdf") == ""
+    linea[2] = str(tmp_path / "no existe.pdf")
+    assert RUTA_POR_LINEA_DE_COMANDOS(42, "no existe.pdf - Adobe Acrobat Reader") == ""
+
+
+def test_buscador_de_rutas_no_detiene_el_muestreo():
+    liberar = threading.Event()
+
+    def lento(app, title, pid):
+        liberar.wait(5)
+        return r"C:\lento.xlsx"
+
+    buscar = af.BuscadorRutas(lento, espera=0.2)
+    t = time.monotonic()
+    assert buscar("EXCEL.EXE", "x", 1) == ""  # Office colgado: se agota el tiempo
+    assert buscar("EXCEL.EXE", "y", 1) == ""  # sigue atorado: ni siquiera se espera
+    assert time.monotonic() - t < 1
+    liberar.set()
+    buscar.pendiente.result(timeout=5)
+    buscar.buscar = lambda app, title, pid: rf"C:\{title}.xlsx"
+    assert buscar("EXCEL.EXE", "Balanza", 1) == r"C:\Balanza.xlsx"
+
+
+def test_el_evento_lleva_la_ruta_del_archivo(agente, monkeypatch):
+    consultas = []
+
+    def rutas(app, title, pid):
+        consultas.append((app, title, pid))
+        return r"C:\Clientes\ACME\Balanza.xlsx" if pid == 1234 else ""
+
+    agente.rutas = rutas
+    agente.params = {**agente.params, "excludedApps": ["whatsapp.exe"]}
+    e = Escena(agente, monkeypatch, ventana=("EXCEL.EXE", "Balanza.xlsx - Excel", 1234))
+    e.muestrear(7 * MIN)  # se corta a los 5 min: ambos trozos llevan la ruta
+    e.ventana = ("WhatsApp.exe", "WhatsApp", 77)  # excluida: ni se busca su ruta
+    e.muestrear(MIN)
+    e.ventana = ("mstsc.exe", "Servidor - Conexión a Escritorio remoto", 88)  # SERVER: sin ruta
+    e.muestrear(MIN)
+    e.cerrar()
+    eventos = e.eventos()
+    excel = [d for d in eventos if d["app"] == "EXCEL.EXE"]
+    assert len(excel) == 2 and all(d["path"] == r"C:\Clientes\ACME\Balanza.xlsx" for d in excel)
+    assert [d["path"] for d in eventos if d["kind"] == "SERVER"] == [""]
+    assert consultas == [("EXCEL.EXE", "Balanza.xlsx - Excel", 1234)]  # una vez por ventana, no por muestra
 
 
 # ------------------------------------------------------------------ aviso al volver (RF-CAP-10)
