@@ -45,8 +45,14 @@ from urllib.parse import urlparse
 
 import psutil
 import requests
-import win32gui
-import win32process
+
+# pywin32 solo existe en Windows; los imports son opcionales para que la lógica
+# (segmentos, exclusiones, cola) se pueda probar en cualquier equipo.
+try:
+    import win32gui
+    import win32process
+except ImportError:  # pragma: no cover
+    win32gui = win32process = None
 
 try:
     import win32crypt  # parte de pywin32: DPAPI para cifrar la cola local
@@ -97,7 +103,8 @@ def read_env_file() -> dict:
 
 def load_config() -> dict:
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8")) if CONFIG_FILE.exists() else {}
+    # utf-8-sig: tolera el BOM que agregan algunos editores y PowerShell 5.1
+    cfg = json.loads(CONFIG_FILE.read_text(encoding="utf-8-sig")) if CONFIG_FILE.exists() else {}
     env = read_env_file()
     cfg.setdefault("apiKey", env.get("VITE_FIREBASE_API_KEY", ""))
     cfg.setdefault("projectId", env.get("VITE_FIREBASE_PROJECT_ID", ""))
@@ -235,8 +242,8 @@ class Session:
 
 # ---------------------------------------------------------------- cola local cifrada
 class Queue:
-    def __init__(self):
-        self.db = sqlite3.connect(QUEUE_FILE, check_same_thread=False)
+    def __init__(self, path: Path | str | None = None):
+        self.db = sqlite3.connect(path or QUEUE_FILE, check_same_thread=False)
         self.db.execute("CREATE TABLE IF NOT EXISTS cola (id TEXT PRIMARY KEY, payload BLOB)")
         self.db.commit()
         self.lock = threading.Lock()
@@ -382,8 +389,8 @@ class Agent:
             },
         )
 
-    def sample(self) -> None:
-        now = int(time.time() * 1000)
+    def sample(self, now: int | None = None) -> None:
+        now = int(time.time() * 1000) if now is None else now
         paused = getattr(self, "tray_pause", False) or PAUSE_FILE.exists()
         if paused != self.paused:
             print("Pausa privada activada: no se envía nada." if paused else "Captura reanudada.")
