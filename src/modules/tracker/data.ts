@@ -292,11 +292,12 @@ export async function commitInChunks(ops: ((b: ReturnType<typeof writeBatch>) =>
 }
 
 // Usuarios visibles para el coordinador: su equipo, o todos los contadores si no hay equipo definido.
+// RN-13: el coordinador revisa a quienes tiene asignados y a los contadores que aún no tienen coordinador
+// (igual que canReview en firestore.rules); la administradora revisa a todos. Nadie se revisa a sí mismo.
 export function teamOf(users: AppUser[], me: AppUser): AppUser[] {
   const active = users.filter((u) => u.active && u.id !== me.id)
   if (me.role === 'ADMIN' || me.role === 'SUPERUSER') return active.filter((u) => u.role === 'OPERATOR' || u.role === 'SUPERVISOR')
-  const mine = active.filter((u) => u.coordinatorId === me.id)
-  return mine.length ? mine : active.filter((u) => u.role === 'OPERATOR')
+  return active.filter((u) => u.coordinatorId === me.id || (u.role === 'OPERATOR' && !u.coordinatorId))
 }
 
 export function useDoc<T>(collectionName: string, id: string | null): T | null {
