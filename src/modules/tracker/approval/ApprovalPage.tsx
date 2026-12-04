@@ -12,6 +12,10 @@ import { addDays, fmtClock, fmtDay, fmtHM, fmtWeek, todayKey, weekDays, weekKeyO
 import { freezeCost } from '../engine/costing'
 import { ErrorNote, EvidenceView, money, Stat, StatusPill, useClients } from '../ui'
 
+// Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
+// Las validaciones son Error con mensaje en español: solo se muestran en pantalla.
+const unexpected = (e: unknown) => !(e instanceof Error) || e.name !== 'Error' || 'code' in e
+
 interface PersonRow {
   user: AppUser
   confirmed: number
@@ -85,8 +89,8 @@ export default function ApprovalPage() {
     try {
       await fn()
     } catch (e) {
-      console.error(e)
-      setError((e as Error).message)
+      if (unexpected(e)) console.error(e)
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
