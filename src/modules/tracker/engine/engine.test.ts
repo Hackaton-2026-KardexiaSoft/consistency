@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
-import type { ClassificationRule, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
+import type { ClassificationRule, IdlePeriod, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
 import { classifyClient, classifyEvents, classifyProcess, isExcluded, isGenericPattern, plannedOrderFor, suggestPattern } from './classify'
-import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, planIdlePeriods, splitMinutes } from './consolidate'
+import type { IdleChoice } from './consolidate'
+import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, planIdlePeriods, planIdleResolution, splitMinutes } from './consolidate'
 import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
 import { fmtHM, weekKeyOf } from './dates'
@@ -222,6 +223,68 @@ describe('englobe', () => {
     const b = { ...emptyBlock('u1', '2026-12-03'), id: 'b' } as TrackerBlock
     expect(dayBlockers([b], [])).toHaveLength(1)
     expect(dayBlockers([{ ...b, clientId: 'A', status: 'PENDING' }], [])).toHaveLength(0)
+  })
+})
+
+describe('inactividad en los bloques (RF-CON-04, RF-INA)', () => {
+  const at = (h: number, m: number) => new Date(2026, 11, 3, h, m).getTime()
+  const blk = (id: string, extra: Partial<TrackerBlock> = {}): TrackerBlock => ({
+    ...emptyBlock('u1', '2026-12-03', 0),
+    id,
+    clientId: 'A',
+    process: 'COMUNICACION',
+    status: 'SUGGESTED',
+    minutes: 10,
+    minutesMeasured: 10,
+    ...extra,
+  })
+  // A termina justo antes de la salida de 14:01 a 15:16; B empieza al volver; M es la salida registrada como actividad.
+  const A = blk('A', { start: at(9, 7), end: at(14, 1) })
+  const B = blk('B', { start: at(15, 16), end: at(15, 58), minutes: 42, minutesMeasured: 42 })
+  const M = blk('M', { clientId: 'C', process: 'ATENCION_CLIENTE', start: at(14, 1), end: at(15, 16), minutes: 75, minutesMeasured: 0, origin: 'MANUAL', status: 'PENDING' })
+  const idle = (extra: Partial<IdlePeriod> = {}): IdlePeriod => ({
+    id: 'u1_salida',
+    userId: 'u1',
+    date: '2026-12-03',
+    weekKey: '2026-11-30',
+    start: at(14, 1),
+    end: at(15, 16),
+    minutes: 75,
+    reason: '',
+    reasonNote: '',
+    evidence: null,
+    resolution: 'PENDING',
+    clientId: '',
+    process: '',
+    blockId: '',
+    needsReview: false,
+    createdAt: 0,
+    updatedAt: 0,
+    ...extra,
+  })
+  const choice = (resolution: IdleChoice['resolution'], extra: Partial<IdleChoice> = {}): IdleChoice => ({ reason: 'OTRO', reasonNote: '', resolution, clientId: '', process: '', ...extra })
+
+  it('mantener en la actividad anterior suma al último bloque que termina antes', () => {
+    const plan = planIdleResolution(idle(), choice('KEEP'), [A, B])
+    expect(plan.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad' } }])
+    expect(plan).toMatchObject({ blockId: 'A', remove: null, create: null })
+    expect(() => planIdleResolution(idle(), choice('KEEP'), [B])).toThrow(/No hay una actividad anterior/)
+  })
+
+  it('registrar como actividad crea un bloque manual con la nota de la salida', () => {
+    const plan = planIdleResolution(idle(), choice('ACTIVITY', { reason: 'TRAMITE', reasonNote: 'Trámite SAT', clientId: 'C' }), [A, B])
+    expect(plan.update).toEqual([])
+    expect(plan.create).toMatchObject({ clientId: 'C', process: 'ATENCION_CLIENTE', minutes: 75, minutesMeasured: 0, origin: 'MANUAL', status: 'PENDING', note: 'Fuera de pantalla: Trámite SAT' })
+    expect(plan.blockId).toBe('')
+  })
+
+  it('al cambiar el efecto quita la inactividad de donde está; con el mismo efecto no toca bloques', () => {
+    const activity = idle({ reason: 'TRAMITE', resolution: 'ACTIVITY', clientId: 'C', blockId: 'M' })
+    const plan = planIdleResolution(activity, choice('KEEP'), [A, M, B])
+    expect(plan.remove?.id).toBe('M')
+    expect(plan.update).toEqual([{ id: 'A', data: { minutes: 85, origin: 'ADJUSTED', adjustReason: 'Inactividad mantenida en la actividad' } }])
+    expect(planIdleResolution(idle({ resolution: 'KEEP', blockId: 'A' }), choice('KEEP'), [{ ...A, minutes: 85 }])).toEqual({ update: [], remove: null, create: null, blockId: 'A' })
+    expect(planIdleResolution(activity, choice('ACTIVITY', { clientId: 'C' }), [A, M, B]).update).toEqual([])
   })
 })
 

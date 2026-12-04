@@ -1,6 +1,6 @@
 // Englobe de eventos en bloques (RF-CLA-05, RF-CLA-06, RN-02, RN-03)
 // y detección de periodos inactivos (RF-CAP-07).
-import type { BlockTool, DetectionLevel, IdlePeriod, ProcessKey, TrackerBlock, TrackerEvent } from '../types'
+import type { BlockTool, DetectionLevel, IdlePeriod, IdleReason, IdleResolution, ProcessKey, TrackerBlock, TrackerEvent } from '../types'
 import type { ClassifiedEvent } from './classify'
 import { monthOf, weekKeyOf } from './dates'
 
@@ -272,6 +272,79 @@ export function mergeBlocks(blocks: TrackerBlock[]): Partial<TrackerBlock> {
     ),
     origin: blocks.some((b) => b.origin !== 'AUTO') ? 'ADJUSTED' : first.origin,
   }
+}
+
+// ===== Resolver inactividad (RF-CON-04, RF-INA-01 a 05, RN-19, RN-20) =====
+export interface IdleChoice {
+  reason: IdleReason
+  reasonNote: string
+  resolution: Exclude<IdleResolution, 'PENDING'>
+  clientId: string
+  process: ProcessKey | ''
+}
+
+export interface IdleResolutionPlan {
+  update: { id: string; data: Partial<TrackerBlock> }[] // bloques existentes que cambian
+  remove: TrackerBlock | null // bloque que se borra
+  create: NewBlock | null // bloque nuevo (registrar como actividad)
+  blockId: string // bloque al que apunta la inactividad; si se crea uno, la acción pone su id
+}
+
+// Qué pasa con los bloques al resolver (o volver a resolver) una inactividad.
+// Volver a guardar con el mismo efecto (por ejemplo, para adjuntar la evidencia después) no toca bloques.
+// Si el efecto cambia, primero se descuenta la inactividad del bloque que hoy la contiene (aunque se haya
+// fusionado) y luego se aplica el nuevo; cada bloque se escribe una sola vez. Los aprobados no se tocan.
+export function planIdleResolution(period: IdlePeriod, choice: IdleChoice, dayBlocks: TrackerBlock[], now = Date.now()): IdleResolutionPlan {
+  const plan: IdleResolutionPlan = { update: [], remove: null, create: null, blockId: period.blockId }
+  const sameEffect =
+    period.resolution === choice.resolution &&
+    (choice.resolution !== 'ACTIVITY' || (period.clientId === choice.clientId && (period.process || '') === (choice.process || '')))
+  if (sameEffect) return plan
+
+  const live = new Map(dayBlocks.map((b) => [b.id, b]))
+  const writes = new Map<string, Partial<TrackerBlock>>()
+  const write = (b: TrackerBlock, data: Partial<TrackerBlock>) => writes.set(b.id, { ...writes.get(b.id), ...data })
+
+  const holder = period.blockId ? live.get(period.blockId) : undefined
+  if (holder && holder.status !== 'APPROVED' && (period.resolution === 'KEEP' || period.resolution === 'ACTIVITY')) {
+    const rest = holder.minutes - period.minutes
+    if (period.resolution === 'ACTIVITY' && rest < 1) {
+      plan.remove = holder
+      live.delete(holder.id)
+    } else {
+      write(holder, { minutes: Math.max(1, rest) })
+    }
+  }
+  plan.blockId = ''
+
+  if (choice.resolution === 'KEEP') {
+    const prev = [...live.values()]
+      .filter((b) => b.end <= period.start + 60000 && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
+      .sort((a, b) => b.end - a.end)[0]
+    if (!prev) throw new Error('No hay una actividad anterior a la que sumar este tiempo. Regístralo como actividad.')
+    write(prev, {
+      minutes: (writes.get(prev.id)?.minutes ?? prev.minutes) + period.minutes,
+      origin: 'ADJUSTED',
+      adjustReason: prev.adjustReason || 'Inactividad mantenida en la actividad',
+    })
+    plan.blockId = prev.id
+  } else if (choice.resolution === 'ACTIVITY') {
+    plan.create = {
+      ...emptyBlock(period.userId, period.date, now),
+      clientId: choice.clientId,
+      process: (choice.process || 'ATENCION_CLIENTE') as ProcessKey,
+      start: period.start,
+      end: period.end,
+      minutes: period.minutes,
+      minutesMeasured: 0,
+      origin: 'MANUAL',
+      status: 'PENDING',
+      detection: 'MANUAL',
+      note: `Fuera de pantalla: ${choice.reasonNote || choice.reason}`,
+    }
+  }
+  plan.update = [...writes].map(([id, data]) => ({ id, data }))
+  return plan
 }
 
 // RN-04: un día no suma más de 24 h ni se registra en fechas futuras.

@@ -3,11 +3,12 @@
 import { collection, deleteDoc, doc, updateDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import type { AppUser } from '../../../models'
-import type { ClassificationRule, Evidence, IdlePeriod, IdleReason, IdleResolution, ProcessKey, RuleKind, TrackerBlock } from '../types'
+import type { ClassificationRule, Evidence, IdlePeriod, ProcessKey, RuleKind, TrackerBlock } from '../types'
 import { OUTSIDE_REASONS } from '../types'
 import { audit, COL, rulesService } from '../data'
 import { isGenericPattern } from '../engine/classify'
-import { emptyBlock, mergeBlocks, splitMinutes } from '../engine/consolidate'
+import type { IdleChoice } from '../engine/consolidate'
+import { emptyBlock, mergeBlocks, planIdleResolution, splitMinutes } from '../engine/consolidate'
 
 const now = () => Date.now()
 
@@ -154,72 +155,20 @@ export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string,
 }
 
 // ===== Inactividad (RF-CON-04, RF-INA-01 a 05, RN-19, RN-20) =====
-// Volver a guardar con el mismo efecto (por ejemplo, para adjuntar la evidencia después) no toca bloques.
-// Si el efecto cambia, primero se descuenta la inactividad del bloque que hoy la contiene (aunque se haya
-// fusionado) y luego se aplica el nuevo; cada bloque se escribe una sola vez por guardado.
-export async function resolveIdle(
-  actor: AppUser,
-  period: IdlePeriod,
-  data: { reason: IdleReason; reasonNote: string; evidence: Evidence | null; resolution: Exclude<IdleResolution, 'PENDING'>; clientId: string; process: ProcessKey | '' },
-  dayBlocks: TrackerBlock[]
-): Promise<void> {
+// planIdleResolution (motor) decide qué bloques se crean, cambian o borran; aquí se escribe en un solo lote.
+export async function resolveIdle(actor: AppUser, period: IdlePeriod, data: IdleChoice & { evidence: Evidence | null }, dayBlocks: TrackerBlock[]): Promise<void> {
   if (!data.reason) throw new Error('Elige el motivo de la inactividad.')
   if (data.resolution === 'ACTIVITY' && !data.clientId) throw new Error('Elige el cliente de la actividad.')
-  const outside = OUTSIDE_REASONS.includes(data.reason)
+  const plan = planIdleResolution(period, data, dayBlocks)
   const batch = writeBatch(db)
-  const live = new Map(dayBlocks.map((b) => [b.id, b]))
-  const writes = new Map<string, Partial<TrackerBlock>>()
-  let blockId = period.blockId
-
-  const sameEffect =
-    period.resolution === data.resolution &&
-    (data.resolution !== 'ACTIVITY' || (period.clientId === data.clientId && (period.process || '') === (data.process || '')))
-
-  if (!sameEffect) {
-    const holder = period.blockId ? live.get(period.blockId) : undefined
-    if (holder && holder.status !== 'APPROVED' && (period.resolution === 'KEEP' || period.resolution === 'ACTIVITY')) {
-      const rest = holder.minutes - period.minutes
-      if (period.resolution === 'ACTIVITY' && rest < 1) {
-        batch.delete(doc(db, COL.blocks, holder.id))
-        live.delete(holder.id)
-      } else {
-        writes.set(holder.id, { minutes: Math.max(1, rest) })
-      }
-    }
-    blockId = ''
-
-    if (data.resolution === 'KEEP') {
-      const prev = [...live.values()]
-        .filter((b) => b.end <= period.start + 60000 && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
-        .sort((a, b) => b.end - a.end)[0]
-      if (!prev) throw new Error('No hay una actividad anterior a la que sumar este tiempo. Regístralo como actividad.')
-      const base = writes.get(prev.id)?.minutes ?? prev.minutes
-      writes.set(prev.id, {
-        minutes: base + period.minutes,
-        origin: 'ADJUSTED',
-        adjustReason: prev.adjustReason || 'Inactividad mantenida en la actividad',
-      })
-      blockId = prev.id
-    } else if (data.resolution === 'ACTIVITY') {
-      const ref = doc(collection(db, COL.blocks))
-      batch.set(ref, {
-        ...emptyBlock(period.userId, period.date),
-        clientId: data.clientId,
-        process: (data.process || 'ATENCION_CLIENTE') as ProcessKey,
-        start: period.start,
-        end: period.end,
-        minutes: period.minutes,
-        minutesMeasured: 0,
-        origin: 'MANUAL',
-        status: 'PENDING',
-        detection: 'MANUAL',
-        note: `Fuera de pantalla: ${data.reasonNote || data.reason}`,
-      })
-      blockId = ref.id
-    }
+  let blockId = plan.blockId
+  if (plan.remove) batch.delete(doc(db, COL.blocks, plan.remove.id))
+  for (const u of plan.update) batch.update(doc(db, COL.blocks, u.id), { ...u.data, updatedAt: now() })
+  if (plan.create) {
+    const ref = doc(collection(db, COL.blocks))
+    batch.set(ref, plan.create)
+    blockId = ref.id
   }
-  for (const [id, fields] of writes) batch.update(doc(db, COL.blocks, id), { ...fields, updatedAt: now() })
-
   batch.update(doc(db, COL.idle, period.id), {
     reason: data.reason,
     reasonNote: data.reasonNote,
@@ -228,7 +177,7 @@ export async function resolveIdle(
     clientId: data.resolution === 'ACTIVITY' ? data.clientId : '',
     process: data.resolution === 'ACTIVITY' ? data.process : '',
     blockId,
-    needsReview: outside && !data.evidence,
+    needsReview: OUTSIDE_REASONS.includes(data.reason) && !data.evidence,
     updatedAt: now(),
   })
   await batch.commit()
