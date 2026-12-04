@@ -1,6 +1,7 @@
 // Costeo y margen (RF-COS-01 a 04, RF-COB-01 a 03, RN-05, RN-06, RN-12).
 import type { Client, ClientRate } from '../../../models'
 import type { LevelCost, ProcessKey, TrackerBlock, WorkOrder } from '../types'
+import { addDays } from './dates'
 
 const OPEN_END = '9999-12-31'
 
@@ -15,20 +16,66 @@ export function levelCostAt(costs: LevelCost[], level: number | undefined, dateK
   return levelCostDocAt(costs, level, dateKey)?.hourlyCost
 }
 
-// RF-ADM-03: vigencias del mismo nivel que no se traslapan.
-export function validateLevelCost(
-  existing: LevelCost[],
-  candidate: { level: number; hourlyCost: number; validFrom: string; validTo: string }
-): string | null {
+export interface LevelCostInput {
+  level: number
+  hourlyCost: number
+  validFrom: string
+  validTo: string // '' = sin fin
+}
+
+function levelCostShapeError(candidate: LevelCostInput): string | null {
   if (!(candidate.level >= 1 && candidate.level <= 6)) return 'El nivel debe estar entre 1 y 6.'
   if (!(candidate.hourlyCost > 0)) return 'El costo por hora debe ser mayor a 0.'
   if (!candidate.validFrom) return 'Indica desde cuándo aplica.'
   if (candidate.validTo && candidate.validTo < candidate.validFrom) return 'La fecha final no puede ser anterior a la inicial.'
+  return null
+}
+
+// Vigencias del mismo nivel que se traslapan con la candidata, de la más antigua a la más reciente.
+function levelCostClashes(existing: LevelCost[], candidate: LevelCostInput): LevelCost[] {
   const end = candidate.validTo || OPEN_END
-  const clash = existing.find(
-    (c) => c.level === candidate.level && candidate.validFrom <= (c.validTo || OPEN_END) && c.validFrom <= end
-  )
-  return clash ? `Se traslapa con la vigencia ${clash.validFrom} → ${clash.validTo || 'sin fin'} del nivel ${clash.level}.` : null
+  return existing
+    .filter((c) => c.level === candidate.level && candidate.validFrom <= (c.validTo || OPEN_END) && c.validFrom <= end)
+    .sort((a, b) => a.validFrom.localeCompare(b.validFrom))
+}
+
+const clashMessage = (c: LevelCost) => `Se traslapa con la vigencia ${c.validFrom} → ${c.validTo || 'sin fin'} del nivel ${c.level}.`
+
+// RF-ADM-03: vigencias del mismo nivel que no se traslapan.
+export function validateLevelCost(existing: LevelCost[], candidate: LevelCostInput): string | null {
+  const shape = levelCostShapeError(candidate)
+  if (shape) return shape
+  const [clash] = levelCostClashes(existing, candidate)
+  return clash ? clashMessage(clash) : null
+}
+
+export interface LevelCostPlan {
+  error: string | null
+  // Vigencia abierta del mismo nivel que se cierra el día anterior a la nueva, en el mismo lote.
+  close: { cost: LevelCost; validTo: string } | null
+  confirm: string // pregunta antes de cerrarla; '' si no hay que cerrar nada
+}
+
+// RF-ADM-03 al agregar una vigencia: para programar un costo futuro, una vigencia nueva sin fecha final
+// cierra la vigencia abierta del mismo nivel que empezó antes, si es su único traslape.
+// Cualquier otro traslape, incluida una vigencia nueva con fecha final, se rechaza.
+export function planLevelCost(existing: LevelCost[], candidate: LevelCostInput): LevelCostPlan {
+  const shape = levelCostShapeError(candidate)
+  if (shape) return { error: shape, close: null, confirm: '' }
+  const clashes = levelCostClashes(existing, candidate)
+  if (!clashes.length) return { error: null, close: null, confirm: '' }
+  const [open] = clashes
+  const closable = clashes.length === 1 && !open.validTo && open.validFrom < candidate.validFrom
+  if (closable && !candidate.validTo) {
+    const validTo = addDays(candidate.validFrom, -1)
+    return {
+      error: null,
+      close: { cost: open, validTo },
+      confirm: `La vigencia actual del nivel ${open.level} (desde ${open.validFrom}) se cerrará el ${validTo}. ¿Continuar?`,
+    }
+  }
+  const hint = closable ? ' Para cerrarla el día anterior, deja vacía la fecha final.' : ''
+  return { error: clashMessage(open) + hint, close: null, confirm: '' }
 }
 
 // RN-06: costo congelado al aprobar. frozenCostId dice qué vigencia de levelCosts se usó:

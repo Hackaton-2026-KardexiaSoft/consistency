@@ -1,6 +1,7 @@
 // CU-12 Administrar catálogos y reglas (RF-ADM-02 a 11).
 import React, { useEffect, useMemo, useState } from 'react'
-import { limit, orderBy } from 'firebase/firestore'
+import { collection, doc, limit, orderBy, writeBatch } from 'firebase/firestore'
+import { db } from '../../../firebase/config'
 import { useAuth } from '../../../hooks/useAuth'
 import { useUsers } from '../../users/useUsers'
 import { usersService } from '../../users/usersService'
@@ -9,7 +10,7 @@ import type { AppUser, Client } from '../../../models'
 import type { AuditEntry, ClassificationRule, LevelCost, ProcessKey, RuleKind, TaxpayerType } from '../types'
 import { PROCESS_LABEL, TAXPAYER_LABEL } from '../types'
 import { audit, COL, countExpiredEvents, levelCostsService, purgeRawEvents, rulesService, saveClientFee, saveParams, useClientFees, useLive, useParams, useRetentionRun, validateParams, withFees } from '../data'
-import { validateLevelCost } from '../engine/costing'
+import { planLevelCost } from '../engine/costing'
 import { ClientSelect, ErrorNote, money, ProcessSelect } from '../ui'
 import { useClients } from '../ui'
 import { seedDemoData, simulateApprovedMonth } from './demoData'
@@ -536,6 +537,26 @@ function CostsTab({ actor }: { actor: AppUser }) {
   const [to, setTo] = useState('')
   const { busy, run, view } = useFeedback()
   const sorted = [...costs.items].sort((a, b) => a.level - b.level || a.validFrom.localeCompare(b.validFrom))
+
+  // Una vigencia nueva sin fecha final cierra la vigencia abierta del nivel el día anterior (planLevelCost),
+  // en el mismo lote para que el nivel nunca quede con dos costos ni sin costo.
+  const add = () => {
+    const cand = { level: Number(level), hourlyCost: Number(cost), validFrom: from, validTo: to }
+    const plan = planLevelCost(costs.items, cand)
+    if (plan.close && !window.confirm(plan.confirm)) return
+    run(async () => {
+      if (plan.error) throw new Error(plan.error)
+      const batch = writeBatch(db)
+      const ref = doc(collection(db, COL.levelCosts))
+      batch.set(ref, { ...cand, createdAt: Date.now(), createdBy: actor.id })
+      if (plan.close) batch.update(doc(db, COL.levelCosts, plan.close.cost.id), { validTo: plan.close.validTo })
+      await batch.commit()
+      if (plan.close) await audit(actor, 'costo nivel', plan.close.cost.id, 'cerrar vigencia', plan.close.cost, { ...plan.close.cost, validTo: plan.close.validTo })
+      await audit(actor, 'costo nivel', ref.id, 'crear', null, cand)
+      setCost('')
+      return plan.close ? `Vigencia agregada. La anterior del nivel ${cand.level} quedó hasta el ${plan.close.validTo}.` : 'Vigencia agregada.'
+    })
+  }
   return (
     <div className="tt-grid-2">
       <div className="card">
@@ -563,7 +584,9 @@ function CostsTab({ actor }: { actor: AppUser }) {
                   <button
                     className="chip-btn"
                     onClick={() =>
-                      window.confirm('¿Eliminar esta vigencia? Los costos ya congelados no cambian.') &&
+                      window.confirm(
+                        `¿Eliminar la vigencia del nivel ${c.level} (${c.validFrom} → ${c.validTo || 'vigente'})? Los bloques ya aprobados conservan su costo congelado; si se reabre su semana, al volver a aprobarla se usa la vigencia que cubra la fecha.`
+                      ) &&
                       run(async () => {
                         await levelCostsService.remove(c.id)
                         await audit(actor, 'costo nivel', c.id, 'eliminar', c, null)
@@ -606,20 +629,8 @@ function CostsTab({ actor }: { actor: AppUser }) {
               <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
             </label>
           </div>
-          <button
-            className="btn"
-            disabled={busy}
-            onClick={() =>
-              run(async () => {
-                const cand = { level: Number(level), hourlyCost: Number(cost), validFrom: from, validTo: to }
-                const err = validateLevelCost(costs.items, cand)
-                if (err) throw new Error(err)
-                const id = await levelCostsService.create({ ...cand, createdAt: Date.now(), createdBy: actor.id })
-                await audit(actor, 'costo nivel', id, 'crear', null, cand)
-                setCost('')
-              })
-            }
-          >
+          <p className="muted">Para programar un costo futuro deja vacía la fecha final: la vigencia actual del nivel se cierra el día anterior.</p>
+          <button className="btn" disabled={busy} onClick={add}>
             Agregar
           </button>
         </div>
