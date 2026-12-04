@@ -31,7 +31,7 @@ export default function QuickTimer() {
     return (
       <>
         {error && <span className="text-[0.85rem] text-danger">{error}</span>}
-        <button className="btn btn-sm min-h-11 whitespace-nowrap" onClick={start} disabled={busy} title="Empieza a contar tu tiempo ahora; después asignas cliente y proyecto">
+        <button className="btn btn-ghost btn-sm min-h-11 whitespace-nowrap" onClick={start} disabled={busy} title="Empieza a contar tu tiempo ahora; después asignas cliente y proyecto">
           ▶ Iniciar ahora
         </button>
       </>

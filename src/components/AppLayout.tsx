@@ -195,14 +195,14 @@ export default function AppLayout() {
               <WorkspaceBrand to={base} />
             </div>
 
-            <span className="hidden rounded-full bg-brand-soft px-3 py-1.5 text-xs font-semibold text-brand lg:inline">
+            <span className="hidden rounded-md bg-brand-soft px-3 py-1.5 text-xs font-semibold text-brand lg:inline">
               {ROLE_LABEL[profile.role]}
             </span>
 
             <div className="order-last flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-border pt-2 lg:order-none lg:ml-auto lg:w-auto lg:justify-start lg:border-t-0 lg:pt-0">
               <QuickTimer />
               {canCreateTask && (
-                <Link to={`${base}/tasks?new=1`} className="btn btn-ghost inline-flex min-h-10 items-center gap-1.5 px-3 no-underline">
+                <Link to={`${base}/tasks?new=1`} className="btn inline-flex min-h-10 items-center gap-1.5 px-3 no-underline">
                   <Plus size={16} aria-hidden="true" />
                   Nueva tarea
                 </Link>
@@ -255,7 +255,7 @@ export default function AppLayout() {
               <X size={20} aria-hidden="true" />
             </button>
           </div>
-          <p className="mx-6 mt-0 mb-4 text-sm text-[#c7cfec]">{ROLE_LABEL[profile.role]}</p>
+          <p className="mx-6 mt-0 mb-4 text-sm text-[#d5e1e7]">{ROLE_LABEL[profile.role]}</p>
           <AppNavigation base={base} role={profile.role} onNavigate={() => menu.current?.close()} />
         </div>
       </dialog>

@@ -50,7 +50,7 @@ export function AppNavigation({ base, role, onNavigate }: { base: string; role: 
   const renderLink = ({ label, path, icon: Icon }: Item) => (
     <NavLink key={path} to={base + path} end={!path} onClick={onNavigate} className={({ isActive }) =>
       `flex min-h-9 items-center gap-2.5 rounded-lg px-3 py-2 text-[0.85rem] leading-snug no-underline max-lg:min-h-11 ${
-        isActive ? 'bg-accent/18 font-semibold text-white' : 'text-[#c7cfec] hover:bg-white/8 hover:text-white'
+        isActive ? 'bg-accent/18 font-semibold text-[#ccf6e8]' : 'text-[#d5e1e7] hover:bg-white/8 hover:text-white'
       }`
     }>
       <Icon size={16} aria-hidden="true" className="shrink-0" />
@@ -67,7 +67,7 @@ export function AppNavigation({ base, role, onNavigate }: { base: string; role: 
         if (!items.length) return null
         return (
           <section key={section.label} aria-label={section.label}>
-            <p className="mx-3 mt-0 mb-1 text-[0.69rem] font-semibold tracking-wider text-[#aab5d6] uppercase">{section.label}</p>
+            <p className="mx-3 mt-0 mb-1 text-[0.69rem] font-semibold tracking-wider text-[#aebfc9] uppercase">{section.label}</p>
             <div className="grid">{items.map(renderLink)}</div>
           </section>
         )

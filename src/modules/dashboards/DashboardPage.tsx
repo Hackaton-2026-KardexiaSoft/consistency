@@ -30,16 +30,16 @@ function ActionMetric({ to, label, value, detail, icon: Icon, urgent = false, wi
   wide?: boolean
 }) {
   return (
-    <Link to={to} className={`group flex min-w-0 flex-col gap-2 rounded-xl border border-solid border-border bg-surface p-3 text-foreground no-underline transition-colors hover:border-focus sm:p-4 ${wide ? 'col-span-2 xl:col-span-1' : ''}`}>
-      <div className="flex items-center justify-between gap-2">
-        <div className={`grid size-9 shrink-0 place-items-center rounded-lg ${urgent ? 'bg-red-100 text-red-800' : 'bg-brand-soft text-brand'}`}>
-          <Icon size={18} aria-hidden="true" />
-        </div>
-        <ArrowRight size={16} aria-hidden="true" className="shrink-0 text-muted group-hover:text-brand" />
+    <Link to={to} className={`group flex min-w-0 items-start gap-3 rounded-xl p-3 text-foreground no-underline hover:bg-accent-soft sm:p-4 ${wide ? 'col-span-2 sm:col-span-1' : ''}`}>
+      <span className={`hidden size-9 shrink-0 place-items-center rounded-lg sm:grid ${urgent ? 'bg-red-100 text-red-800' : 'bg-accent-soft text-action'}`}>
+        <Icon size={18} aria-hidden="true" />
+      </span>
+      <div className="grid min-w-0 flex-1 gap-1">
+        <span className="text-sm leading-snug font-semibold">{label}</span>
+        <strong className={`text-2xl leading-none tabular-nums sm:text-3xl ${urgent ? 'text-red-800' : 'text-brand'}`}>{value}</strong>
+        <span className="text-xs leading-snug text-muted">{detail}</span>
       </div>
-      <span className="text-sm leading-snug font-semibold">{label}</span>
-      <strong className={`text-2xl leading-none tabular-nums sm:text-3xl ${urgent ? 'text-red-800' : 'text-brand'}`}>{value}</strong>
-      <span className="text-xs leading-snug text-muted">{detail}</span>
+      <ArrowRight size={15} aria-hidden="true" className="hidden shrink-0 text-muted group-hover:text-action xl:block" />
     </Link>
   )
 }
@@ -163,25 +163,24 @@ export default function DashboardPage() {
 
   return (
     <div className="min-w-0 space-y-6">
-      <section className="flex flex-wrap items-end justify-between gap-4 rounded-2xl bg-[linear-gradient(110deg,var(--primary),var(--primary-hover))] px-5 py-5 text-white sm:px-7 sm:py-7 print:bg-none print:text-foreground">
+      <header className="page-heading">
         <div className="min-w-0">
-          <time dateTime={todayKey} className="block text-sm font-medium text-accent first-letter:uppercase print:text-muted">{dateHeading}</time>
-          <h1 className="mx-0 mt-1 mb-2 text-[1.65rem] leading-tight font-bold tracking-tight sm:text-[2rem]">
+          <h1>
             {isOperator ? 'Mi panel' : 'Panel de control'}
           </h1>
-          <p className="m-0 break-words text-sm text-white/80 print:text-muted">Hola, {profile.name}</p>
+          <p className="break-words">Hola, {profile.name} <span aria-hidden="true">·</span> <time dateTime={todayKey}>{dateHeading}</time></p>
         </div>
-        <Link to={`${base}/calendar`} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-solid border-white/35 px-3 text-sm font-semibold text-white no-underline hover:bg-white/12 print:hidden">
+        <Link to={`${base}/calendar`} className="btn btn-ghost inline-flex items-center gap-2 no-underline print:hidden">
           <CalendarDays size={17} aria-hidden="true" />
           Ver calendario
         </Link>
-      </section>
+      </header>
 
       {loadError && <p role="alert" className="alert alert-error">Algunos datos del panel no se pudieron cargar.</p>}
 
       <section aria-labelledby="pendientes-panel" className="space-y-4">
         <h2 id="pendientes-panel" className="m-0 text-xl font-semibold tracking-tight text-brand">Pendientes de trabajo</h2>
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-3">
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-solid border-border bg-surface p-1.5 sm:grid-cols-3">
           <ActionMetric
             to={`${base}/tasks?estado=vencidas`}
             label="Tareas vencidas"
@@ -219,7 +218,7 @@ export default function DashboardPage() {
           )}
         </div>
 
-        <div className="grid min-w-0 gap-4 xl:grid-cols-[1.15fr_1fr]">
+        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[1.15fr_1fr]">
           <section className="min-w-0 rounded-xl border border-solid border-border bg-surface p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <h3 className="m-0 text-lg font-semibold text-brand">Agenda de vencimientos</h3>
