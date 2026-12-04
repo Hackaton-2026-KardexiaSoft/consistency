@@ -63,6 +63,7 @@ La app abre en http://localhost:5173. La configuración de Firebase va en `.env`
 2. Mes actual: solo aparecen las horas que el coordinador aprobó.
 3. Pestañas por servicio, planeado contra real y extras por cobrar; exportar a Excel o CSV y el reporte de evidencia por cliente.
 4. *Monitor en vivo*: los equipos con agente y su última sincronización (solo metadatos de ventana, sin capturas).
+5. Privacidad (RNF-10): en *Configuración del tracker* la tarjeta de retención muestra que los eventos crudos se borran a los 90 días y que los bloques aprobados se conservan.
 
 ## 5. Ensayo local con emuladores (sin tocar producción)
 
@@ -97,5 +98,5 @@ Para las URLs y títulos de pestaña, carga la extensión en `brave://extensions
 ## 7. Fuera del alcance de esta versión
 
 - Recordatorio push a las 18:00 de días sin conciliar (RF-CON-07): la bandeja avisa en pantalla.
-- Borrado automático de eventos crudos a los 90 días (RNF-10): requiere una tarea programada en el servidor.
+- Tarea programada en un servidor para la retención de 90 días (RNF-10): como no hay backend, la purga la corre la primera sesión de administración de cada día; también se puede aplicar a mano en *Configuración del tracker → Parámetros y exclusiones*.
 - Importación de Google Calendar (RF-PLA-06, opcional).
