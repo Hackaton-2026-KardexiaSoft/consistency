@@ -936,11 +936,86 @@ class ServidorLocal(HTTPServer):
 
 
 def abrir_receptor() -> HTTPServer | None:
-    """El receptor de la extensión, o None si ya hay un agente corriendo en este equipo."""
+    """El receptor de la extensión, o None si el puerto ya está ocupado."""
     try:
         return ServidorLocal(("127.0.0.1", PUERTO_EXTENSION), Receptor)
     except OSError:
         return None
+
+
+# ---------------------------------------------------------------- una sola instancia por sesión de Windows
+# Un mutex con nombre y no el puerto: si otro programa usa el 8765 (p. ej. AnkiConnect), el
+# agente creía que ya había uno corriendo y salía sin decir nada.
+NOMBRE_MUTEX = r"Local\TimeTrackerAgent" +("-emulador" if CONFIG_DIR.name == "emulador" else "")
+ERROR_ALREADY_EXISTS = 183
+SYNCHRONIZE = 0x00100000
+
+
+def _kernel32():
+    if sys.platform != "win32":
+        return None
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = wintypes.HANDLE
+    k32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    k32.OpenMutexW.restype = wintypes.HANDLE
+    k32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return k32
+
+
+def tomar_instancia():
+    """Handle del mutex si este es el único agente; None si ya hay otro corriendo.
+
+    Fuera de Windows (pruebas) devuelve True: la única guarda es el puerto.
+    """
+    k32 = _kernel32()
+    if k32 is None:
+        return True
+    h = k32.CreateMutexW(None, False, NOMBRE_MUTEX)
+    if not h:
+        return True  # no se pudo crear: se sigue y el puerto hace de guarda
+    if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+        k32.CloseHandle(h)
+        return None
+    return h  # se conserva abierto mientras viva el proceso
+
+
+def soltar_instancia(h) -> None:
+    k32 = _kernel32()
+    if k32 is not None and h not in (None, True):
+        k32.CloseHandle(h)
+
+
+def agente_corriendo() -> bool:
+    """¿Hay un agente corriendo en esta sesión de Windows? (para los mensajes de --configurar)."""
+    k32 = _kernel32()
+    if k32 is None:
+        libre = abrir_receptor()
+        if libre is None:
+            return True
+        libre.server_close()
+        return False
+    h = k32.OpenMutexW(SYNCHRONIZE, False, NOMBRE_MUTEX)
+    if h:
+        k32.CloseHandle(h)
+        return True
+    return False
+
+
+def abrir_receptor_o_avisar() -> HTTPServer | None:
+    """Arranca el receptor de la extensión. Si otro programa tiene el puerto, se captura igual
+    (sin las URLs de los navegadores) y se avisa: antes el agente salía sin decir nada."""
+    servidor = abrir_receptor()
+    if servidor is None:
+        avisar(
+            f"El puerto {PUERTO_EXTENSION} lo está usando otro programa: el Time Tracker captura igual, "
+            "pero sin las direcciones de los sitios (solo la aplicación y el título)."
+        )
+        return None
+    threading.Thread(target=servidor.serve_forever, name="receptor", daemon=True).start()
+    return servidor
 
 
 # ---------------------------------------------------------------- agente
@@ -1661,22 +1736,19 @@ def ejecutar(args: argparse.Namespace) -> None:
         )
 
     if args.configurar:
-        libre = abrir_receptor()
-        if libre is None:
+        if agente_corriendo():
             siguiente = "El agente que ya está corriendo la toma en menos de un minuto."
         else:
-            libre.server_close()
             siguiente = "El agente arranca solo al entrar a Windows (o ábrelo con «Time Tracker - agente» del menú Inicio)."
         print(f"Listo: sesión de {cfg.get('email') or session.uid} guardada. {siguiente}")
         return
 
-    servidor = abrir_receptor()
-    if servidor is None:
+    if tomar_instancia() is None:
         if args.login:
             print("Sesión guardada. El agente que ya está corriendo la tomará en menos de un minuto.")
             return
-        sys.exit("Ya hay un agente del Time Tracker corriendo en este equipo.")
-    threading.Thread(target=servidor.serve_forever, daemon=True).start()
+        salir_con_aviso("Ya hay un agente del Time Tracker corriendo en este equipo.")
+    abrir_receptor_o_avisar()
 
     agent = Agent(session, Queue(), cfg, user)
     agent.online = conectado

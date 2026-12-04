@@ -1193,6 +1193,30 @@ def test_solo_un_agente_por_equipo(monkeypatch):
         primero.server_close()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="mutex con nombre de Windows")
+def test_una_instancia_por_mutex_y_no_por_el_puerto(monkeypatch):
+    monkeypatch.setattr(af, "NOMBRE_MUTEX", rf"Local\TimeTrackerAgent-prueba-{os.getpid()}")
+    assert af.agente_corriendo() is False
+    primero = af.tomar_instancia()
+    assert primero not in (None, True)
+    try:
+        assert af.tomar_instancia() is None  # un segundo agente no arranca
+        assert af.agente_corriendo() is True
+    finally:
+        af.soltar_instancia(primero)
+    assert af.agente_corriendo() is False
+
+
+def test_puerto_ocupado_por_otro_programa_captura_sin_urls(monkeypatch, capsys):
+    puerto = puerto_libre()
+    monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
+    with socket.socket() as otro:  # p. ej. AnkiConnect en el 8765
+        otro.bind(("127.0.0.1", puerto))
+        otro.listen()
+        assert af.abrir_receptor_o_avisar() is None
+    assert "lo está usando otro programa" in capsys.readouterr().out
+
+
 def test_receptor_solo_acepta_extensiones(monkeypatch):
     puerto = puerto_libre()
     monkeypatch.setattr(af, "PUERTO_EXTENSION", puerto)
