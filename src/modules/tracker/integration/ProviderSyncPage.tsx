@@ -15,7 +15,7 @@ import { firestoreStore } from './firestoreStore'
 import type { ClientAction, ClientResolution, FieldChange, UserAction } from './importPlan'
 import type { FeeSnapshot } from './importPlan'
 import { importClients, importUsers, planClientImport, planUserImport, readClientFees } from './importPlan'
-import { DEFAULT_PROVIDER_URL, providerApi } from './providerClient'
+import { DEFAULT_PROVIDER_URL, DEMO_PROVIDER_URL, providerApi, providerLabel } from './providerClient'
 import type { SyncDeps } from './store'
 import './providerSync.css'
 
@@ -149,17 +149,23 @@ function ConnectionBar() {
     }
   }
   const local = providerApi.baseUrl === DEFAULT_PROVIDER_URL
+  const demo = providerApi.baseUrl === DEMO_PROVIDER_URL
   return (
     <div className="card pv-connection">
       <div>
-        <span className="muted">Proveedor:</span> <code>{providerApi.baseUrl}</code>
+        <span className="muted">Proveedor:</span> <code>{providerLabel(providerApi)}</code>
       </div>
       {state.kind === 'ok' && <span className="pill ok">{state.text}</span>}
       <button className="btn btn-ghost btn-sm" onClick={() => void test()} disabled={state.kind === 'testing'}>
         {state.kind === 'testing' ? 'Probando…' : 'Probar conexión'}
       </button>
       <p className="muted pv-hint">
-        {local ? (
+        {demo ? (
+          <>
+            No necesita servidor: los catálogos salen de los datos de prueba incluidos en la app y las horas enviadas se guardan en memoria mientras la
+            pestaña esté abierta. Para un proveedor real define <code>VITE_PROVIDER_URL</code>.
+          </>
+        ) : local ? (
           <>
             Es el simulador local. Arráncalo con <code>node provider-mock/server.mjs</code>; para otra dirección define <code>VITE_PROVIDER_URL</code>.
           </>
@@ -617,7 +623,7 @@ function HoursTab({ actor, active }: { actor: AppUser; active: boolean }) {
     if (!preview?.items.length) return
     const t = preview.totals
     const ok = window.confirm(
-      `¿Enviar ${t.items} registro(s) de ${fmtMonth(preview.month)} (${fmtHM(t.minutes)} h, ${money(t.cost)}) a ${providerApi.baseUrl}?\n\n` +
+      `¿Enviar ${t.items} registro(s) de ${fmtMonth(preview.month)} (${fmtHM(t.minutes)} h, ${money(t.cost)}) a ${providerLabel(providerApi)}?\n\n` +
         'Si alguno ya se había enviado, el proveedor lo cuenta como duplicado y no lo suma dos veces.'
     )
     if (!ok) return
