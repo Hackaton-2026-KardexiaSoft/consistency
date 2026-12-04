@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { where } from 'firebase/firestore'
 import { useAuth } from '../../../hooks/useAuth'
 import type { ClassificationRule, IdlePeriod, TrackerBlock, TrackerEvent, WeekApproval, WorkOrder } from '../types'
-import { COL, processDay, useDoc, useLive, useParams } from '../data'
+import { COL, processDay, useLive, useParams } from '../data'
 import { addDays, fmtDay, fmtHM, todayKey, weekKeyOf } from '../engine/dates'
 import { dayBlockers, planIdlePeriods, validateDay } from '../engine/consolidate'
 import { isExcluded } from '../engine/classify'
@@ -38,7 +38,10 @@ export default function InboxPage() {
   const eventsQ = useLive<TrackerEvent>(COL.events, uid ? [where('userId', '==', uid), where('date', '==', date)] : null, [uid, date])
   const ordersQ = useLive<WorkOrder>(COL.orders, uid ? [] : null, [uid])
   const rulesQ = useLive<ClassificationRule>(COL.rules, uid ? [] : null, [uid])
-  const approval = useDoc<WeekApproval>(COL.weeks, uid ? `${uid}_${weekKey}` : null)
+  // La aprobación se lee con una consulta: la regla deja listar las propias aunque la semana no esté aprobada
+  // (leer el documento directo se rechaza cuando no existe y el aviso de semana cerrada no llegaba en vivo).
+  const approvalQ = useLive<WeekApproval>(COL.weeks, uid ? [where('userId', '==', uid), where('weekKey', '==', weekKey)] : null, [uid, weekKey])
+  const approval = approvalQ.items[0] ?? null
   // RF-CON-07: otros días de la semana que siguen sin conciliar.
   const weekBlocksQ = useLive<TrackerBlock>(COL.blocks, uid ? [where('userId', '==', uid), where('weekKey', '==', weekKey)] : null, [uid, weekKey])
   const weekIdleQ = useLive<IdlePeriod>(COL.idle, uid ? [where('userId', '==', uid), where('weekKey', '==', weekKey)] : null, [uid, weekKey])
