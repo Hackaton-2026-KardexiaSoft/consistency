@@ -4,9 +4,12 @@ import { auth, db } from '../../firebase/config'
 import { addTimeNotice } from './timeRequestNotices'
 import { useAuth } from '../../hooks/useAuth'
 import type { ActivityRef } from './useTimer'
+import { Field } from '../../components/ui'
 
-export default function LateTimeForm({ activity, children, onSent, title = 'Solicitar registro de tiempo', onCancel }: {
+export default function LateTimeForm({ activity, children, onSent, title = 'Solicitar registro de tiempo', onCancel, embedded = false }: {
   title?: string
+  /** Sin marco ni título: para usarlo dentro de un Modal. */
+  embedded?: boolean
   onCancel?: () => void
   activity: ActivityRef
   children?: React.ReactNode
@@ -57,17 +60,25 @@ export default function LateTimeForm({ activity, children, onSent, title = 'Soli
     } finally { setBusy(false) }
   }
 
-  return <form className="card max-w-[520px] grid gap-3" onSubmit={submit}>
-    <h2>{title}</h2>
-    <strong>{minutes > 0 ? Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min' : '0 h 0 min'}</strong>
-    {children}
-    <label>Fecha de la actividad <input required type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
-    <label>Hora de inicio <input required type="time" value={from} onChange={e => setFrom(e.target.value)} /></label>
-    <label>Hora de término <input required type="time" value={to} onChange={e => setTo(e.target.value)} /></label>
-    <label>Actividad realizada <textarea required maxLength={1000} value={description} onChange={e => setDescription(e.target.value)} /></label>
-    <label>¿Por qué faltó el registro en tiempo real? <textarea required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} /></label>
-    {error && <p role="alert">{error}</p>}
-    <button disabled={busy}>{busy ? 'Enviando…' : 'Enviar solicitud'}</button>
-    {onCancel && <button className="btn btn-ghost" type="button" disabled={busy} onClick={onCancel}>Cancelar</button>}
+  const duration = minutes > 0 ? `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min` : '0 h 00 min'
+  return <form className={embedded ? 'grid gap-4' : 'grid gap-4 rounded-[10px] border border-solid border-border bg-surface p-5'} onSubmit={submit}>
+    {!embedded && <h2 className="m-0 text-[1.1rem]">{title}</h2>}
+    <div className="flex items-baseline justify-between gap-3 rounded-lg bg-canvas px-4 py-3">
+      <span className="text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Duración</span>
+      <strong className="font-mono text-[1.4rem] font-medium text-ink">{duration}</strong>
+    </div>
+    {children && <div className="grid gap-2 [&_select]:w-full">{children}</div>}
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,130px),1fr))] gap-3">
+      <Field label="Fecha" required><input className="field w-full font-mono" required type="date" value={date} onChange={e => setDate(e.target.value)} /></Field>
+      <Field label="Inicio" required><input className="field w-full font-mono" required type="time" value={from} onChange={e => setFrom(e.target.value)} /></Field>
+      <Field label="Término" required><input className="field w-full font-mono" required type="time" value={to} onChange={e => setTo(e.target.value)} /></Field>
+    </div>
+    <Field label="Actividad realizada" required><textarea className="field min-h-[72px] w-full resize-y" required maxLength={1000} value={description} onChange={e => setDescription(e.target.value)} /></Field>
+    <Field label="¿Por qué faltó el registro en tiempo real?" required><textarea className="field min-h-[72px] w-full resize-y" required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} /></Field>
+    {error && <p role="alert" className="alert alert-error m-0">{error}</p>}
+    <div className="flex flex-wrap justify-end gap-2">
+      {onCancel && <button className="btn btn-ghost" type="button" disabled={busy} onClick={onCancel}>Cancelar</button>}
+      <button className="btn" disabled={busy}>{busy ? 'Enviando…' : 'Enviar solicitud'}</button>
+    </div>
   </form>
 }

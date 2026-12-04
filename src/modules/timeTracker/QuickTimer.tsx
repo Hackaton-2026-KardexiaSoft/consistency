@@ -42,7 +42,7 @@ export default function QuickTimer() {
 
   return (
     <>
-      <div className="flex items-center gap-2 rounded-lg border border-solid border-[#C9D4EA] bg-info-soft py-1 pr-1 pl-3" title={active.description || 'Cronómetro en curso'}>
+      <div className="flex items-center gap-2 rounded-lg border border-solid border-info-line bg-info-soft py-1 pr-1 pl-3" title={active.description || 'Cronómetro en curso'}>
         <span aria-hidden="true" className={`size-[9px] shrink-0 rounded-full ${running ? 'bg-success motion-safe:animate-[qt-pulse_1.4s_ease-in-out_infinite]' : 'bg-muted/50'}`} />
         <span className="font-mono text-[0.95rem] font-semibold text-ink tabular-nums">{formatClock(elapsed)}</span>
         <button className="btn btn-sm size-10 p-0" onClick={() => (running ? timer.pause() : timer.resume())} aria-label={running ? 'Pausar' : 'Reanudar'}>

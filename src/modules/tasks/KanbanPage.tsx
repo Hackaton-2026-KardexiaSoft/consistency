@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertCircle, CalendarDays, CheckCircle2, Clock3 } from 'lucide-react'
+import { CalendarDays, Circle, CircleCheck, CircleDot, ListChecks, Plus, Search } from 'lucide-react'
 import { tasksService } from './tasksService'
 import { projectsService } from '../projects/projectsService'
 import { clientsService } from '../clients/clientsService'
 import { useUsers } from '../users/useUsers'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import { Task, TaskStatus, Project, Client } from '../../models'
-import { STATUS_LABEL, PRIORITY_LABEL, isOverdue } from './TasksPage'
+import { STATUS_LABEL, isOverdue } from './TasksPage'
 import { buildStatusPatch } from './statusHistory'
-import { taskCard, taskCardTitle, taskCardMeta, taskFeedback, taskDeadline, taskDeadlineTone } from './taskStyles'
+import { PriorityTag } from './PriorityTag'
+import { deadlineText, taskTone } from './taskTone'
+import { Avatar, Field, FilterBar, ToneCell } from '../../components/ui'
+
+const COLUMN_STYLE: Record<TaskStatus, { icon: typeof Circle; accent: string }> = {
+  PENDING: { icon: Circle, accent: 'text-muted' },
+  IN_PROGRESS: { icon: CircleDot, accent: 'text-action' },
+  COMPLETED: { icon: CircleCheck, accent: 'text-success' },
+}
 import { PageHeader } from '../../components/PageHeader'
 import { TaskViewLinks } from './TaskViewLinks'
 import { can } from '../../services/permissions'
@@ -91,58 +99,54 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
 
   return (
     <div className="min-w-0">
-      <PageHeader title="Tablero Kanban" description="Consulta el avance de las tareas por estado." actions={<TaskViewLinks base={base} />} />
+      <PageHeader
+        eyebrow="Trabajo"
+        title="Tablero Kanban"
+        description="Avance de las tareas por estado. Arrastra una tarjeta para cambiar su estado."
+        actions={<>
+          <TaskViewLinks base={base} />
+          {can(profile.role, 'tasks.create') && (
+            <Link className="btn no-underline" to={`${base}/tasks?new=1`}><Plus size={16} aria-hidden="true" /> Nueva tarea</Link>
+          )}
+        </>}
+      />
 
-      <div className="toolbar">
-        <input
-          aria-label="Buscar tareas"
-          placeholder="Buscar tarea…"
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-        />
-
+      <FilterBar label="Filtros del tablero" actions={<span className="text-sm text-muted"><span className="font-mono font-semibold text-ink">{visible.length}</span> tareas</span>}>
+        <Field label="Buscar" className="min-w-[14rem] grow sm:max-w-80">
+          <span className="relative block">
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+            <input type="search" className="field w-full pl-9" placeholder="Título de la tarea…" value={search} onChange={e => setSearch(e.target.value)} />
+          </span>
+        </Field>
         {!onlyMine && (
-          <select
-            aria-label="Filtrar por responsable"
-            value={assignee}
-            onChange={e => setAssignee(e.target.value)}
-          >
-            <option value="">Responsable: Todos</option>
-            {users.map(u => (
-              <option key={u.id} value={u.id}>{u.name}</option>
-            ))}
-          </select>
+          <Field label="Responsable">
+            <select className="field max-w-60" value={assignee} onChange={e => setAssignee(e.target.value)}>
+              <option value="">Todos</option>
+              {users.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          </Field>
         )}
-
-        {can(profile.role, 'tasks.create') && <Link className="btn ml-auto inline-flex items-center justify-center gap-2 no-underline" to={`${base}/tasks?new=1`}>
-          + Nueva tarea
-        </Link>}
-      </div>
+      </FilterBar>
 
       {error && (
-        <div className={taskFeedback} role="alert">
+        <div className="alert alert-error flex flex-wrap items-center justify-between gap-2" role="alert">
           {error}
-          <button
-            type="button"
-            onClick={() => setError('')}
-            className="ml-3"
-          >
-            Cerrar
-          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setError('')}>Cerrar</button>
         </div>
       )}
 
       {loading ? (
-        <p>Cargando tareas…</p>
+        <p role="status" className="text-muted">Cargando tareas…</p>
       ) : (
         <div className="grid items-start gap-4 md:grid-cols-3">
           {COLUMNS.map(column => {
             const columnTasks = visible.filter(t => t.status === column)
-
+            const { icon: ColumnIcon, accent } = COLUMN_STYLE[column]
             return (
-              <div
-                className="min-w-0 rounded-xl border border-solid border-border bg-brand-soft/60 p-3"
+              <section
                 key={column}
+                aria-label={`${STATUS_LABEL[column]}: ${columnTasks.length} tareas`}
+                className={`min-w-0 rounded-[10px] border border-solid bg-track p-2.5 ${draggedId ? 'border-dashed border-control' : 'border-border'}`}
                 onDragOver={e => e.preventDefault()}
                 onDrop={e => {
                   e.preventDefault()
@@ -150,92 +154,63 @@ export default function KanbanPage({ onlyMine = false }: { onlyMine?: boolean })
                   setDraggedId(null)
                 }}
               >
-                <h2 className="mt-0 mb-3 flex justify-between gap-2 text-sm">
-                  <span>{STATUS_LABEL[column]}</span>
-                  <span className="rounded-md bg-surface px-2 text-muted tabular-nums">{columnTasks.length}</span>
+                <h2 className="mx-1 mt-1 mb-3 flex items-center justify-between gap-2 font-sans text-[0.7rem] font-semibold tracking-[0.08em] text-muted uppercase">
+                  <span className="inline-flex items-center gap-1.5"><ColumnIcon size={14} strokeWidth={2.2} aria-hidden="true" className={accent} />{STATUS_LABEL[column]}</span>
+                  <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-xs text-ink">{columnTasks.length}</span>
                 </h2>
 
-                {columnTasks.map(task => {
-                  const overdue = isOverdue(task)
-                  const completed = task.status === 'COMPLETED'
-                  const canMove = !isOperator || task.assignedUserId === profile.id
-
-                  return (
-                    <div
-                      key={task.id}
-                      draggable={canMove && !busy}
-                      onDragStart={e => {
-                        e.dataTransfer.effectAllowed = 'move'
-                        setDraggedId(task.id)
-                      }}
-                      onDragEnd={() => setDraggedId(null)}
-                      className={`mb-3 rounded-xl border border-solid border-border bg-surface last:mb-0 ${draggedId === task.id ? 'opacity-50' : ''}`}
-                    >
-                      <Link
-                        className={`${taskCard} mb-0 border-0 shadow-none`}
-                        to={`${base}/tasks/${task.id}`}
+                <ul className="m-0 grid list-none gap-2 p-0">
+                  {columnTasks.map(task => {
+                    const overdue = isOverdue(task)
+                    const canMove = !isOperator || task.assignedUserId === profile.id
+                    const tone = taskTone(task)
+                    const subtasks = task.subtasks ?? []
+                    const doneSubtasks = subtasks.filter(st => st.done).length
+                    return (
+                      <li
+                        key={task.id}
+                        draggable={canMove && !busy}
+                        onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; setDraggedId(task.id) }}
+                        onDragEnd={() => setDraggedId(null)}
+                        className={`rounded-[10px] border border-solid border-border bg-surface hover:border-control hover:shadow-[0_2px_8px_rgba(20,28,46,0.08)] ${canMove ? 'cursor-grab active:cursor-grabbing' : ''} ${draggedId === task.id ? 'opacity-50' : ''}`}
                       >
-                        <div className={taskCardTitle}>
-                          <span>{task.title}</span>
-                          <span
-                            className={`priority-pill priority-${(task.priority ?? 'MEDIUM').toLowerCase()}`}
-                          >
-                            {PRIORITY_LABEL[task.priority ?? 'MEDIUM']}
+                        <Link className="grid gap-2.5 rounded-[10px] px-3.5 py-3 text-foreground no-underline" to={`${base}/tasks/${task.id}`}>
+                          <span className="flex items-start gap-2">
+                            <ToneCell tone={tone} size="sm" />
+                            <span className="min-w-0 flex-1 text-[0.9rem] leading-snug font-semibold">{task.title}</span>
                           </span>
-                        </div>
-
-                        <div className={taskCardMeta}>
-                          <span>
-                            {clientName(task.projectId)} · {projectOf(task.projectId)?.name ?? '—'}
-                          </span>
-                          <span>{userName(task.assignedUserId)}</span>
-                          <span className={overdue ? 'overdue' : ''}>
-                            <CalendarDays size={13} />
-                            Vence {task.dueDate || '—'}
-                          </span>
-                          {(task.subtasks ?? []).length > 0 && (
-                            <span>
-                              Subtareas {(task.subtasks ?? []).filter(s => s.done).length}/
-                              {(task.subtasks ?? []).length}
+                          <span className="text-xs text-muted">{clientName(task.projectId)} · {projectOf(task.projectId)?.name ?? '—'}</span>
+                          {subtasks.length > 0 && (
+                            <span className="grid gap-1">
+                              <span className="flex justify-between text-[0.7rem] text-muted"><span className="inline-flex items-center gap-1"><ListChecks size={12} aria-hidden="true" />Subtareas</span><span className="font-mono">{doneSubtasks}/{subtasks.length}</span></span>
+                              <span aria-hidden="true" className="h-1 overflow-hidden rounded-sm bg-subtle"><span className="block h-full bg-action" style={{ width: `${(doneSubtasks / subtasks.length) * 100}%` }} /></span>
                             </span>
                           )}
-                        </div>
-
-                        <div
-                          className={`${taskDeadline} ${taskDeadlineTone[completed ? 'completed' : overdue ? 'overdue' : 'safe']}`}
-                        >
-                          {completed ? (
-                            <CheckCircle2 size={14} />
-                          ) : overdue ? (
-                            <AlertCircle size={14} />
-                          ) : (
-                            <Clock3 size={14} />
-                          )}
-                          <span>
-                            {completed
-                              ? 'Completada'
-                              : overdue
-                                ? 'Vencida'
-                                : `Vence ${task.dueDate || 'sin fecha'}`}
+                          <span className="flex flex-wrap items-center justify-between gap-2 border-0 border-t border-solid border-subtle pt-2.5">
+                            <PriorityTag priority={task.priority} />
+                            <span className={`inline-flex items-center gap-1 font-mono text-[0.72rem] ${overdue ? 'font-semibold text-danger-ink' : 'text-muted'}`} title={deadlineText(task)}>
+                              <CalendarDays size={12} aria-hidden="true" />{task.dueDate || 'Sin fecha'}
+                            </span>
+                            <span title={users.find(u => u.id === task.assignedUserId)?.name ?? 'Sin asignar'}><Avatar name={userName(task.assignedUserId)} size={24} muted={!task.assignedUserId} /><span className="sr-only">Responsable: {userName(task.assignedUserId)}</span></span>
                           </span>
-                        </div>
-                      </Link>
-                      {canMove && <div className="px-3 pb-3">
-                        <select className="field w-full" aria-label={`Cambiar estado de ${task.title}`} value={task.status} disabled={busy}
-                          onChange={event => void moveTask(task.id, event.target.value as TaskStatus)}>
-                          {COLUMNS.map(status => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
-                        </select>
-                      </div>}
-                    </div>
-                  )
-                })}
+                        </Link>
+                        {canMove && (
+                          <div className="px-3.5 pb-3">
+                            <select className="field min-h-9 w-full text-[0.8rem]" aria-label={`Cambiar estado de ${task.title}`} value={task.status} disabled={busy}
+                              onChange={event => void moveTask(task.id, event.target.value as TaskStatus)}>
+                              {COLUMNS.map(status => <option key={status} value={status}>{STATUS_LABEL[status]}</option>)}
+                            </select>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
 
                 {columnTasks.length === 0 && (
-                  <p className="text-[0.85rem] text-muted m-0">
-                    Sin tareas
-                  </p>
+                  <p className="m-0 rounded-lg border border-dashed border-control px-3 py-6 text-center text-[0.82rem] text-muted">Sin tareas</p>
                 )}
-              </div>
+              </section>
             )
           })}
         </div>

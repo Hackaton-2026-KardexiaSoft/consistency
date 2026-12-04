@@ -19,6 +19,7 @@ import { can } from '../../services/permissions'
 import { Obligation, ObligationStatus, Client } from '../../models'
 import { MONTH_NAMES } from '../../services/period'
 import { StatusBadge, ToneCell } from '../../components/StatusBadge'
+import { SegmentedControl } from '../../components/ui'
 import { TONE_STYLE } from '../../components/statusTone'
 import { localDateKey, obligationTone, TONE_ORDER } from './obligationTone'
 import { ObligationMatrix } from './ObligationMatrix'
@@ -68,7 +69,7 @@ export default function ObligationsPage() {
 
   const [historyId, setHistoryId] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
-  const view = params.get('vista') === 'lista' || agenda || selectedObligation ? 'lista' : 'matriz'
+  const view: 'matriz' | 'lista' = params.get('vista') === 'lista' || agenda || selectedObligation ? 'lista' : 'matriz'
   const setView = (next: 'matriz' | 'lista') => {
     const p = new URLSearchParams(params)
     if (next === 'lista') p.set('vista', 'lista')
@@ -233,19 +234,12 @@ export default function ObligationsPage() {
           ? `Vencimientos de ${matrixLabel.toLowerCase()} · ${new Set(matrixItems.map(o => o.clientId)).size} clientes · ${matrixItems.length} obligaciones`
           : 'Control de obligaciones fiscales por cliente, responsable y fecha límite.'}
         actions={<>
-          <div role="group" aria-label="Formato de visualización" className="inline-flex gap-0.5 rounded-[9px] bg-[#ECEAE3] p-[3px]">
-            {([['matriz', 'Matriz', LayoutGrid], ['lista', 'Lista', List]] as const).map(([key, label, Icon]) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={view === key}
-                onClick={() => setView(key)}
-                className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-[7px] border-0 px-3.5 text-sm font-semibold ${view === key ? 'bg-white text-ink shadow-[0_1px_2px_rgba(20,28,46,.15)]' : 'bg-transparent text-muted hover:text-ink'}`}
-              >
-                <Icon size={15} strokeWidth={1.8} aria-hidden="true" />{label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            label="Formato de visualización"
+            value={view}
+            onChange={setView}
+            options={[{ value: 'matriz', label: 'Matriz', icon: LayoutGrid }, { value: 'lista', label: 'Lista', icon: List }]}
+          />
           {canManage && (
             <button type="button" className={`btn ${showForm ? 'btn-ghost' : ''}`} aria-expanded={showForm} onClick={() => setShowForm(v => !v)}>
               {showForm ? <X size={16} aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}

@@ -1,4 +1,5 @@
 import { PageHeader } from '../../components/PageHeader'
+import { SegmentedControl } from '../../components/ui'
 
 import React, { useEffect, useMemo, useState } from 'react'
 import { Calendar, dateFnsLocalizer, Views } from 'react-big-calendar'
@@ -46,7 +47,7 @@ const TONE_CHIP: Record<EventTone, string> = {
   progress: 'bg-info-soft text-info-ink',
   soon: 'bg-warning-soft text-warning-ink',
   late: 'bg-danger-soft text-danger-ink font-semibold',
-  project: 'bg-[#ECEAE3] text-ink',
+  project: 'bg-segment text-ink',
 }
 const TONE_DOT: Record<EventTone, string> = {
   done: 'bg-success', progress: 'bg-action', soon: 'bg-warning', late: 'bg-danger', project: 'bg-muted',
@@ -78,19 +79,7 @@ function CalendarToolbar({ label, onNavigate, onView, view }: ToolbarProps<Fisca
         <button type="button" className="btn btn-ghost size-10 p-0" aria-label="Anterior" onClick={() => onNavigate('PREV')}><ChevronLeft size={17} aria-hidden="true" /></button>
         <button type="button" className="btn btn-ghost" onClick={() => onNavigate('TODAY')}>Hoy</button>
         <button type="button" className="btn btn-ghost size-10 p-0" aria-label="Siguiente" onClick={() => onNavigate('NEXT')}><ChevronRight size={17} aria-hidden="true" /></button>
-        <div role="group" aria-label="Vista" className="ml-1 inline-flex gap-0.5 rounded-[9px] bg-[#ECEAE3] p-[3px]">
-          {views.map(([key, text]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={view === key}
-              onClick={() => onView(key)}
-              className={`min-h-9 cursor-pointer rounded-[7px] border-0 px-3.5 text-sm font-semibold ${view === key ? 'bg-white text-ink shadow-[0_1px_2px_rgba(20,28,46,.15)]' : 'bg-transparent text-muted hover:text-ink'}`}
-            >
-              {text}
-            </button>
-          ))}
-        </div>
+        <span className="ml-1"><SegmentedControl label="Vista" value={view} onChange={onView} options={views.map(([value, text]) => ({ value, label: text }))} /></span>
       </div>
     </div>
   )
@@ -547,7 +536,7 @@ export default function FiscalCalendarPage() {
                 <li key={w.label} className="flex items-center gap-2.5 text-[0.82rem]">
                   <span className="w-16 font-mono text-muted">{w.label}</span>
                   <span aria-hidden="true" className="h-2.5 flex-1 overflow-hidden rounded-sm bg-subtle">
-                    <span className={`block h-full ${w.count === maxLoad && w.count > 2 ? 'bg-brass' : 'bg-[#8FA6D3]'}`} style={{ width: `${(w.count / maxLoad) * 100}%` }} />
+                    <span className={`block h-full ${w.count === maxLoad && w.count > 2 ? 'bg-brass' : 'bg-info-mid'}`} style={{ width: `${(w.count / maxLoad) * 100}%` }} />
                   </span>
                   <span className="w-6 text-right font-mono font-semibold">{w.count}</span>
                 </li>

@@ -1,10 +1,7 @@
 import { notifyUser } from '../../services/notify'
 import React, { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import {
-  AlertCircle, CalendarDays, CheckCircle2,
-  ChevronRight, Clock3, Plus, Search, X
-} from 'lucide-react'
+import { CheckCircle2, ChevronRight, ListTodo, Plus, Search } from 'lucide-react'
 import { tasksService } from './tasksService'
 import { projectsService } from '../projects/projectsService'
 import { clientsService } from '../clients/clientsService'
@@ -14,23 +11,19 @@ import { can } from '../../services/permissions'
 import {
   Task, TaskStatus, TaskPriority, Project, Client
 } from '../../models'
-import { taskFeedback, taskDeadline, taskDeadlineTone } from './taskStyles'
+import { PriorityTag, TaskStatusBadge } from './PriorityTag'
+import { deadlineText, taskTone } from './taskTone'
+import { Avatar, EmptyState, Field, FilterBar, FormPanel, KpiCard, KpiGrid, ToneCell } from '../../components/ui'
 import { PageHeader } from '../../components/PageHeader'
 import { TaskViewLinks } from './TaskViewLinks'
 
-const taskPanel = 'mt-5 mb-7 rounded-[14px] border border-solid border-slate-200 bg-white p-[30px] shadow-[0_8px_28px_rgba(15,23,42,0.055)] max-[700px]:px-4 max-[700px]:py-5'
-const taskHeading = 'mb-[26px] flex items-center justify-between gap-4 border-0 border-b border-solid border-slate-200 pb-5 [&_h2]:mx-0 [&_h2]:mt-0 [&_h2]:mb-[5px] [&_h2]:text-[22px] [&_h2]:font-bold [&_h2]:tracking-[-0.4px] [&_h2]:text-[#172b4d] [&_p]:m-0 [&_p]:text-[13px] [&_p]:leading-[1.6] [&_p]:text-slate-500'
-const taskField = 'flex min-w-0 flex-col gap-[7px] [&>label]:mb-0.5 [&>label]:text-[13px] [&>label]:font-[650] [&>label]:text-slate-700'
-const taskControl = 'w-full min-w-0 rounded-[9px] border border-solid border-slate-300 bg-white px-3.5 py-3 text-[14px] text-slate-800 transition-[border-color,box-shadow] duration-[180ms] focus:border-slate-500 focus:ring-[3px] focus:ring-slate-500/15 aria-invalid:border-danger aria-invalid:focus:border-danger'
-const taskInput = `${taskControl} min-h-11`
-const taskColumns = 'xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)_1rem]'
-const priorityChoice = 'inline-flex min-h-[44px] min-w-[105px] flex-1 cursor-pointer items-center justify-center gap-[9px] rounded-[9px] border border-solid border-slate-200 bg-white px-3.5 py-2.5 text-[13px] font-semibold text-slate-700 transition-[background-color,border-color,transform] duration-[180ms] hover:-translate-y-px aria-pressed:border-2 max-[700px]:w-full'
 const priorityChoiceTone = {
-  LOW: 'aria-pressed:border-green-600 aria-pressed:bg-green-50',
-  MEDIUM: 'aria-pressed:border-amber-600 aria-pressed:bg-amber-50',
-  HIGH: 'aria-pressed:border-danger aria-pressed:bg-red-50',
+  LOW: 'aria-pressed:border-muted aria-pressed:bg-subtle',
+  MEDIUM: 'aria-pressed:border-warning aria-pressed:bg-warning-soft',
+  HIGH: 'aria-pressed:border-danger aria-pressed:bg-danger-soft',
 }
-const priorityDot = { LOW: 'bg-green-600', MEDIUM: 'bg-amber-600', HIGH: 'bg-danger' }
+const taskColumns = 'xl:grid-cols-[22px_minmax(0,2fr)_minmax(0,1fr)_minmax(0,0.7fr)_minmax(0,1fr)_minmax(0,0.9fr)_1rem]'
+const fieldError = 'text-xs font-medium text-danger-ink'
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   PENDING: 'Pendiente',
@@ -72,41 +65,6 @@ export function isOverdue(t: Task): boolean {
   return t.status !== 'COMPLETED' &&
     !!t.dueDate &&
     t.dueDate < localToday()
-}
-
-function getTrafficLight(t: Task): { label: string; level: keyof typeof taskDeadlineTone } {
-  if (t.status === 'COMPLETED') {
-    return { label: 'Completada', level: 'completed' }
-  }
-
-  if (!t.dueDate) {
-    return { label: 'Sin fecha', level: 'neutral' }
-  }
-
-  const today = localToday()
-  const parseUTC = (value: string) =>
-    Date.parse(`${value}T00:00:00Z`)
-
-  const days = Math.round(
-    (parseUTC(t.dueDate) - parseUTC(today)) / 86400000
-  )
-
-  if (days < 0) {
-    return { label: 'Vencida', level: 'overdue' }
-  }
-
-  if (days <= 3) {
-    return {
-      label: days === 0 ? 'Vence hoy' : `${days} días restantes`,
-      level: 'danger'
-    }
-  }
-
-  if (days <= 7) {
-    return { label: `${days} días restantes`, level: 'warning' }
-  }
-
-  return { label: `${days} días restantes`, level: 'safe' }
 }
 
 export default function TasksPage({
@@ -265,259 +223,172 @@ export default function TasksPage({
     .filter(t => statusFilter !== 'activas' || t.status !== 'COMPLETED')
     .filter(t => t.title.toLowerCase().includes(search.trim().toLowerCase()))
 
+  const scope = tasks.filter(t => !onlyMine || t.assignedUserId === profile.id)
+  const counts = {
+    active: scope.filter(t => t.status !== 'COMPLETED').length,
+    progress: scope.filter(t => t.status === 'IN_PROGRESS').length,
+    overdue: scope.filter(isOverdue).length,
+    done: scope.filter(t => t.status === 'COMPLETED').length,
+  }
+  const setStatusFilter = (value: string) => {
+    const next = new URLSearchParams(params)
+    if (value) next.set('estado', value)
+    else next.delete('estado')
+    setParams(next, { replace: true })
+  }
+
   return (
     <div className="min-w-0">
-      <PageHeader title="Tareas" description={onlyMine ? 'Tus tareas asignadas' : 'Consulta responsables, prioridades y fechas de entrega.'}
-        actions={<TaskViewLinks base={base} />} />
+      <PageHeader
+        eyebrow="Trabajo"
+        title={onlyMine ? 'Mis tareas' : 'Tareas'}
+        description={onlyMine ? 'Tus tareas asignadas, ordenadas por fecha límite.' : 'Responsables, prioridades y fechas de entrega del despacho.'}
+        actions={<>
+          <TaskViewLinks base={base} />
+          {canCreate && !showForm && (
+            <button type="button" className="btn" onClick={() => setShowForm(true)}>
+              <Plus size={16} aria-hidden="true" /> Nueva tarea
+            </button>
+          )}
+        </>}
+      />
 
-      <div className="toolbar">
-        <label className="relative min-w-0 grow sm:max-w-72">
-          <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
-          <input type="search" className="w-full pl-9" aria-label="Buscar tareas" placeholder="Buscar tarea…" value={search} onChange={e => setSearch(e.target.value)} />
-        </label>
+      <KpiGrid min={170}>
+        <KpiCard size="md" label="Activas" value={counts.active} detail="Pendientes y en progreso" />
+        <KpiCard size="md" label="En progreso" value={counts.progress} detail="Con trabajo iniciado" />
+        <KpiCard size="md" label="Vencidas" value={counts.overdue} urgent={counts.overdue > 0} detail="Fuera de la fecha límite" />
+        <KpiCard size="md" label="Completadas" value={counts.done} detail="Histórico" />
+      </KpiGrid>
 
-        <select aria-label="Filtrar por estado de la tarea" value={statusFilter} onChange={e => {
-          const next = new URLSearchParams(params)
-          if (e.target.value) next.set('estado', e.target.value)
-          else next.delete('estado')
-          setParams(next, { replace: true })
-        }}>
-          <option value="">Todos los estados</option>
-          <option value="activas">Tareas activas</option>
-          <option value="vencidas">Tareas vencidas</option>
-        </select>
-
-        {!onlyMine && (
-          <select
-            aria-label="Filtrar por responsable"
-            value={assignee}
-            onChange={e => setAssignee(e.target.value)}
-          >
-            <option value="">Responsable: Todos</option>
-            {users.map(u => (
-              <option key={u.id} value={u.id}>{u.name}</option>
-            ))}
-          </select>
-        )}
-
-        {canCreate && (
-          <button
-            type="button"
-            className="btn ml-auto inline-flex items-center justify-center gap-2"
-            disabled={saving}
-            onClick={() => showForm ? closeForm() : setShowForm(true)}
-          >
-            {showForm ? <X size={16} /> : <Plus size={16} />}
-            {showForm ? 'Cancelar' : 'Nueva tarea'}
-          </button>
-        )}
-      </div>
-
-      {feedback && (
-        <div className={taskFeedback} role="status">{feedback}</div>
-      )}
+      {feedback && <div className="alert alert-error" role="status">{feedback}</div>}
 
       {showForm && canCreate && (
-        <form className={taskPanel} onSubmit={handleSubmit} noValidate>
-          <div className={taskHeading}>
-            <div>
-              <h2>Nueva tarea</h2>
-              <p>Completa la información para registrar una tarea.</p>
+        <FormPanel
+          title="Nueva tarea"
+          description="Completa la información para registrar una tarea."
+          onClose={saving ? undefined : closeForm}
+          onSubmit={handleSubmit}
+          footer={<>
+            <span className="mr-auto text-xs text-muted">* Campos obligatorios</span>
+            <button type="button" className="btn btn-ghost" onClick={closeForm} disabled={saving}>Cancelar</button>
+            <button type="submit" className="btn" disabled={saving}>{saving ? 'Guardando…' : 'Crear tarea'}</button>
+          </>}
+        >
+          <Field label="Proyecto" required hint={errors.projectId && <span className={fieldError}>{errors.projectId}</span>}>
+            <select id="task-project" className="field w-full" value={form.projectId} aria-invalid={!!errors.projectId} onChange={e => updateForm('projectId', e.target.value)}>
+              <option value="">Seleccionar proyecto</option>
+              {projects.map(p => (
+                <option key={p.id} value={p.id}>{p.name} — {clients.find(c => c.id === p.clientId)?.name ?? ''}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Responsable" hint={errors.assignedUserId && <span className={fieldError}>{errors.assignedUserId}</span>}>
+            <select id="task-assignee" className="field w-full" value={form.assignedUserId} aria-invalid={!!errors.assignedUserId} onChange={e => updateForm('assignedUserId', e.target.value)}>
+              <option value="">Sin asignar</option>
+              {users.filter(u => u.active).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Título de la tarea" required className="col-span-full" hint={errors.title && <span className={fieldError}>{errors.title}</span>}>
+            <input id="task-title" className="field w-full" maxLength={120} placeholder="Ej. Preparar declaración mensual" value={form.title} aria-invalid={!!errors.title} onChange={e => updateForm('title', e.target.value)} />
+          </Field>
+          <div className="col-span-full grid gap-1.5">
+            <span id="task-priority-label" className="text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Prioridad</span>
+            <div role="group" aria-labelledby="task-priority-label" className="flex flex-wrap gap-2">
+              {(['LOW', 'MEDIUM', 'HIGH'] as TaskPriority[]).map(priority => (
+                <button
+                  key={priority}
+                  type="button"
+                  aria-pressed={form.priority === priority}
+                  className={`inline-flex min-h-11 min-w-[7rem] flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-solid border-border bg-surface px-3.5 text-sm font-semibold text-foreground hover:border-control aria-pressed:border-2 sm:flex-none ${priorityChoiceTone[priority]}`}
+                  onClick={() => updateForm('priority', priority)}
+                >
+                  <PriorityTag priority={priority} />
+                  {form.priority === priority && <CheckCircle2 size={15} aria-hidden="true" className="text-ink" />}
+                </button>
+              ))}
             </div>
-            <button
-              type="button"
-              className="inline-flex size-[34px] cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent p-1 text-slate-500 hover:bg-slate-100"
-              onClick={closeForm}
-              disabled={saving}
-              aria-label="Cerrar formulario"
-            >
-              <X size={20} />
-            </button>
+            <span className="text-xs text-muted">La prioridad indica la importancia de la tarea, no su vencimiento.</span>
           </div>
-
-          <div className="grid grid-cols-2 gap-x-6 gap-y-[23px] max-[700px]:grid-cols-1 max-[700px]:gap-[18px]">
-            <div className={taskField}>
-              <label htmlFor="task-project">Proyecto *</label>
-              <select
-                id="task-project"
-                className={taskInput}
-                value={form.projectId}
-                aria-invalid={!!errors.projectId}
-                onChange={e => updateForm('projectId', e.target.value)}
-              >
-                <option value="">Seleccionar proyecto</option>
-                {projects.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} — {clients.find(c => c.id === p.clientId)?.name ?? ''}
-                  </option>
-                ))}
-              </select>
-              {errors.projectId && <small className="text-[12px] text-red-700">{errors.projectId}</small>}
-            </div>
-
-            <div className={taskField}>
-              <label htmlFor="task-assignee">Responsable</label>
-              <select
-                id="task-assignee"
-                className={taskInput}
-                value={form.assignedUserId}
-                aria-invalid={!!errors.assignedUserId}
-                onChange={e => updateForm('assignedUserId', e.target.value)}
-              >
-                <option value="">Sin asignar</option>
-                {users.filter(u => u.active).map(u => (
-                  <option key={u.id} value={u.id}>{u.name}</option>
-                ))}
-              </select>
-              {errors.assignedUserId && <small className="text-[12px] text-red-700">{errors.assignedUserId}</small>}
-            </div>
-
-            <div className={`${taskField} col-span-full`}>
-              <label htmlFor="task-title">Título de la tarea *</label>
-              <input
-                id="task-title"
-                className={taskInput}
-                maxLength={120}
-                placeholder="Ej. Preparar declaración mensual"
-                value={form.title}
-                aria-invalid={!!errors.title}
-                onChange={e => updateForm('title', e.target.value)}
-              />
-              {errors.title && <small className="text-[12px] text-red-700">{errors.title}</small>}
-            </div>
-
-            <div className={`${taskField} col-span-full`}>
-              <label>Prioridad de la tarea</label>
-              <div className="flex flex-wrap gap-3 max-[700px]:flex-col">
-                {(['LOW', 'MEDIUM', 'HIGH'] as TaskPriority[]).map(priority => (
-                  <button
-                    key={priority}
-                    type="button"
-                    aria-pressed={form.priority === priority}
-                    className={`${priorityChoice} ${priorityChoiceTone[priority]}`}
-                    onClick={() => updateForm('priority', priority)}
-                  >
-                    <span className={`size-[9px] rounded-full ${priorityDot[priority]}`} />
-                    {PRIORITY_LABEL[priority]}
-                    {form.priority === priority && <CheckCircle2 size={15} />}
-                  </button>
-                ))}
-              </div>
-              <small className="text-[12px] text-slate-500">
-                La prioridad indica la importancia de la tarea, no su vencimiento.
-              </small>
-            </div>
-
-            <div className={taskField}>
-              <label htmlFor="task-due">Fecha límite *</label>
-              <input
-                id="task-due"
-                className={taskInput}
-                type="date"
-                min={localToday()}
-                value={form.dueDate}
-                aria-invalid={!!errors.dueDate}
-                onChange={e => updateForm('dueDate', e.target.value)}
-              />
-              {errors.dueDate && <small className="text-[12px] text-red-700">{errors.dueDate}</small>}
-            </div>
-
-            <div className={taskField}>
-              <label htmlFor="task-hours">Horas estimadas</label>
-              <input
-                id="task-hours"
-                className={taskInput}
-                type="number"
-                min="0"
-                step="0.5"
-                placeholder="Ej. 4"
-                value={form.estimatedHours}
-                aria-invalid={!!errors.estimatedHours}
-                onChange={e => updateForm('estimatedHours', e.target.value)}
-              />
-              {errors.estimatedHours && <small className="text-[12px] text-red-700">{errors.estimatedHours}</small>}
-            </div>
-
-            <div className={`${taskField} col-span-full`}>
-              <label htmlFor="task-description">Descripción</label>
-              <textarea
-                id="task-description"
-                className={`${taskControl} min-h-[115px] resize-y leading-[1.6]`}
-                rows={4}
-                placeholder="Describe las actividades que deben realizarse..."
-                value={form.description}
-                onChange={e => updateForm('description', e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="mt-[30px] flex items-center justify-between gap-4 border-0 border-t border-solid border-slate-200 pt-[22px] max-[700px]:flex-col max-[700px]:items-stretch">
-            <span className="text-[12px] text-slate-500">* Campos obligatorios</span>
-            <div className="flex gap-3 max-[700px]:w-full max-[700px]:justify-end [&>button]:min-h-[43px] [&>button]:rounded-[9px] [&>button]:px-[22px] [&>button]:py-[11px] [&>button]:font-semibold max-[700px]:[&>button]:flex-1">
-              <button
-                type="button"
-                className="cursor-pointer border border-solid border-slate-300 bg-white text-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
-                onClick={closeForm}
-                disabled={saving}
-              >
-                Cancelar
-              </button>
-              <button type="submit" className="btn" disabled={saving}>
-                {saving ? 'Guardando…' : 'Crear tarea'}
-              </button>
-            </div>
-          </div>
-        </form>
+          <Field label="Fecha límite" required hint={errors.dueDate && <span className={fieldError}>{errors.dueDate}</span>}>
+            <input id="task-due" className="field w-full font-mono" type="date" min={localToday()} value={form.dueDate} aria-invalid={!!errors.dueDate} onChange={e => updateForm('dueDate', e.target.value)} />
+          </Field>
+          <Field label="Horas estimadas" hint={errors.estimatedHours && <span className={fieldError}>{errors.estimatedHours}</span>}>
+            <input id="task-hours" className="field w-full font-mono" type="number" min="0" step="0.5" placeholder="Ej. 4" value={form.estimatedHours} aria-invalid={!!errors.estimatedHours} onChange={e => updateForm('estimatedHours', e.target.value)} />
+          </Field>
+          <Field label="Descripción" className="col-span-full">
+            <textarea id="task-description" className="field min-h-[110px] w-full resize-y leading-relaxed" rows={4} placeholder="Describe las actividades que deben realizarse…" value={form.description} onChange={e => updateForm('description', e.target.value)} />
+          </Field>
+        </FormPanel>
       )}
 
+      <FilterBar label="Filtros de tareas" actions={<span className="text-sm text-muted" role="status"><span className="font-mono font-semibold text-ink">{visible.length}</span> {visible.length === 1 ? 'tarea' : 'tareas'}</span>}>
+        <Field label="Buscar" className="min-w-[14rem] grow sm:max-w-80">
+          <span className="relative block">
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+            <input type="search" className="field w-full pl-9" placeholder="Título de la tarea…" value={search} onChange={e => setSearch(e.target.value)} />
+          </span>
+        </Field>
+        <Field label="Estado">
+          <select className="field" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+            <option value="">Todos los estados</option>
+            <option value="activas">Tareas activas</option>
+            <option value="vencidas">Tareas vencidas</option>
+          </select>
+        </Field>
+        {!onlyMine && (
+          <Field label="Responsable">
+            <select className="field max-w-60" value={assignee} onChange={e => setAssignee(e.target.value)}>
+              <option value="">Todos</option>
+              {users.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          </Field>
+        )}
+      </FilterBar>
 
       {loading ? (
         <p role="status" className="text-muted">Cargando tareas…</p>
+      ) : visible.length === 0 ? (
+        <EmptyState
+          icon={ListTodo}
+          title="No hay tareas que coincidan con los filtros"
+          action={canCreate && !showForm ? <button type="button" className="btn" onClick={() => setShowForm(true)}><Plus size={16} aria-hidden="true" /> Nueva tarea</button> : undefined}
+        >
+          Cambia la búsqueda o el estado para ver más tareas.
+        </EmptyState>
       ) : (
-        <section className="rounded-xl border border-solid border-border bg-surface" aria-labelledby="task-results">
-          <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
-            <h2 id="task-results" className="m-0">Listado de tareas</h2>
-            <span className="text-sm text-muted tabular-nums" role="status">{visible.length} {visible.length === 1 ? 'tarea' : 'tareas'}</span>
+        <section className="overflow-hidden rounded-[10px] border border-solid border-border bg-surface" aria-label="Listado de tareas">
+          <div aria-hidden="true" className={`hidden ${taskColumns} gap-4 border-0 border-b border-solid border-border bg-subtle px-5 py-2.5 text-[0.68rem] font-semibold tracking-[0.07em] text-muted uppercase xl:grid`}>
+            <span /><span>Tarea y proyecto</span><span>Responsable</span><span>Prioridad</span><span>Fecha límite</span><span>Estado</span><span />
           </div>
-          {visible.length > 0 && <div aria-hidden="true" className={`hidden ${taskColumns} gap-4 border-0 border-t border-solid border-border bg-brand-soft/50 px-5 py-2 text-xs font-semibold text-muted xl:grid`}>
-            <span>Tarea y proyecto</span><span>Responsable</span><span>Prioridad y estado</span><span>Fecha límite</span>
-          </div>}
           <ul className="m-0 list-none p-0">
             {visible.map(t => {
-              const traffic = getTrafficLight(t)
-
+              const tone = taskTone(t)
               return (
-                <li key={t.id} className="border-0 border-t border-solid border-border">
-                  <Link to={`${base}/tasks/${t.id}`} className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] ${taskColumns} items-center gap-x-4 gap-y-2 px-4 py-3 text-foreground no-underline hover:bg-accent-soft/50 focus-visible:-outline-offset-2 sm:px-5`}>
+                <li key={t.id} className="border-0 border-b border-solid border-subtle last:border-b-0">
+                  <Link to={`${base}/tasks/${t.id}`} className={`grid min-w-0 grid-cols-[22px_minmax(0,1fr)_auto] ${taskColumns} items-center gap-x-4 gap-y-2 px-4 py-3 text-foreground no-underline hover:bg-canvas focus-visible:-outline-offset-2 sm:px-5`}>
+                    <ToneCell tone={tone} size="sm" />
                     <div className="min-w-0 break-words">
                       <strong className="block text-sm">{t.title}</strong>
                       <span className="block text-xs text-muted">{clientNameOfProject(t.projectId)} · {projectOf(t.projectId)?.name ?? '—'}</span>
                     </div>
-                    <span className="col-start-1 min-w-0 break-words text-sm text-muted xl:col-start-auto">
-                      <span className="sr-only">Responsable: </span>{userName(t.assignedUserId)}
+                    <span className="col-start-2 inline-flex min-w-0 items-center gap-2 text-sm text-muted xl:col-start-auto">
+                      <Avatar name={userName(t.assignedUserId)} size={24} muted={!t.assignedUserId} />
+                      <span className="truncate"><span className="sr-only">Responsable: </span>{userName(t.assignedUserId)}</span>
                     </span>
-                    <div className="col-start-1 flex flex-wrap items-center gap-1.5 xl:col-start-auto">
-                      <span className={`priority-pill priority-${(t.priority ?? 'MEDIUM').toLowerCase()}`}><span className="sr-only">Prioridad </span>{PRIORITY_LABEL[t.priority ?? 'MEDIUM']}</span>
-                      <span className="text-xs text-muted">{STATUS_LABEL[t.status]}</span>
-                    </div>
-                    <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 xl:col-start-auto">
-                      {t.dueDate && <time dateTime={t.dueDate} className="inline-flex items-center gap-1 text-xs text-muted tabular-nums"><CalendarDays size={13} aria-hidden="true" />{t.dueDate}</time>}
-                      {traffic.level !== 'completed' && <span className={`${taskDeadline} ${taskDeadlineTone[traffic.level]} mt-0`}>
-                        {traffic.level === 'overdue' || traffic.level === 'danger' ? <AlertCircle size={14} aria-hidden="true" /> : <Clock3 size={14} aria-hidden="true" />}
-                        {traffic.label}
-                      </span>}
-                    </div>
-                    <ChevronRight size={16} className="col-start-2 row-start-1 text-muted xl:col-start-5" aria-hidden="true" />
+                    <span className="col-start-2 xl:col-start-auto"><PriorityTag priority={t.priority} /></span>
+                    <span className="col-start-2 grid gap-0.5 xl:col-start-auto">
+                      {t.dueDate ? <time dateTime={t.dueDate} className="font-mono text-[0.82rem]">{t.dueDate}</time> : <span className="text-xs text-muted">Sin fecha</span>}
+                      {t.dueDate && t.status !== 'COMPLETED' && <span className={`text-xs ${tone === 'late' ? 'font-semibold text-danger-ink' : tone === 'soon' ? 'text-warning-ink' : 'text-muted'}`}>{deadlineText(t)}</span>}
+                    </span>
+                    <span className="col-start-2 xl:col-start-auto"><TaskStatusBadge status={t.status} overdue={tone === 'late'} /></span>
+                    <ChevronRight size={16} className="col-start-3 row-start-1 text-muted xl:col-start-7" aria-hidden="true" />
                   </Link>
                 </li>
               )
             })}
-
           </ul>
-          {visible.length === 0 && <p className="m-0 border-0 border-t border-solid border-border px-5 py-8 text-sm text-muted">No hay tareas que coincidan con los filtros.</p>}
         </section>
       )}
-
     </div>
   )
 }
