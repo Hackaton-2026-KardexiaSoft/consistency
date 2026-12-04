@@ -70,6 +70,8 @@ IDLE_MIN_SECONDS = 60  # umbral mínimo (y de respaldo) de inactividad: 1 min si
 # Escritorio Remoto: el cliente clásico (mstsc) y el de la app nueva de Windows (msrdc). En minúsculas.
 SERVER_APPS = {"mstsc.exe", "msrdc.exe"}
 BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe"}
+# Sesión bloqueada o sin usuario al frente: se cuenta como inactividad, no como ventana. En minúsculas.
+PROCESOS_SIN_USUARIO = {"lockapp.exe", "logonui.exe", "system idle process"}
 
 CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "TimeTrackerAgent"
 CONFIG_FILE = CONFIG_DIR / "config.json"
@@ -331,13 +333,26 @@ def segundos_inactivo() -> float:
     return segundos_desde(ctypes.windll.kernel32.GetTickCount(), info.dwTime)
 
 
-def ventana_activa() -> tuple[str, str]:
+def es_sesion_sin_usuario(hwnd: int, pid: int, app: str) -> bool:
+    """True si no hay ventana al frente, el pid es 0 o el proceso es la pantalla de bloqueo."""
+    return not hwnd or not pid or app.lower() in PROCESOS_SIN_USUARIO
+
+
+def ventana_activa() -> tuple[str, str] | None:
+    """(app, título) de la ventana en primer plano, o None si la sesión está bloqueada o no hay ventana."""
     hwnd = win32gui.GetForegroundWindow()
-    _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    if not hwnd:
+        return None
+    try:
+        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    except Exception:  # noqa: BLE001 - la ventana se cerró entre las dos llamadas
+        return "desconocido", ""
     try:
         app = psutil.Process(pid).name()
     except (psutil.Error, ValueError):
         app = "desconocido"
+    if es_sesion_sin_usuario(hwnd, pid, app):
+        return None
     return app, win32gui.GetWindowText(hwnd)
 
 
@@ -436,7 +451,9 @@ class Agent:
             return
 
         idle_s = segundos_inactivo()
-        if idle_s >= umbral_inactividad(self.params):
+        inactivo = idle_s >= umbral_inactividad(self.params)
+        ventana = None if inactivo else ventana_activa()
+        if ventana is None:  # sin teclado ni ratón, o sesión bloqueada / sin ventana al frente
             start = now - int(idle_s * 1000)
             if not self.segment or self.segment["kind"] != "IDLE":
                 self.close_segment(start)
@@ -444,7 +461,7 @@ class Agent:
             self.current = {**self.current, "idle": True}
             return
 
-        app, title = ventana_activa()
+        app, title = ventana
         url = url_actual if app.lower() in BROWSERS else ""
         kind = "SERVER" if app.lower() in SERVER_APPS else "WINDOW"
         excluded = self.excluded(app, url)
