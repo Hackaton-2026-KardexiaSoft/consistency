@@ -198,7 +198,7 @@ describe('importClients', () => {
     })
     // Sin documento: completo, como feeDoc() de data.ts, y con lo que el cliente ya traía.
     expect(store.fees.get('prov-PTR210405JK2')).toEqual({ id: 'prov-PTR210405JK2', monthlyFee: 6200, feePackage: '', extraHourlyRate: 0, annualAdjustment: '', ...stamp })
-    expect(store.fees.get('seed-cli-2')).toEqual({ id: 'seed-cli-2', monthlyFee: 18000, feePackage: 'Básico', extraHourlyRate: 0, annualAdjustment: '', ...stamp })
+    expect(store.fees.get('seed-cli-2')).toEqual({ id: 'seed-cli-2', monthlyFee: 18000, feePackage: 'Básico', extraHourlyRate: 0, annualAdjustment: '', ...stamp, history: [{ until: '2026-12', monthlyFee: 1, extraHourlyRate: 0, changedAt: stamp.updatedAt, changedBy: 'adm' }] })
     expect(store.fees.get('prov-CDE110530UV6')?.monthlyFee).toBe(0)
     // clients no cambia de honorarios: cfdiPerMonth se queda ahí y lo viejo lo quita migrateClientFees.
     expect([...store.clients.values()].filter((c) => c.monthlyFee !== undefined).map((c) => [c.id, c.monthlyFee])).toEqual([['seed-cli-2', 1]])
