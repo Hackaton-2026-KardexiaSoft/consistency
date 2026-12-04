@@ -623,7 +623,11 @@ class Session:
             raise ErrorFirestore(r.status_code, r.text[:300])
         return {k: from_value(v) for k, v in r.json().get("fields", {}).items()}
 
-    def commit(self, docs: list[tuple[str, dict]], merge_fields: bool = False) -> None:
+    def commit(
+        self, docs: list[tuple[str, dict]], merge_fields: bool = False, hora_servidor: tuple[str, ...] = ()
+    ) -> None:
+        """Escribe los documentos en un solo commit. Los campos de hora_servidor los llena Firestore con la
+        hora de su reloj al recibir la escritura (REQUEST_TIME), no el reloj de Windows."""
         base = firestore_base(self.cfg["projectId"])
         name_root = base.split("/v1/", 1)[1]
         writes = []
@@ -631,6 +635,8 @@ class Session:
             w = {"update": {"name": f"{name_root}/{path}", "fields": {k: to_value(v) for k, v in data.items()}}}
             if merge_fields:
                 w["updateMask"] = {"fieldPaths": list(data.keys())}
+            if hora_servidor:
+                w["updateTransforms"] = [{"fieldPath": f, "setToServerValue": "REQUEST_TIME"} for f in hora_servidor]
             writes.append(w)
         r = requests.post(f"{base}:commit", json={"writes": writes}, headers=self.headers(), timeout=20)
         if r.status_code == 401:
@@ -1308,6 +1314,10 @@ class Agent:
         # que no corresponde a ninguna pestaña reportada es casi siempre de incógnito (sin permiso para
         # la extensión) u otro perfil: se registra solo la aplicación.
         self.con_extension: set[str] = set()
+        # El latido pide a Firestore su hora en serverSync; si las reglas aún no lo aceptan (solo los 13 campos),
+        # se manda sin él hasta que el agente se reinicie.
+        self.latido_con_hora_servidor = True
+        self.latido_fallando = False  # en agente.log va el primer fallo de cada racha, no uno cada 15 s
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -1832,7 +1842,7 @@ class Agent:
             # se sigue mostrando mientras el usuario está inactivo.
             cur = {"app": "", "title": "", "url": "", "idle": cur["idle"]}
         try:
-            self.s.commit(
+            self._publicar_latido(
                 [
                     (
                         # Un documento por usuario y equipo: las reglas solo dejan escribir el propio y un cambio de cuenta no pisa el del anterior.
@@ -1861,8 +1871,42 @@ class Agent:
             self.aviso_sesion()
         except UsuarioInactivo as e:
             self.desactivar(f"la cuenta está deshabilitada ({e})")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001 - sin latido se sigue capturando
+            if not self.latido_fallando:
+                texto = f"No se pudo publicar el latido (estado en vivo del equipo): {str(e)[:200]}"
+                if isinstance(e, ErrorFirestore) and e.status == 403:
+                    texto += (
+                        ". Las reglas piden que lastSync esté a menos de 10 min de la hora del servidor: "
+                        "revisa la fecha y la hora de Windows."
+                    )
+                print(texto)
+            self.latido_fallando = True
+        else:
+            if self.latido_fallando:
+                print("El latido (estado en vivo del equipo) se volvió a publicar.")
+            self.latido_fallando = False
+
+    def _publicar_latido(self, latido: list[tuple[str, dict]]) -> None:
+        """Escribe devices y pide a Firestore que ponga su hora en serverSync (REQUEST_TIME).
+
+        Las reglas de hoy aceptan exactamente los 13 campos: si rechazan el latido con serverSync (403) y sin
+        él sale, se sigue sin serverSync hasta que el agente se reinicie. Si sin él tampoco sale, el problema
+        es otro (p. ej. el reloj de Windows) y en el siguiente latido se vuelve a pedir.
+        """
+        if not self.latido_con_hora_servidor:
+            self.s.commit(latido)
+            return
+        try:
+            self.s.commit(latido, hora_servidor=("serverSync",))
+        except ErrorFirestore as e:
+            if e.status != 403:
+                raise
+            self.s.commit(latido)
+            self.latido_con_hora_servidor = False
+            print(
+                "Las reglas de Firestore todavía no aceptan serverSync en devices: el latido se publica sin la "
+                "hora del servidor hasta que se reinicie el agente."
+            )
 
     def sincronizar(self) -> None:
         """Hilo aparte: cola, heartbeat y parámetros. Una red lenta (timeouts de 15-20 s) no frena el muestreo.

@@ -271,6 +271,16 @@ sin partir caracteres, así un título largo nunca hace que Firestore rechace el
 título y la URL van únicamente en los eventos), `idle` (bool), `consentAt` (ms o null) y
 `queued` (eventos en cola).
 
+Además de esos 13 campos va `serverSync` (timestamp), que no sale del reloj de Windows: el
+agente pide a Firestore que ponga la hora de su reloj al recibir la escritura
+(`updateTransforms` con `setToServerValue: REQUEST_TIME`). Mientras las reglas acepten solo los
+13 campos, Firestore rechaza ese latido (403): el agente lo reintenta enseguida sin
+`serverSync`, lo anota una vez en `agente.log` y sigue sin él hasta que se reinicie. Si sin
+`serverSync` tampoco sale, el problema es otro y se sigue pidiendo. Un latido que falla (sin
+red, reglas, fecha u hora de Windows con más de 10 min de diferencia con el servidor) no
+detiene la captura: en `agente.log` quedan el primer fallo de la racha y cuando se vuelve a
+publicar.
+
 Las reglas (`firestore.rules`) solo aceptan estos documentos del propio usuario activo.
 
 Un documento por usuario y equipo. Los documentos anteriores con id `{deviceId}` quedan sin actualizar; la administradora los puede borrar.

@@ -55,6 +55,7 @@ class SesionFalsa:
         self.uid = uid
         self.necesita_login = False
         self.enviados: list[tuple[str, dict]] = []
+        self.hora_servidor: list[tuple[str, ...]] = []  # los campos con la hora del servidor de cada commit
         self.docs: dict[str, dict | None] = {"users/u1": {"active": True, "name": "Ana"}, "trackerSettings/params": None}
 
     def retomar(self):
@@ -63,8 +64,9 @@ class SesionFalsa:
     def get_doc(self, path):
         return self.docs.get(path)
 
-    def commit(self, docs, merge_fields=False):
+    def commit(self, docs, merge_fields=False, hora_servidor=()):
         self.enviados.extend(docs)
+        self.hora_servidor.append(hora_servidor)
 
 
 class Resp:
@@ -93,6 +95,7 @@ class FirebaseFalso:
         self.escrituras: list[dict] = []
         self.status_commit = 200
         self.rechaza: set[str] = set()  # ids de eventos que las reglas rechazan (C3)
+        self.rechaza_hora_servidor = False  # reglas de hoy: devices con los 13 campos, sin serverSync
         self.commits = 0
         self.token_de: dict[str, str] = {}  # id del evento → sesión con la que se escribió
 
@@ -112,6 +115,10 @@ class FirebaseFalso:
                 return Resp(self.status_commit, {"error": {"message": "PERMISSION_DENIED"}})
             ids = [w["update"]["name"].rsplit("/", 1)[1] for w in json["writes"]]
             if self.rechaza.intersection(ids):  # Firestore rechaza el lote completo
+                return Resp(403, {"error": {"message": "PERMISSION_DENIED"}})
+            if self.rechaza_hora_servidor and any(
+                "/devices/" in w["update"]["name"] and "updateTransforms" in w for w in json["writes"]
+            ):
                 return Resp(403, {"error": {"message": "PERMISSION_DENIED"}})
             self.escrituras.extend(json["writes"])
             self.token_de.update({i: headers["Authorization"] for i in ids})
@@ -944,6 +951,47 @@ def test_heartbeat_con_los_campos_de_devices(agente, monkeypatch):
     assert d["currentTitle"] == d["currentUrl"] == ""  # PRIV-07: el monitor solo ve la aplicación
     assert d["idle"] is False and d["userName"] == "Ana" and d["consentAt"] == T0
     assert isinstance(d["lastSync"], int) and isinstance(d["queued"], int)
+
+
+def test_heartbeat_pide_la_hora_del_servidor_en_serversync(con_firebase):
+    fb, _s, a = con_firebase
+    a.heartbeat()
+    [w] = fb.escrituras
+    assert w["update"]["name"].endswith(f"/devices/u1_{DEVICE}") and "updateMask" not in w
+    assert set(w["update"]["fields"]) == CAMPOS_DEVICE  # los mismos 13 campos: serverSync lo pone Firestore
+    assert w["updateTransforms"] == [{"fieldPath": "serverSync", "setToServerValue": "REQUEST_TIME"}]
+
+
+def test_heartbeat_sin_serversync_mientras_las_reglas_no_lo_acepten(con_firebase, capsys):
+    fb, _s, a = con_firebase
+    fb.rechaza_hora_servidor = True  # reglas de hoy: exactamente los 13 campos
+    for _ in range(3):
+        a.heartbeat()
+    latidos = [w for w in fb.escrituras if "/devices/" in w["update"]["name"]]
+    assert len(latidos) == 3 and all("updateTransforms" not in w for w in latidos)
+    assert fb.commits == 4  # solo el primer latido se reintentó, enseguida y sin serverSync
+    salida = capsys.readouterr().out
+    assert salida.count("todavía no aceptan serverSync") == 1 and "No se pudo publicar" not in salida
+
+
+def test_heartbeat_deja_en_el_log_un_fallo_por_racha(agente, capsys):
+    commit = agente.s.commit
+
+    def rechazado(docs, merge_fields=False, hora_servidor=()):
+        raise af.ErrorFirestore(403, '{"error": {"message": "PERMISSION_DENIED"}}')
+
+    agente.s.commit = rechazado  # p. ej. el reloj de Windows está desfasado más de 10 min
+    agente.heartbeat()
+    agente.heartbeat()
+    salida = capsys.readouterr().out
+    assert salida.count("No se pudo publicar el latido") == 1 and "Firestore respondió 403" in salida
+    assert "revisa la fecha y la hora de Windows" in salida
+    assert "serverSync" not in salida  # sin serverSync tampoco salió: no era por él
+    agente.s.commit = commit
+    agente.heartbeat()
+    agente.heartbeat()
+    assert capsys.readouterr().out.count("se volvió a publicar") == 1
+    assert agente.s.hora_servidor == [("serverSync",), ("serverSync",)]  # se sigue pidiendo la hora del servidor
 
 
 def test_heartbeat_recorta_el_nombre_a_lo_que_aceptan_las_reglas(agente, monkeypatch):
