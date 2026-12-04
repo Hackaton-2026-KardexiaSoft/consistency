@@ -835,8 +835,14 @@ service cloud.firestore {
 
     match /weekApprovals/{approvalId} {
       allow read: if reviewer() || isMine(resource.data);
-      allow create: if reviewer() && request.resource.data.approvedBy == request.auth.uid;
-      allow delete: if reviewer();
+      allow create: if isDateKey(request.resource.data.weekKey)
+        && approvalId == request.resource.data.userId + '_' + request.resource.data.weekKey
+        && dayOf(request.resource.data.weekKey).dayOfWeek() == 1
+        && dayOf(request.resource.data.weekKey) <= request.time
+        && canReview(request.resource.data.userId)
+        && request.resource.data.status == 'APPROVED'
+        && request.resource.data.approvedBy == request.auth.uid;
+      allow delete: if canReview(resource.data.userId);
       allow update: if false;
     }
 
