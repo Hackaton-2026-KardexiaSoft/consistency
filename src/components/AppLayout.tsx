@@ -32,7 +32,8 @@ const trackerNav = (base: string, role: 'OPERATOR' | 'SUPERVISOR' | 'ADMIN'): Na
   if (role === 'ADMIN') {
     items.push(
       { label: 'Margen por cliente', to: `${base}/margin`, section: s },
-      { label: 'Configuración del tracker', to: `${base}/tracker-settings`, section: s }
+      { label: 'Configuración del tracker', to: `${base}/tracker-settings`, section: s },
+      { label: 'Sincronizar con el proveedor', to: `${base}/provider-sync`, section: s }
     )
   }
   return items
