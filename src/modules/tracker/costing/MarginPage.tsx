@@ -59,6 +59,8 @@ export default function MarginPage() {
   const noFee = rows.filter((r) => r.fee === null && r.minutes > 0)
   const missingCost = rows.reduce((s, r) => s + r.missingCostMinutes, 0)
   const extras = approved.filter((b) => b.isExtra)
+  // Planeado vs real: órdenes asignadas o con horas, de mayor a menor desviación.
+  const planned = progress.filter((p) => p.realHours > 0 || p.order.status !== 'GENERATED').sort((a, b) => (b.deviationPct ?? -999) - (a.deviationPct ?? -999))
 
   const exportCsv = () =>
     download(
@@ -323,19 +325,25 @@ export default function MarginPage() {
             </tr>
           </thead>
           <tbody>
-            {progress
-              .filter((p) => p.realHours > 0 || p.order.status !== 'GENERATED')
-              .sort((a, b) => (b.deviationPct ?? -999) - (a.deviationPct ?? -999))
-              .map(({ order, realHours, deviationPct }) => (
-                <tr key={order.id}>
-                  <td>{order.name}</td>
-                  <td>{byId.get(order.clientId)?.name}</td>
-                  <td>{users.find((u) => u.id === order.assignedUserId)?.name ?? '—'}</td>
-                  <td className="num">{order.standardHours} h</td>
-                  <td className="num">{realHours} h</td>
-                  <td className={`num ${deviationPct !== null && deviationPct > 0 ? 'tt-neg' : ''}`}>{deviationPct === null ? '—' : `${deviationPct > 0 ? '+' : ''}${deviationPct}%`}</td>
-                </tr>
-              ))}
+            {planned.map(({ order, realHours, deviationPct }) => (
+              <tr key={order.id}>
+                <td>{order.name}</td>
+                <td>{byId.get(order.clientId)?.name}</td>
+                <td>{users.find((u) => u.id === order.assignedUserId)?.name ?? '—'}</td>
+                <td className="num">{order.standardHours} h</td>
+                <td className="num">{realHours} h</td>
+                <td className={`num ${deviationPct !== null && deviationPct > 0 ? 'tt-neg' : ''}`}>{deviationPct === null ? '—' : `${deviationPct > 0 ? '+' : ''}${deviationPct}%`}</td>
+              </tr>
+            ))}
+            {!planned.length && (
+              <tr>
+                <td colSpan={6} className="muted">
+                  {monthOrders.length
+                    ? `Ninguna orden de ${fmtMonth(month)} está asignada ni tiene horas confirmadas o aprobadas.`
+                    : `No hay órdenes en ${fmtMonth(month)}. Se generan en Planeación con «Generar órdenes».`}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       )}
