@@ -3,7 +3,9 @@ import { useState } from "react";
 import { getAuth, updatePassword, signInWithEmailAndPassword } from "firebase/auth";
 import { getFirestore, doc, updateDoc } from "firebase/firestore";
 import { useAuth } from "../../hooks/useAuth";
-import { initials } from "../../services/period";
+import { Check, Circle, KeyRound, Mail, Phone, ShieldCheck } from "lucide-react";
+import { ROLE_LABEL } from "../../services/permissions";
+import { Avatar, Field, SectionCard } from "../../components/ui";
 
 interface PanelUserProps {
   isForced?: boolean;
@@ -66,141 +68,73 @@ export default function PanelUser({ isForced, onSuccessChange }: PanelUserProps)
     }
   };
 
-if (!isForced) {
+  const rules = [
+    { ok: newPassword.length >= 8, text: 'Al menos 8 caracteres' },
+    { ok: !!newPassword && newPassword === confirmPassword, text: 'Las dos contraseñas coinciden' },
+    { ok: !!newPassword && newPassword !== currentPassword, text: 'Es distinta de la contraseña actual' },
+  ];
+
+  const passwordForm = (submitLabel: string, currentLabel: string) => (
+    <form onSubmit={handleUpdatePassword} className="grid gap-4">
+      <Field label={currentLabel} required>
+        <input className="field w-full" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} required />
+      </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Nueva contraseña" required>
+          <input className="field w-full" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required />
+        </Field>
+        <Field label="Confirmar nueva contraseña" required>
+          <input className="field w-full" type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
+        </Field>
+      </div>
+      <ul aria-label="Requisitos de la contraseña" className="m-0 grid list-none gap-1.5 rounded-lg bg-canvas p-3.5 text-sm">
+        {rules.map((r) => (
+          <li key={r.text} className={`flex items-center gap-2 ${r.ok ? 'text-success-ink' : 'text-muted'}`}>
+            {r.ok ? <Check size={15} strokeWidth={2.6} aria-hidden="true" /> : <Circle size={15} aria-hidden="true" />}
+            {r.text}<span className="sr-only">{r.ok ? ': cumple' : ': pendiente'}</span>
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert" className="alert alert-error m-0">{error}</p>}
+      {mensaje && <p role="status" className="alert alert-success m-0">{mensaje}</p>}
+      <div><button className="btn" type="submit" disabled={busy}><KeyRound size={16} aria-hidden="true" />{busy ? 'Actualizando…' : submitLabel}</button></div>
+    </form>
+  );
+
+  if (!isForced) {
+    const fact = (label: string, value: React.ReactNode) => (
+      <div className="grid gap-1"><dt className="text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">{label}</dt><dd className="m-0 text-sm">{value}</dd></div>
+    );
     return (
-      <div className="min-w-0 max-w-[700px] my-0 mx-auto">
-        <PageHeader title="Mi perfil" description="Información general de tu cuenta y configuración de seguridad" />
+      <div className="mx-auto min-w-0 max-w-[760px]">
+        <PageHeader eyebrow="Cuenta" title="Mi perfil" description="Información de tu cuenta y configuración de seguridad." />
 
-        {/* Tarjeta con los datos del usuario */}
-        <div className="card p-8 flex flex-col gap-6 mt-4">
-          <div className="flex items-center gap-6">
-            <div className="avatar w-17.5 h-17.5 text-[1.8rem] flex items-center justify-center bg-brand text-white rounded-full font-bold">
-              {profile ? initials(profile.name) : 'U'}
+        <section aria-label="Datos de la cuenta" className="mb-5 grid gap-5 rounded-[10px] border border-solid border-border bg-surface p-6">
+          <div className="flex flex-wrap items-center gap-4">
+            <Avatar name={profile?.name || 'Usuario'} size={64} />
+            <div className="grid gap-1">
+              <h2 className="m-0 text-[1.5rem]">{profile?.name || 'Usuario'}</h2>
+              <p className="m-0 text-muted">{profile?.position || 'Sin puesto asignado'}</p>
             </div>
-            <div>
-              <h2 className="m-0 text-[1.4rem]">{profile?.name || 'Usuario'}</h2>
-              <p className="text-muted mx-0 mt-1 mb-0">{profile?.position || 'Sin puesto asignado'}</p>
-            </div>
+            <span className={'pill ml-auto ' + (profile?.active ? 'ok' : 'off')}>{profile?.active ? 'Activo' : 'Inactivo'}</span>
           </div>
+          <dl className="m-0 grid gap-4 border-0 border-t border-solid border-border pt-5 sm:grid-cols-3">
+            {fact('Correo electrónico', <span className="inline-flex items-center gap-1.5 break-all"><Mail size={14} aria-hidden="true" className="shrink-0 text-muted" />{profile?.email || '—'}</span>)}
+            {fact('Teléfono', <span className="inline-flex items-center gap-1.5 font-mono"><Phone size={14} aria-hidden="true" className="text-muted" />{profile?.phone || '—'}</span>)}
+            {fact('Rol en el sistema', profile ? ROLE_LABEL[profile.role] : '—')}
+          </dl>
+        </section>
 
-          <hr className="border-0 border-t border-solid border-slate-200" />
-
-          <div className="grid grid-cols-1 gap-[1.2rem] sm:grid-cols-2">
-            <div>
-              <span className="text-muted text-[0.85rem] block">Correo electrónico</span>
-              <strong>{profile?.email || '—'}</strong>
-            </div>
-            <div>
-              <span className="text-muted text-[0.85rem] block">Teléfono</span>
-              <strong>{profile?.phone || '—'}</strong>
-            </div>
-            <div>
-              <span className="text-muted text-[0.85rem] block">Rol en el sistema</span>
-              <strong>{profile?.role || '—'}</strong>
-            </div>
-            <div>
-              <span className="text-muted text-[0.85rem] block">Estado</span>
-              <span className={'pill ' + (profile?.active ? 'ok' : 'off')}>
-                {profile?.active ? 'Activo' : 'Inactivo'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Sección independiente para cambiar contraseña de forma voluntaria */}
-        <div className="card p-8 mt-6">
-          <h3 className="mt-0 text-[1.2rem]">Seguridad y Contraseña</h3>
-          <p className="text-muted text-[0.9rem] mb-[1.2rem]">
-            Si deseas actualizar tu contraseña actual por motivos de seguridad, ingresa los datos a continuación.
-          </p>
-
-          <form onSubmit={handleUpdatePassword} className="flex flex-col gap-3">
-            <label className="form-field">
-              <span>Contraseña actual</span>
-              <input 
-                type="password" 
-                value={currentPassword} 
-                onChange={(e) => setCurrentPassword(e.target.value)} 
-                placeholder="Ingresa tu contraseña actual"
-                required 
-              />
-            </label>
-
-            <label className="form-field">
-              <span>Nueva contraseña (mínimo 8 caracteres)</span>
-              <input 
-                type="password" 
-                value={newPassword} 
-                onChange={(e) => setNewPassword(e.target.value)} 
-                placeholder="Nueva contraseña"
-                required 
-              />
-            </label>
-
-            <label className="form-field">
-              <span>Confirmar nueva contraseña</span>
-              <input 
-                type="password" 
-                value={confirmPassword} 
-                onChange={(e) => setConfirmPassword(e.target.value)} 
-                placeholder="Repite la nueva contraseña"
-                required 
-              />
-            </label>
-
-            {error && <div className="alert alert-error">{error}</div>}
-            {mensaje && <div className="alert alert-success">{mensaje}</div>}
-
-            <div className="mt-2">
-              <button className="btn" type="submit" disabled={busy}>
-                {busy ? 'Actualizando...' : 'Actualizar contraseña'}
-              </button>
-            </div>
-          </form>
-        </div>
+        <SectionCard title="Seguridad y contraseña" description="Para cambiar tu contraseña confirma primero la actual." actions={<ShieldCheck size={18} aria-hidden="true" className="text-muted" />}>
+          {passwordForm('Actualizar contraseña', 'Contraseña actual')}
+        </SectionCard>
       </div>
     );
   }
 
   return (
-    <div className="card mb-[1.1rem]">
-      <h3>Cambiar contraseña obligatoria</h3>
-      <form onSubmit={handleUpdatePassword} className="flex flex-col gap-3 mt-[15px]">
-        <label className="form-field">
-          <span>Contraseña actual (temporal asignada)</span>
-          <input 
-            type="password" 
-            value={currentPassword} 
-            onChange={(e) => setCurrentPassword(e.target.value)} 
-            required 
-          />
-        </label>
-        
-        <label className="form-field">
-          <span>Nueva contraseña</span>
-          <input 
-            type="password" 
-            value={newPassword} 
-            onChange={(e) => setNewPassword(e.target.value)} 
-            required 
-          />
-        </label>
-
-        <label className="form-field">
-          <span>Confirmar nueva contraseña</span>
-          <input 
-            type="password" 
-            value={confirmPassword} 
-            onChange={(e) => setConfirmPassword(e.target.value)} 
-            required 
-          />
-        </label>
-
-        {error && <div className="alert alert-error">{error}</div>}
-        {mensaje && <div className="alert alert-success">{mensaje}</div>}
-
-        <button className="btn" type="submit">Guardar y desbloquear sistema</button>
-      </form>
-    </div>
+    <SectionCard title="Crea tu contraseña" description="Ingresa la contraseña temporal que te asignaron y elige una nueva para continuar.">
+      {passwordForm('Guardar y continuar', 'Contraseña temporal')}
+    </SectionCard>
   );
 }

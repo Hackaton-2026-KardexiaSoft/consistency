@@ -7,6 +7,10 @@ import { usersService } from './usersService'
 import { useAuth } from '../../hooks/useAuth'
 import { ROLE_LABEL, ROLE_SUMMARY, assignableRoles, canManageUser } from '../../services/permissions'
 import { AppUser, Role } from '../../models'
+import { Check, Eye, EyeOff, KeyRound, Pencil, Plus, Power, Search, UsersRound, Wand2, X } from 'lucide-react'
+import { Avatar, EmptyState, Field, FilterBar, FormPanel, KpiCard, KpiGrid } from '../../components/ui'
+
+const ROLE_PILL: Record<Role, string> = { OPERATOR: 'neutral', SUPERVISOR: 'info', ADMIN: 'warn', SUPERUSER: 'warn' }
 
 const emptyForm = { name: '', email: '', phone: '', position: '', role: 'OPERATOR' as Role, password: '', confirm: '' }
 
@@ -108,101 +112,125 @@ export default function UsersPage() {
 
   const summary = ROLE_SUMMARY[form.role]
 
+  const activeCount = users.filter((u) => u.active).length
+
   return (
     <div className="min-w-0">
-      <PageHeader title="Usuarios" description="Da de alta a tu equipo y define qué puede ver y hacer cada rol" />
+      <PageHeader
+        eyebrow="Administración"
+        title="Usuarios"
+        description="Da de alta a tu equipo y define qué puede ver y hacer cada rol."
+        actions={!showForm && <button className="btn" onClick={openCreate}><Plus size={16} aria-hidden="true" /> Nuevo usuario</button>}
+      />
 
-      {notice && <div className="alert alert-success">{notice}</div>}
-      {error && !showForm && <div className="alert alert-error">{error}</div>}
+      {notice && <div role="status" className="alert alert-success">{notice}</div>}
+      {error && !showForm && <div role="alert" className="alert alert-error">{error}</div>}
 
-      <div className="toolbar">
-        <input placeholder="Buscar por nombre o correo…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as 'ALL' | Role)}>
-          <option value="ALL">Rol: Todos</option>
-          {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
-        </select>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE')}>
-          <option value="ALL">Estado: Todos</option>
-          <option value="ACTIVE">Activos</option>
-          <option value="INACTIVE">Inactivos</option>
-        </select>
-        <button className="btn ml-auto" onClick={() => (showForm ? closeForm() : openCreate())}>{showForm ? 'Cancelar' : '+ Nuevo usuario'}</button>
-      </div>
+      <KpiGrid min={170}>
+        <KpiCard size="md" label="Activos" value={activeCount} detail={`${users.length - activeCount} inactivos`} />
+        {(Object.keys(ROLE_LABEL) as Role[]).filter((r) => r !== 'SUPERUSER').map((r) => (
+          <KpiCard key={r} size="md" label={ROLE_LABEL[r]} value={users.filter((u) => u.active && u.role === r).length} />
+        ))}
+      </KpiGrid>
 
       {showForm && (
-        <form className="card mb-[1.1rem]" onSubmit={handleSubmit}>
-          <h2>{editingId ? 'Editar usuario' : 'Nuevo usuario'}</h2>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem]">
-            <label className="form-field"><span>Nombre completo *</span>
-              <input value={form.name} onChange={(e) => set({ name: e.target.value })} required />
-            </label>
-            <label className="form-field"><span>Correo electrónico * {editingId && '(es su usuario de acceso)'}</span>
-              <input type="email" value={form.email} onChange={(e) => set({ email: e.target.value })} disabled={!!editingId} required />
-            </label>
-            <label className="form-field"><span>Teléfono</span>
-              <input value={form.phone} onChange={(e) => set({ phone: e.target.value })} />
-            </label>
-            <label className="form-field"><span>Puesto</span>
-              <input value={form.position} onChange={(e) => set({ position: e.target.value })} placeholder="Ej. Contador Senior" />
-            </label>
-            <label className="form-field"><span>Rol *</span>
-              <select value={form.role} onChange={(e) => set({ role: e.target.value as Role })} disabled={editingSelf}>
-                {roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
-              </select>
-            </label>
-          </div>
+        <FormPanel
+          title={editingId ? 'Editar usuario' : 'Nuevo usuario'}
+          description={editingId ? 'El correo es su usuario de acceso y no se puede cambiar.' : 'Se le pedirá cambiar la contraseña la primera vez que entre.'}
+          onClose={busy ? undefined : closeForm}
+          onSubmit={handleSubmit}
+          footer={<>
+            <button className="btn btn-ghost" type="button" onClick={closeForm}>Cancelar</button>
+            <button className="btn" type="submit" disabled={busy}>{busy ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear usuario'}</button>
+          </>}
+        >
+          <Field label="Nombre completo" required><input className="field w-full" value={form.name} onChange={(e) => set({ name: e.target.value })} required /></Field>
+          <Field label="Correo electrónico" required><input className="field w-full" type="email" value={form.email} onChange={(e) => set({ email: e.target.value })} disabled={!!editingId} required /></Field>
+          <Field label="Teléfono"><input className="field w-full font-mono" value={form.phone} onChange={(e) => set({ phone: e.target.value })} /></Field>
+          <Field label="Puesto"><input className="field w-full" value={form.position} onChange={(e) => set({ position: e.target.value })} placeholder="Ej. Contador Senior" /></Field>
+          <Field label="Rol" required>
+            <select className="field w-full" value={form.role} onChange={(e) => set({ role: e.target.value as Role })} disabled={editingSelf}>
+              {roles.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+            </select>
+          </Field>
 
           {!editingId && (
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] mt-[0.8rem]">
-              <label className="form-field"><span>Contraseña * (mínimo 8 caracteres)</span>
-                <input type={showPassword ? 'text' : 'password'} value={form.password} onChange={(e) => set({ password: e.target.value })} autoComplete="new-password" required />
-              </label>
-              <label className="form-field"><span>Confirmar contraseña *</span>
-                <input type={showPassword ? 'text' : 'password'} value={form.confirm} onChange={(e) => set({ confirm: e.target.value })} autoComplete="new-password" required />
-              </label>
-              <div className="form-field flex-row items-end gap-2">
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => { const p = generatePassword(); set({ password: p, confirm: p }); setShowPassword(true) }}>Generar contraseña</button>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowPassword((v) => !v)}>{showPassword ? 'Ocultar' : 'Mostrar'}</button>
+            <div className="col-span-full grid gap-3 rounded-lg bg-canvas p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+              <Field label="Contraseña" required hint="Mínimo 8 caracteres.">
+                <input className="field w-full font-mono" type={showPassword ? 'text' : 'password'} value={form.password} onChange={(e) => set({ password: e.target.value })} autoComplete="new-password" required />
+              </Field>
+              <Field label="Confirmar contraseña" required hint={form.confirm && (form.confirm === form.password ? <span className="text-success-ink">Coinciden</span> : <span className="text-danger-ink">No coinciden</span>)}>
+                <input className="field w-full font-mono" type={showPassword ? 'text' : 'password'} value={form.confirm} onChange={(e) => set({ confirm: e.target.value })} autoComplete="new-password" required />
+              </Field>
+              <div className="flex gap-2 sm:mb-6">
+                <button type="button" className="btn btn-ghost" onClick={() => { const pw = generatePassword(); set({ password: pw, confirm: pw }); setShowPassword(true) }}><Wand2 size={15} aria-hidden="true" /> Generar</button>
+                <button type="button" className="btn btn-ghost size-10 p-0" aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'} onClick={() => setShowPassword((v) => !v)}>{showPassword ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}</button>
               </div>
             </div>
           )}
 
-          <div className="mt-4 rounded-[10px] border border-solid border-border bg-canvas px-[1.1rem] py-[0.9rem] text-[0.85rem]">
-            <strong>Qué podrá hacer un {ROLE_LABEL[form.role]}</strong>
-            <ul className="mx-0 mt-2 mb-0 grid list-none gap-[0.3rem] p-0 [&>li]:before:inline-block [&>li]:before:w-[1.2rem] [&>li]:before:font-bold">
-              {summary.can.map((t) => <li key={t} className="before:text-success-ink before:content-['✓']">{t}</li>)}
-              {summary.cannot.map((t) => <li key={t} className="text-muted before:text-danger before:content-['✕']">{t}</li>)}
+          <div className="col-span-full rounded-lg border border-solid border-border px-4 py-3.5 text-sm">
+            <strong className="font-display">Qué podrá hacer un {ROLE_LABEL[form.role]}</strong>
+            <ul className="mx-0 mt-2.5 mb-0 grid list-none gap-1.5 p-0 sm:grid-cols-2">
+              {summary.can.map((t) => <li key={t} className="flex items-start gap-2"><Check size={15} strokeWidth={2.6} aria-hidden="true" className="mt-0.5 shrink-0 text-success" /><span><span className="sr-only">Puede: </span>{t}</span></li>)}
+              {summary.cannot.map((t) => <li key={t} className="flex items-start gap-2 text-muted"><X size={15} strokeWidth={2.6} aria-hidden="true" className="mt-0.5 shrink-0 text-danger" /><span><span className="sr-only">No puede: </span>{t}</span></li>)}
             </ul>
           </div>
 
-          {error && <div className="alert alert-error mt-[0.8rem]">{error}</div>}
-          <div className="add-row mt-4">
-            <button className="btn" type="submit" disabled={busy}>{busy ? 'Guardando…' : editingId ? 'Guardar cambios' : 'Crear usuario'}</button>
-            <button className="btn btn-ghost" type="button" onClick={closeForm}>Cancelar</button>
-          </div>
-        </form>
+          {error && <div role="alert" className="alert alert-error col-span-full m-0">{error}</div>}
+        </FormPanel>
       )}
 
-      {loading ? <p>Cargando…</p> : (
+      <FilterBar label="Filtros de usuarios" actions={<span className="text-sm text-muted"><span className="font-mono font-semibold text-ink">{visible.length}</span> de {users.length}</span>}>
+        <Field label="Buscar" className="min-w-[14rem] grow sm:max-w-80">
+          <span className="relative block">
+            <Search size={16} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" />
+            <input type="search" className="field w-full pl-9" placeholder="Nombre o correo…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </span>
+        </Field>
+        <Field label="Rol">
+          <select className="field" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as 'ALL' | Role)}>
+            <option value="ALL">Todos</option>
+            {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
+        </Field>
+        <Field label="Estado">
+          <select className="field" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'INACTIVE')}>
+            <option value="ALL">Todos</option>
+            <option value="ACTIVE">Activos</option>
+            <option value="INACTIVE">Inactivos</option>
+          </select>
+        </Field>
+      </FilterBar>
+
+      {loading ? <p role="status" className="text-muted">Cargando…</p> : visible.length === 0 ? (
+        <EmptyState icon={UsersRound} title="No hay usuarios con estos filtros" />
+      ) : (
         <div className="min-w-0 overflow-x-auto print:overflow-visible">
           <table className="data-table">
-            <thead><tr><th>Usuario</th><th>Correo</th><th>Teléfono</th><th>Rol</th><th>Estado</th><th></th></tr></thead>
+            <thead><tr><th>Usuario</th><th>Correo</th><th>Teléfono</th><th>Rol</th><th>Estado</th><th><span className="sr-only">Acciones</span></th></tr></thead>
             <tbody>
-              {visible.length === 0 && <tr><td colSpan={6} className="text-muted">No hay usuarios con estos filtros.</td></tr>}
               {visible.map((u) => {
                 const manageable = canManageUser(profile?.role, u.role)
                 const isSelf = u.id === profile?.id
                 return (
-                  <tr key={u.id}>
-                    <td><strong>{u.name}</strong>{isSelf && <span className="text-muted"> (tú)</span>}<br /><small className="text-muted">{u.position}</small></td>
-                    <td>{u.email}</td>
-                    <td>{u.phone || '—'}</td>
-                    <td><span className="pill neutral">{ROLE_LABEL[u.role]}</span></td>
+                  <tr key={u.id} className={u.active ? undefined : '[&_td]:text-muted'}>
+                    <td>
+                      <span className="flex items-center gap-3">
+                        <Avatar name={u.name} size={32} muted={!u.active} />
+                        <span className="grid gap-0.5"><strong className="text-ink">{u.name}{isSelf && <span className="font-normal text-muted"> (tú)</span>}</strong><small className="text-muted">{u.position || '—'}</small></span>
+                      </span>
+                    </td>
+                    <td className="break-all">{u.email}</td>
+                    <td className="font-mono text-[0.82rem] whitespace-nowrap">{u.phone || '—'}</td>
+                    <td><span className={'pill ' + ROLE_PILL[u.role]}>{ROLE_LABEL[u.role]}</span></td>
                     <td><span className={'pill ' + (u.active ? 'ok' : 'off')}>{u.active ? 'Activo' : 'Inactivo'}</span></td>
-                    <td className="row-actions">
-                      {manageable && <button onClick={() => openEdit(u)}>Editar</button>}
-                      {manageable && !isSelf && <button onClick={() => toggleActive(u)}>{u.active ? 'Desactivar' : 'Activar'}</button>}
-                      {manageable && <button onClick={() => resetPassword(u)}>Restablecer contraseña</button>}
+                    <td>
+                      <div className="row-actions justify-end">
+                        {manageable && <button className="inline-flex items-center gap-1" onClick={() => openEdit(u)}><Pencil size={13} aria-hidden="true" /> Editar</button>}
+                        {manageable && !isSelf && <button className="inline-flex items-center gap-1" onClick={() => toggleActive(u)}><Power size={13} aria-hidden="true" /> {u.active ? 'Desactivar' : 'Activar'}</button>}
+                        {manageable && <button className="inline-flex items-center gap-1" title="Envía un correo para restablecer la contraseña" onClick={() => resetPassword(u)}><KeyRound size={13} aria-hidden="true" /> Restablecer</button>}
+                      </div>
                     </td>
                   </tr>
                 )

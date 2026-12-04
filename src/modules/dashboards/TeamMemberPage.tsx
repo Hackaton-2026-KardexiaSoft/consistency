@@ -2,7 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { where } from 'firebase/firestore'
 import { tasksService } from '../tasks/tasksService'
-import { STATUS_LABEL, PRIORITY_LABEL, isOverdue } from '../tasks/TasksPage'
+import { isOverdue } from '../tasks/taskLabels'
+import { ArrowLeft, Mail } from 'lucide-react'
+import { Avatar, EmptyState, Field, KpiCard, KpiGrid, SectionCard, ToneCell } from '../../components/ui'
+import { PriorityTag, TaskStatusBadge } from '../tasks/PriorityTag'
+import { taskTone } from '../tasks/taskTone'
 import { projectsService } from '../projects/projectsService'
 import { clientsService } from '../clients/clientsService'
 import { timeEntriesService, startOfWeek } from '../timeTracker/timeTrackerService'
@@ -10,7 +14,7 @@ import { useUsers } from '../users/useUsers'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import { ROLE_LABEL } from '../../services/permissions'
 import { formatHours } from '../../services/billing'
-import { currentMonthValue, entryDate, initials, monthLabel, monthOptions, monthRange } from '../../services/period'
+import { currentMonthValue, entryDate, monthLabel, monthOptions, monthRange } from '../../services/period'
 import { Client, Project, Task, TimeEntry } from '../../models'
 import { buildTeamStats, WEEKLY_TARGET_HOURS } from './teamStats'
 
@@ -41,9 +45,9 @@ export default function TeamMemberPage() {
 
   if (!profile) return null
   const base = homeRouteForRole(profile.role)
-  const back = <Link className="mb-[0.6rem] inline-block text-[0.82rem] text-muted no-underline print:hidden" to={`${base}/team`}>← Volver al dashboard del equipo</Link>
+  const back = <Link className="mb-3 inline-flex min-h-10 items-center gap-1.5 text-sm font-semibold text-muted no-underline hover:text-ink print:hidden" to={`${base}/team`}><ArrowLeft size={16} aria-hidden="true" /> Volver al panel del equipo</Link>
 
-  if (!member || !stats) return <div className="min-w-0">{back}<p>Cargando o colaborador no encontrado…</p></div>
+  if (!member || !stats) return <div className="min-w-0">{back}<p role="status" className="text-muted">Cargando o colaborador no encontrado…</p></div>
 
   const projectOf = (id: string) => projects.find((p) => p.id === id)
   const clientName = (id: string) => clients.find((c) => c.id === id)?.name ?? '—'
@@ -55,72 +59,69 @@ export default function TeamMemberPage() {
   const weekPct = Math.min(100, (stats.weekSeconds / (WEEKLY_TARGET_HOURS * 3600)) * 100)
 
   return (
-    <div className="min-w-0">
+    <div className="mx-auto min-w-0 max-w-[1240px]">
       {back}
-      <div className="flex flex-wrap items-center gap-[0.7rem] [&_h1]:m-0">
-        <div className="avatar">{initials(member.name)}</div>
-        <h1>{member.name}</h1>
-        {stats.runningNow && <span className="status-pill status-active">● Cronómetro en curso</span>}
-      </div>
-      <p className="mx-0 mt-0 mb-[1.1rem] text-[0.88rem] text-muted">{member.position ?? ROLE_LABEL[member.role]} · {member.email}</p>
-
-      <div className="toolbar">
-        <select value={period} onChange={(e) => setPeriod(e.target.value)}>
-          {monthOptions().map((m) => <option key={m.value} value={m.value}>Periodo: {m.label}</option>)}
-        </select>
-      </div>
-
-      <div className="stats-grid">
-        <div className="stat-card">
-          <span className="stat-label">Horas esta semana</span>
-          <span className="stat-value">{formatHours(stats.weekSeconds)}</span>
-          <span className="stat-sub">meta {WEEKLY_TARGET_HOURS} h</span>
-          <div className="bar-track mt-[0.4rem]"><div className="bar-fill" style={{ width: `${weekPct}%` }} /></div>
+      <header className="mb-6 flex flex-wrap items-center gap-4">
+        <Avatar name={member.name} size={56} />
+        <div className="grid min-w-0 flex-1 gap-1">
+          <p className="eyebrow">{member.position ?? ROLE_LABEL[member.role]}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="m-0">{member.name}</h1>
+            {stats.runningNow && <span className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-2.5 py-0.5 text-xs font-semibold text-success-ink"><span aria-hidden="true" className="size-1.5 rounded-full bg-success motion-safe:animate-[qt-pulse_1.4s_ease-in-out_infinite]" />Cronómetro en curso</span>}
+          </div>
+          <a href={`mailto:${member.email}`} className="inline-flex items-center gap-1.5 text-sm text-action"><Mail size={14} aria-hidden="true" />{member.email}</a>
         </div>
-        <div className="stat-card"><span className="stat-label">Horas · {monthLabel(period)}</span><span className="stat-value">{formatHours(stats.monthSeconds)}</span></div>
-        <div className="stat-card"><span className="stat-label">Tareas activas</span><span className="stat-value">{stats.activeTasks}</span><span className="stat-sub">{stats.overdueTasks} vencidas</span></div>
-        <div className="stat-card"><span className="stat-label">Completadas en el periodo</span><span className="stat-value">{stats.completedInPeriod}</span></div>
-      </div>
+        <Field label="Periodo">
+          <select className="field" value={period} onChange={(e) => setPeriod(e.target.value)}>
+            {monthOptions().map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </select>
+        </Field>
+      </header>
 
-      <div className="mb-[1.1rem] grid grid-cols-[1fr_1fr] gap-[1.1rem] max-[860px]:grid-cols-1">
-        <div className="card">
-          <h2>Tareas abiertas <small>{openTasks.length}</small></h2>
-          {openTasks.length === 0 ? <p className="text-[0.85rem] text-muted">Sin tareas abiertas.</p> : (
-            <div className="min-w-0 overflow-x-auto print:overflow-visible">
-              <table className="report-table">
-                <tbody>
-                  {openTasks.map((t) => (
-                    <tr key={t.id}>
-                      <td><Link to={`${base}/tasks/${t.id}`}>{t.title}</Link><br /><small className="text-muted">{projectOf(t.projectId)?.name ?? '—'}</small></td>
-                      <td>{STATUS_LABEL[t.status]}<br /><small className="text-muted">Prioridad {PRIORITY_LABEL[t.priority].toLowerCase()}</small></td>
-                      <td className={isOverdue(t) ? 'overdue' : 'text-muted'}>{t.dueDate || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+      <KpiGrid>
+        <KpiCard label="Horas esta semana" value={formatHours(stats.weekSeconds)} detail={`Meta ${WEEKLY_TARGET_HOURS} h`}>
+          <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-sm bg-subtle"><span className="block h-full bg-action" style={{ width: `${weekPct}%` }} /></span>
+        </KpiCard>
+        <KpiCard label={`Horas · ${monthLabel(period)}`} value={formatHours(stats.monthSeconds)} />
+        <KpiCard label="Tareas activas" value={stats.activeTasks} detail={`${stats.overdueTasks} vencidas`} urgent={stats.overdueTasks > 0} />
+        <KpiCard label="Completadas en el periodo" value={stats.completedInPeriod} />
+      </KpiGrid>
+
+      <div className="flex flex-wrap items-start gap-5">
+        <SectionCard flush className="flex-[1_1_440px]" title="Tareas abiertas" actions={<span className="font-mono text-sm text-muted">{openTasks.length}</span>}>
+          {openTasks.length === 0 ? <div className="px-5 pb-5"><EmptyState compact title="Sin tareas abiertas" /></div> : (
+            <ul className="m-0 list-none p-0">
+              {openTasks.map((t) => (
+                <li key={t.id} className="border-0 border-t border-solid border-subtle">
+                  <Link to={`${base}/tasks/${t.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 py-3 text-foreground no-underline hover:bg-canvas">
+                    <ToneCell tone={taskTone(t)} size="sm" />
+                    <span className="grid min-w-0 flex-[1_1_180px] gap-0.5"><strong className="text-sm">{t.title}</strong><small className="text-muted">{projectOf(t.projectId)?.name ?? '—'}</small></span>
+                    <PriorityTag priority={t.priority} />
+                    <TaskStatusBadge status={t.status} overdue={isOverdue(t)} />
+                    <span className={`font-mono text-[0.78rem] ${isOverdue(t) ? 'font-semibold text-danger-ink' : 'text-muted'}`}>{t.dueDate || '—'}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
+        </SectionCard>
 
-        <div className="card">
-          <h2>Registros de tiempo <small>{monthLabel(period)} · {periodEntries.length}</small></h2>
-          {periodEntries.length === 0 ? <p className="text-[0.85rem] text-muted">Sin horas registradas en el periodo.</p> : (
-            <div className="min-w-0 overflow-x-auto print:overflow-visible">
-              <table className="report-table">
-                <tbody>
-                  {periodEntries.slice(0, 20).map((e) => (
-                    <tr key={e.id}>
-                      <td className="text-muted">{new Date(entryDate(e)).toLocaleDateString('es-MX', { day: 'numeric', month: 'short' })}</td>
-                      <td>{e.description || '—'}<br /><small className="text-muted">{clientName(e.clientId)}</small></td>
-                      <td className="text-right">{formatHours(e.duration)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+        <SectionCard flush className="flex-[1_1_440px]" title="Registros de tiempo" description={`${monthLabel(period)} · ${periodEntries.length} registros`}>
+          {periodEntries.length === 0 ? <div className="px-5 pb-5"><EmptyState compact title="Sin horas registradas en el periodo" /></div> : (
+            <>
+              <ul className="m-0 list-none p-0">
+                {periodEntries.slice(0, 20).map((e) => (
+                  <li key={e.id} className="flex items-center gap-3 border-0 border-t border-solid border-subtle px-5 py-2.5 text-sm">
+                    <span className="w-14 shrink-0 font-mono text-xs text-muted">{new Date(entryDate(e)).toLocaleDateString('es-MX', { day: '2-digit', month: 'short' })}</span>
+                    <span className="grid min-w-0 flex-1 gap-0.5"><span className="truncate">{e.description || '—'}</span><small className="text-muted">{clientName(e.clientId)}</small></span>
+                    <span className="font-mono text-[0.85rem] font-semibold">{formatHours(e.duration)}</span>
+                  </li>
+                ))}
+              </ul>
+              {periodEntries.length > 20 && <p className="m-0 border-0 border-t border-solid border-subtle px-5 py-3 text-xs text-muted">Mostrando los 20 más recientes.</p>}
+            </>
           )}
-          {periodEntries.length > 20 && <p className="text-[0.85rem] text-muted">Mostrando los 20 más recientes.</p>}
-        </div>
+        </SectionCard>
       </div>
     </div>
   )

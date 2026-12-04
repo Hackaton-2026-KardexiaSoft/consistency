@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, CalendarDays, Printer } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { addDays, format } from 'date-fns'
 import { where } from 'firebase/firestore'
 import { homeRouteForRole, useAuth } from '../../hooks/useAuth'
 import { tasksService } from '../tasks/tasksService'
-import { isOverdue, PRIORITY_LABEL } from '../tasks/TasksPage'
+import { isOverdue, PRIORITY_LABEL } from '../tasks/taskLabels'
 import { clientsService } from '../clients/clientsService'
 import { projectsService } from '../projects/projectsService'
 import {
@@ -19,6 +19,7 @@ import { useUsers } from '../users/useUsers'
 import { entryLevel, estimatedCharge, unpricedSeconds, formatCompactMoney, formatHours } from '../../services/billing'
 import { currentMonthValue, entryDate, inRange, monthOptions, monthRange, MONTH_NAMES } from '../../services/period'
 import { StatusBadge } from '../../components/StatusBadge'
+import { KpiCard } from '../../components/ui'
 import { TONE_STYLE, TONE_SWATCH } from '../../components/statusTone'
 import type { Client, ClientRate, Obligation, Project, Task, TaskPriority, TimeEntry } from '../../models'
 
@@ -29,28 +30,6 @@ const PRIORITY_TONE: Record<TaskPriority, string> = {
   HIGH: 'font-semibold text-danger-ink',
   MEDIUM: 'font-semibold text-warning-ink',
   LOW: 'text-muted',
-}
-
-function Kpi({ to, label, value, detail, tag, urgent = false, children }: {
-  to: string
-  label: string
-  value: ReactNode
-  detail: string
-  tag?: string
-  urgent?: boolean
-  children?: ReactNode
-}) {
-  return (
-    <Link to={to} className="card group grid min-w-0 content-start gap-2.5 text-foreground no-underline hover:border-control">
-      <span className="flex items-center justify-between gap-2">
-        <span className="text-[0.7rem] font-semibold tracking-[0.08em] text-muted uppercase">{label}</span>
-        {tag && <span className="rounded-full bg-danger-soft px-2.5 py-0.5 text-xs font-semibold text-danger-ink">{tag}</span>}
-      </span>
-      <strong className={`font-mono text-[2.4rem] leading-none font-medium tabular-nums ${urgent ? 'text-danger' : 'text-ink'}`}>{value}</strong>
-      {children}
-      <span className="text-[0.82rem] text-muted">{detail}</span>
-    </Link>
-  )
 }
 
 function Bars({ rows }: { rows: { key: string; name: string; seconds: number }[] }) {
@@ -243,7 +222,7 @@ export default function DashboardPage() {
       {loadError && <p role="alert" className="alert alert-error">Algunos datos del panel no se pudieron cargar.</p>}
 
       <section aria-label="Indicadores" className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-4">
-        <Kpi
+        <KpiCard
           to={`${base}/tasks?estado=vencidas`}
           label="Tareas vencidas"
           value={tasks ? pad2(overdue.length) : '—'}
@@ -251,14 +230,14 @@ export default function DashboardPage() {
           tag={overdue.length ? 'Atender hoy' : undefined}
           urgent={overdue.length > 0}
         />
-        <Kpi
+        <KpiCard
           to={`${base}/obligations?agenda=1`}
           label="Vencimientos fiscales"
           value={obligations ? pad2(agenda.length) : '—'}
           detail={lateCount ? `${lateCount} atrasadas · próximos ${OBLIGATION_AGENDA_DAYS} días` : `En los próximos ${OBLIGATION_AGENDA_DAYS} días`}
           urgent={lateCount > 0}
         />
-        <Kpi
+        <KpiCard
           to={`${base}/time-tracker`}
           label="Tiempo por registrar"
           value={entries ? <>{(remaining / 3600).toFixed(1)}<span className="text-lg text-muted"> h</span></> : '—'}
@@ -267,8 +246,8 @@ export default function DashboardPage() {
           <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-sm bg-subtle">
             <span className="block h-full bg-action" style={{ width: `${weekPct}%` }} />
           </span>
-        </Kpi>
-        <Kpi
+        </KpiCard>
+        <KpiCard
           to={`${base}/tasks?estado=activas`}
           label="Tareas activas"
           value={tasks ? pad2(active.length) : '—'}
@@ -295,7 +274,7 @@ export default function DashboardPage() {
                 <div key={d.key} className="flex h-full flex-col items-center justify-end gap-1">
                   {d.count > 0 && <span className="font-mono text-[0.7rem]">{d.count}</span>}
                   <div
-                    className={`w-full rounded-t-[3px] ${d.count === 0 ? 'bg-subtle' : d.key === peak.key && d.count > 1 ? 'bg-brass' : d.today ? 'bg-action' : 'bg-[#8FA6D3]'}`}
+                    className={`w-full rounded-t-[3px] ${d.count === 0 ? 'bg-subtle' : d.key === peak.key && d.count > 1 ? 'bg-brass' : d.today ? 'bg-action' : 'bg-info-mid'}`}
                     style={{ height: d.count ? `${12 + (d.count / timelineMax) * 70}px` : '4px' }}
                   />
                 </div>
@@ -375,7 +354,7 @@ export default function DashboardPage() {
               <span aria-hidden="true" className="absolute inset-x-0 border-0 border-t border-dashed border-brass" style={{ bottom: `${(DAILY_GOAL_HOURS / weekScale) * 120}px` }} />
               <span aria-hidden="true" className="absolute right-0 font-mono text-[0.62rem] text-brass-ink" style={{ bottom: `${(DAILY_GOAL_HOURS / weekScale) * 120 + 3}px` }}>META {DAILY_GOAL_HOURS} h</span>
               {weekHours.map(d => (
-                <div key={d.label} className={`rounded-t ${d.today ? 'bg-action' : 'bg-[#C9D4EA]'}`} style={{ height: `${Math.max(2, (d.hours / weekScale) * 120)}px` }} />
+                <div key={d.label} className={`rounded-t ${d.today ? 'bg-action' : 'bg-info-line'}`} style={{ height: `${Math.max(2, (d.hours / weekScale) * 120)}px` }} />
               ))}
             </div>
             <div className="grid grid-cols-5 gap-3.5">
@@ -460,16 +439,8 @@ export default function DashboardPage() {
           </div>
 
           <div className={`grid min-w-0 gap-4 ${isOperator ? '' : 'md:grid-cols-2'}`}>
-            <div className="stat-card">
-              <span className="stat-label">Horas totales</span>
-              <strong className="stat-value">{entries ? formatHours(totalSeconds) : '—'}</strong>
-              <span className="stat-sub">{!entries ? pendingText : delta === null ? 'Sin datos del mes anterior' : `${delta >= 0 ? '+' : ''}${delta}% frente al mes anterior`}</span>
-            </div>
-            {!isOperator && <div className="stat-card">
-              <span className="stat-label">Cobro estimado</span>
-              <strong className="stat-value">{entries && rates ? formatCompactMoney(estimatedCharge(current, rates)) : '—'}</strong>
-              <span className="stat-sub">{!entries || !rates ? pendingText : unpriced > 0 ? `${formatHours(unpriced)} sin tarifa definida` : 'Según la tarifa vigente por cliente'}</span>
-            </div>}
+            <KpiCard size="md" label="Horas totales" value={entries ? formatHours(totalSeconds) : '—'} detail={!entries ? pendingText : delta === null ? 'Sin datos del mes anterior' : `${delta >= 0 ? '+' : ''}${delta}% frente al mes anterior`} />
+            {!isOperator && <KpiCard size="md" label="Cobro estimado" value={entries && rates ? formatCompactMoney(estimatedCharge(current, rates)) : '—'} detail={!entries || !rates ? pendingText : unpriced > 0 ? `${formatHours(unpriced)} sin tarifa definida` : 'Según la tarifa vigente por cliente'} />}
           </div>
 
           <div className={`grid min-w-0 gap-4 ${isOperator ? '' : 'lg:grid-cols-2'}`}>
