@@ -91,7 +91,7 @@ before(async () => {
     await setDoc(doc(db, 'weekApprovals', `op1_${CLOSED_WEEK}`), { userId: 'op1', weekKey: CLOSED_WEEK, approvedBy: 'sup1', approvedAt: 1 })
     await setDoc(doc(db, 'idlePeriods', 'i-op1'), idle('op1'))
     await setDoc(doc(db, 'idlePeriods', 'i-op2'), idle('op2'))
-    await setDoc(doc(db, 'devices', 'pc-op1'), device('op1'))
+    await setDoc(doc(db, 'devices', 'op1_pc-op1'), device('op1'))
     await setDoc(doc(db, 'levelCosts', 'n2'), { level: 2, hourlyCost: 240, validFrom: '2026-01-01' })
     await setDoc(doc(db, 'classificationRules', 'r1'), { pattern: 'ACME', clientId: 'c1', learned: false, createdBy: 'admin' })
     await setDoc(doc(db, 'workOrders', 'o1'), { clientId: 'c1', assignedUserId: 'op1', month: '2026-12', status: 'ASSIGNED' })
@@ -253,12 +253,19 @@ test('Bitácora y equipos', async (t) => {
     await assertFails(deleteDoc(doc(as('admin'), 'auditLog', 'a1')))
   })
   await t.test('cada quien registra su equipo (RF-CAP-08)', async () => {
-    await assertSucceeds(setDoc(doc(as('op2'), 'devices', 'pc-op2'), device('op2')))
-    await assertFails(getDoc(doc(as('op2'), 'devices', 'pc-op1')))
-    await assertSucceeds(getDoc(doc(as('sup1'), 'devices', 'pc-op1')))
+    await assertSucceeds(setDoc(doc(as('op2'), 'devices', 'op2_pc-op2'), device('op2')))
+    await assertSucceeds(updateDoc(doc(as('op2'), 'devices', 'op2_pc-op2'), { lastSync: 2000 }))
+    await assertFails(getDoc(doc(as('op2'), 'devices', 'op1_pc-op1')))
+    await assertSucceeds(getDoc(doc(as('sup1'), 'devices', 'op1_pc-op1')))
   })
-  // Pendiente: el id del equipo no cambia con el cambio de cuenta del agente (ver firestore.rules, devices).
-  await t.test('nadie se apropia del equipo de otra persona', { todo: 'decidir el id del equipo con el agente' }, async () => {
-    await assertFails(setDoc(doc(as('op2'), 'devices', 'pc-op1'), device('op2')))
+  await t.test('nadie se apropia del equipo de otra persona', async () => {
+    await assertFails(setDoc(doc(as('op2'), 'devices', 'op1_pc-op1'), device('op2')))
+    await assertFails(updateDoc(doc(as('op2'), 'devices', 'op1_pc-op1'), { userId: 'op2' }))
+    await assertFails(setDoc(doc(as('op2'), 'devices', 'op1_otra-pc'), device('op2')))
+  })
+  await t.test('el id del equipo empieza con el uid de su dueño', async () => {
+    await assertFails(setDoc(doc(as('op1'), 'devices', 'pc-sin-uid'), device('op1')))
+    await assertFails(setDoc(doc(as('op1'), 'devices', 'op1_'), device('op1')))
+    await assertSucceeds(setDoc(doc(as('op1'), 'devices', 'op1_laptop'), device('op1')))
   })
 })

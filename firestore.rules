@@ -749,9 +749,12 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Equipos (RF-CAP-08): el id lleva el uid de su dueño ({uid}_{equipo}). Nadie escribe el equipo
+    // de otra persona y el cambio de cuenta del agente crea un documento nuevo en vez de reasignar el anterior.
     match /devices/{deviceId} {
       allow read: if reviewer() || isMine(resource.data);
-      allow create, update: if isMine(request.resource.data);
+      allow create: if isMine(request.resource.data) && deviceId.matches(request.auth.uid + '_.+');
+      allow update: if isMine(resource.data) && isMine(request.resource.data) && deviceId.matches(request.auth.uid + '_.+');
       allow delete: if isAdminRole();
     }
 
