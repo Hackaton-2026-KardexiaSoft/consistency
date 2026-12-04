@@ -86,6 +86,8 @@ CONFIG_DIR = Path(os.environ.get("APPDATA", Path.home())) / "TimeTrackerAgent"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 QUEUE_FILE = CONFIG_DIR / "cola.db"
 PAUSE_FILE = CONFIG_DIR / "PAUSA"
+LOG_FILE = CONFIG_DIR / "agente.log"
+SIN_CONSOLA = False  # corre con pythonw (acceso directo de Inicio): sin consola para mensajes
 
 AVISO = """
 ================= AVISO DE PRIVACIDAD (resumen) =================
@@ -149,12 +151,61 @@ def actualizar_config(cambios: dict) -> None:
     save_config(actual)
 
 
+class Bitacora:
+    """Salida de pythonw: cada línea va a agente.log con fecha y hora."""
+
+    def __init__(self, archivo):
+        self.archivo = archivo
+        self.lock = threading.Lock()
+        self.inicio_linea = True
+
+    def write(self, texto: str) -> int:
+        with self.lock:
+            for parte in texto.splitlines(keepends=True):
+                if self.inicio_linea:
+                    self.archivo.write(datetime.now().strftime("[%Y-%m-%d %H:%M:%S] "))
+                self.archivo.write(parte)
+                self.inicio_linea = parte.endswith("\n")
+            self.archivo.flush()
+        return len(texto)
+
+    def flush(self) -> None:
+        self.archivo.flush()
+
+
+def preparar_salida() -> None:
+    """Con pythonw no hay consola: los mensajes van a agente.log y los avisos, además, a un cuadro."""
+    global SIN_CONSOLA
+    if sys.stdout is not None:
+        return
+    SIN_CONSOLA = True
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        if LOG_FILE.stat().st_size > 1_000_000:
+            LOG_FILE.replace(LOG_FILE.with_name("agente.log.1"))
+    except OSError:
+        pass
+    sys.stdout = sys.stderr = Bitacora(open(LOG_FILE, "a", encoding="utf-8"))
+
+
+def cuadro(texto: str) -> None:
+    """Cuadro de diálogo de Windows (bloquea al hilo que lo muestra)."""
+    try:
+        ctypes.windll.user32.MessageBoxW(None, texto, "Time Tracker", 0x30 | 0x40000)  # advertencia, encima
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def avisar(texto: str) -> None:
-    """Aviso para el colaborador."""
+    """Aviso para el colaborador: en consola se imprime; con pythonw además se muestra un cuadro."""
     print(texto)
+    if SIN_CONSOLA:
+        threading.Thread(target=cuadro, args=(texto,), daemon=True).start()
 
 
 def salir_con_aviso(texto: str) -> None:
+    if SIN_CONSOLA:
+        cuadro(texto)
     sys.exit(texto)
 
 
@@ -925,6 +976,7 @@ def main() -> None:
     parser.add_argument("--logout", action="store_true", help="olvidar la sesión guardada")
     args = parser.parse_args()
 
+    preparar_salida()
     cfg = load_config()
     if args.logout:
         for k in ("refreshToken", "uid", "email"):
@@ -965,13 +1017,13 @@ def main() -> None:
                 session.login()
             # Sin consola (pythonw) no se puede pedir nada: se captura a la cola y se avisa.
         except UsuarioInactivo as e:
-            sys.exit(f"La cuenta está deshabilitada ({e}): no se captura nada (RF-CAP-08).")
+            salir_con_aviso(f"Tu cuenta del Time Tracker está deshabilitada ({e}): no se captura nada (RF-CAP-08).")
 
     user: dict = {}
     if not session.necesita_login:
         user = session.get_doc(f"users/{session.uid}") or {}
         if not user.get("active"):
-            sys.exit("El usuario no existe o está inactivo: no se captura nada (RF-CAP-08).")
+            salir_con_aviso("Tu usuario del Time Tracker no existe o está inactivo: no se captura nada (RF-CAP-08).")
 
     if args.configurar:
         print(
