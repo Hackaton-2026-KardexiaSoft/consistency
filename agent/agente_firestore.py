@@ -16,6 +16,9 @@ directo en Firestore con la sesión del colaborador, igual que la app web.
   el archivo PAUSA en la carpeta de configuración.
 - RF-CAP-07: la inactividad se envía como evento IDLE; la web pide el motivo.
 - RF-CAP-08: registra el equipo; un usuario inactivo no captura nada.
+- RF-CAP-09: ruta completa del documento activo en Excel, Word y PowerPoint (COM) o
+  del archivo con el que se abrió el programa.
+- RF-CAP-10: al volver de la inactividad, un globo en la bandeja recuerda indicar el motivo.
 - RNF-11 / HU-34: no captura hasta que el colaborador acepta el aviso.
 - RN-01: no toma capturas de pantalla ni registra teclas.
 

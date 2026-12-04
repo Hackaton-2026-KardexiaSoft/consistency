@@ -12,6 +12,9 @@ Captura, mientras la PC está en uso:
 - El título de esa ventana.
 - En Brave, Chrome o Edge (con la extensión instalada): el sitio y la ruta de la pestaña
   activa, **sin parámetros** (`https://sat.gob.mx/aplicacion`, nunca lo que va después de `?` o `#`).
+- En Excel, Word y PowerPoint, la **ruta completa** del documento activo (por ejemplo
+  `C:\Clientes\ACME\Contabilidad\Balanza noviembre.xlsx`); en otros programas, la del archivo
+  con el que se abrieron, si su nombre está en el título. Sirve para clasificar por cliente.
 - Los periodos de inactividad (sin teclado ni ratón, o con la sesión de Windows bloqueada).
 - Un estado en vivo del equipo para el monitor (cada ~15 s).
 
@@ -105,9 +108,32 @@ capturar y termina (RF-CAP-08).
 
 ## Uso diario
 
-- **Pausa privada:** desde el ícono de la bandeja (si están `pystray` y `Pillow`) o creando el
-  archivo `%APPDATA%\TimeTrackerAgent\PAUSA` (bórralo para reanudar). En pausa no se registra
-  nada y el monitor muestra `PAUSED`; ese tiempo no cuenta como inactividad.
+### Ícono en la bandeja del sistema
+
+El color dice qué está haciendo el agente: **verde** capturando, **gris** en pausa privada,
+**ámbar** sin sesión o sin conexión (los eventos esperan en la cola) y **rojo** detenido por
+usuario inactivo. Al pasar el ratón se ve el detalle. Con clic derecho:
+
+- **Pausa privada:** no se registra nada mientras está marcada; el monitor muestra `PAUSED` y
+  ese tiempo no cuenta como inactividad. Sin ícono, se pausa creando el archivo
+  `%APPDATA%\TimeTrackerAgent\PAUSA` (bórralo para reanudar).
+- **Abrir la bandeja de conciliación:** abre la web en la bandeja del rol del usuario
+  (`/operator/inbox`, `/supervisor/inbox` o `/admin/inbox`). La dirección sale de `webUrl` en
+  `config.json` o, si no está, de Firebase Hosting (`https://{projectId}.web.app`).
+- **Iniciar sesión…** (solo si la sesión venció): abre la consola de inicio de sesión; el
+  agente toma la sesión nueva sin reiniciarse.
+- **Salir:** cierra el tramo abierto, envía lo pendiente y termina.
+
+**Aviso al volver de la inactividad** (RF-CAP-10): al regresar después del umbral o más sin
+teclado ni ratón, aparece un globo con la duración y el horario («Estuviste inactivo 12 min
+(10:01–10:13)…») y las tres opciones para indicar el motivo en la bandeja de conciliación. Si
+se ignora, el periodo ya quedó como `IDLE` pendiente en la web.
+
+El ícono necesita `pystray` y `Pillow` (`instalar.ps1` los instala). Sin ellos el agente
+funciona igual, sin ícono, y los avisos van a la consola o a la bitácora.
+
+### Otros detalles
+
 - **Sin red:** los eventos se guardan en `%APPDATA%\TimeTrackerAgent\cola.db` (SQLite, cada
   evento cifrado con DPAPI) y se reenvían solos cuando vuelve la conexión. El id del evento es
   `{deviceId}_{inicio}`, así que reenviar nunca duplica. Si al entrar a Windows todavía no hay
@@ -133,7 +159,12 @@ python agente_firestore.py --configurar --pausar   # igual, pero espera Enter al
 - Muestrea cada 5 s la ventana al frente, la URL que manda la extensión y el tiempo sin
   teclado ni ratón (`GetLastInputInfo`, con `GetTickCount` en 32 bits sin signo para que no
   se rompa cuando el contador da la vuelta cada ~49.7 días).
-- Mientras la ventana (app + título + URL) no cambia, es un mismo tramo.
+- Mientras la ventana (app + título + URL) no cambia, es un mismo tramo. Al cambiar de ventana
+  se busca la ruta del documento (`path`): por COM en Excel, Word y PowerPoint, solo si el
+  nombre del documento aparece en el título (con varias instancias abiertas, COM podría dar el
+  de otra); en otros programas, el archivo de su línea de comandos si su nombre está en el
+  título. La búsqueda tiene un límite de 1.5 s para que un Office colgado no detenga el
+  muestreo; si no se encuentra, `path` va vacío.
 - **Inactividad:** al pasar `idleThresholdMin` minutos sin entrada (mínimo 1 min) se abre un
   tramo `IDLE` que empieza en la **última entrada**. Los tramos de ventana posteriores a esa
   entrada se retienen en memoria hasta saber si fueron trabajo (vuelve la entrada antes del
@@ -165,7 +196,7 @@ python agente_firestore.py --configurar --pausar   # igual, pero espera Enter al
 | `app` | string ≤ 300 | proceso al frente; vacío en `IDLE` |
 | `title` | string ≤ 1000 | título de la ventana; vacío en `IDLE` |
 | `url` | string ≤ 1000 | origen + ruta, sin query; vacío si no es navegador o en `IDLE` |
-| `path` | string | vacío (reservado) |
+| `path` | string ≤ 1000 | ruta completa del documento activo si se pudo obtener (Office por COM u otro programa por su línea de comandos; OneDrive sin query); vacío en `IDLE`, `SERVER`, navegadores y apps sin documento |
 | `start`, `end` | int (ms) | `end ≥ start`, `end − start ≤ 300 000` |
 | `durationSec` | int | segundos completos del trozo |
 | `kind` | string | `WINDOW`, `IDLE` o `SERVER` |
@@ -219,6 +250,9 @@ sesión, formato); el módulo se importa aunque falte `pywin32`.
 - Solo Windows. Las URLs solo en navegadores Chromium con la extensión.
 - Si Windows se apaga o se cierra la sesión sin detener el agente, se pierde el tramo abierto
   (como máximo los últimos 5 min) y lo retenido por inactividad sin resolver.
-- La pausa con el ícono de la bandeja requiere `pystray` y `Pillow` (vienen en
+- El ícono de la bandeja (pausa, avisos, salir) requiere `pystray` y `Pillow` (vienen en
   `requirements.txt`); si faltan, queda el archivo `PAUSA`.
+- La ruta del documento solo se obtiene en Excel, Word y PowerPoint de escritorio y en
+  programas que reciben el archivo al abrirse; si se abre otro archivo desde el mismo
+  programa (Archivo > Abrir), esos programas no la exponen y `path` va vacío.
 - Un cambio de cuenta mientras el agente corre lo detiene; hay que volver a abrirlo.
