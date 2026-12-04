@@ -843,7 +843,8 @@ def test_heartbeat_con_los_campos_de_devices(agente, monkeypatch):
     path, d = agente.s.enviados[-1]
     assert path == f"devices/{agente.s.uid}_{DEVICE}"
     assert set(d) == CAMPOS_DEVICE
-    assert d["status"] == "CAPTURING" and d["currentApp"] == "brave.exe" and d["currentUrl"] == "https://sat.gob.mx/aplicacion"
+    assert d["status"] == "CAPTURING" and d["currentApp"] == "brave.exe"
+    assert d["currentTitle"] == d["currentUrl"] == ""  # PRIV-07: el monitor solo ve la aplicación
     assert d["idle"] is False and d["userName"] == "Ana" and d["consentAt"] == T0
     assert isinstance(d["lastSync"], int) and isinstance(d["queued"], int)
 

@@ -1682,8 +1682,10 @@ class Agent:
                             "lastSync": int(time.time() * 1000),
                             "status": status,
                             "currentApp": recortar_utf16(cur["app"], MAX_APP),
-                            "currentTitle": recortar_utf16(cur["title"], 500),
-                            "currentUrl": recortar_utf16(cur["url"] or "", 500),
+                            # PRIV-07: el monitor en vivo solo ve la aplicación; el título y la URL van
+                            # únicamente en los eventos, que el colaborador revisa antes de la aprobación.
+                            "currentTitle": "",
+                            "currentUrl": "",
                             "idle": bool(cur["idle"]),
                             "consentAt": self.cfg.get("consentAt"),
                             "queued": self.q.size(),

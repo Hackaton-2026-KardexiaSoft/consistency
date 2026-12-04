@@ -18,7 +18,8 @@ Captura, mientras la PC está en uso:
   `C:\Clientes\ACME\Contabilidad\Balanza noviembre.xlsx`); en otros programas, la del archivo
   con el que se abrieron, si su nombre está en el título. Sirve para clasificar por cliente.
 - Los periodos de inactividad (sin teclado ni ratón, o con la sesión de Windows bloqueada).
-- Un estado en vivo del equipo para el monitor (cada ~15 s).
+- Un estado en vivo del equipo para el monitor (cada ~15 s): solo la aplicación al frente, sin
+  título ni URL.
 
 **No** toma capturas de pantalla, **no** registra teclas, **no** lee el contenido de las
 páginas ni de los documentos. Las aplicaciones y dominios excluidos por la administradora
@@ -242,8 +243,10 @@ sin partir caracteres, así un título largo nunca hace que Firestore rechace el
 ### `devices/{uid}_{deviceId}` (heartbeat cada ~15 s)
 
 `userId`, `userName`, `name`, `os`, `agentVersion`, `lastSync` (ms), `status`
-(`CAPTURING` | `PAUSED`), `currentApp`, `currentTitle`, `currentUrl` (vacíos si lo actual está
-excluido o en pausa), `idle` (bool), `consentAt` (ms o null) y `queued` (eventos en cola).
+(`CAPTURING` | `PAUSED`), `currentApp` (vacío si lo actual está excluido o en pausa),
+`currentTitle` y `currentUrl` (siempre vacíos: el monitor en vivo solo ve la aplicación; el
+título y la URL van únicamente en los eventos), `idle` (bool), `consentAt` (ms o null) y
+`queued` (eventos en cola).
 
 Las reglas (`firestore.rules`) solo aceptan estos documentos del propio usuario activo.
 
