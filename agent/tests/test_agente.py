@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -933,3 +934,106 @@ def test_receptor_rechaza_sin_cortar_la_conexion(monkeypatch):
 ])
 def test_limpiar_url(entrada, esperado):
     assert af.limpiar_url(entrada) == esperado
+
+
+# ------------------------------------------------------------------ bandeja del sistema (RF-CAP-06)
+def test_estado_de_la_bandeja(agente):
+    assert af.estado_agente(agente) == ("capturando", "capturando")
+    agente.current = {**agente.current, "idle": True}
+    assert af.estado_agente(agente) == ("capturando (inactivo)", "capturando")
+    agente.online = False
+    agente.q.put("x", evento())
+    assert af.estado_agente(agente) == ("sin conexión, 1 en cola", "aviso")
+    agente.paused = True
+    assert af.estado_agente(agente) == ("en pausa privada", "pausa")
+    agente.s.necesita_login = True
+    assert af.estado_agente(agente) == ("sin sesión, guardando en la cola", "aviso")
+    agente.inactivo = True
+    assert af.estado_agente(agente) == ("detenido (usuario inactivo)", "detenido")
+
+
+def test_url_de_la_bandeja_web(monkeypatch):
+    monkeypatch.delenv("FIRESTORE_EMULATOR_HOST", raising=False)
+    assert af.url_bandeja_web({"projectId": "siscount"}, {"role": "OPERATOR"}) == "https://siscount.web.app/operator/inbox"
+    assert af.url_bandeja_web({"projectId": "siscount"}, {"role": "SUPERVISOR"}).endswith("/supervisor/inbox")
+    assert af.url_bandeja_web({"projectId": "siscount"}, {"role": "SUPERUSER"}).endswith("/admin/inbox")
+    assert af.url_bandeja_web({"webUrl": "https://tt.ejemplo.mx/", "projectId": "x"}, {"role": "ADMIN"}) == "https://tt.ejemplo.mx/admin/inbox"
+    assert af.url_bandeja_web({}, {}) == ""
+    monkeypatch.setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8080")
+    assert af.url_bandeja_web({"projectId": "demo"}, {"role": "OPERATOR"}) == "http://localhost:5173/operator/inbox"
+
+
+def test_iniciar_sesion_desde_la_bandeja_abre_consola(monkeypatch, tmp_path):
+    (tmp_path / "pythonw.exe").write_text("")
+    (tmp_path / "python.exe").write_text("")
+    monkeypatch.setattr(af.sys, "executable", str(tmp_path / "pythonw.exe"))
+    exe, script, *resto = af.comando_login()
+    assert Path(exe).name == "python.exe" and Path(script).name == "agente_firestore.py"
+    assert resto == ["--login", "--pausar"]
+
+
+class IconoFalso:
+    def __init__(self, nombre, icono, titulo, menu=None):
+        self.icon, self.title, self.menu = icono, titulo, menu
+        self.visible = False
+        self.avisos: list[tuple[str, str]] = []
+        self.detenido = threading.Event()
+
+    def run(self, setup=None):
+        setup(self)  # pystray llama a setup en otro hilo; aquí basta con correrlo
+        self.detenido.wait(5)
+
+    def stop(self):
+        self.detenido.set()
+
+    def update_menu(self):
+        pass
+
+    def notify(self, mensaje, titulo=None):
+        self.avisos.append((mensaje, titulo))
+
+
+class ItemFalso:
+    def __init__(self, text, action, checked=None, radio=False, default=False, visible=True, enabled=True):
+        self.text, self.action, self.checked, self.visible, self.enabled = text, action, checked, visible, enabled
+
+
+def pystray_falso(monkeypatch):
+    import types
+
+    pystray = types.SimpleNamespace(Icon=IconoFalso, MenuItem=ItemFalso, Menu=lambda *items: list(items))
+    pystray.Menu.SEPARATOR = None
+    imagen = types.SimpleNamespace(new=lambda *a: types.SimpleNamespace())
+    dibujo = types.SimpleNamespace(Draw=lambda img: types.SimpleNamespace(ellipse=lambda *a, **k: None))
+    monkeypatch.setitem(sys.modules, "pystray", pystray)
+    monkeypatch.setitem(sys.modules, "PIL", types.SimpleNamespace(Image=imagen, ImageDraw=dibujo))
+
+
+def test_bandeja_pausa_avisa_y_sale(agente, monkeypatch):
+    pystray_falso(monkeypatch)
+    bandeja = af.Bandeja(agente)
+    assert bandeja.iniciar()
+    icono = bandeja.icon
+    items = {i.text if isinstance(i.text, str) else "estado": i for i in icono.menu if i}
+    for _ in range(50):
+        if icono.visible and icono.title == "Time Tracker: capturando":
+            break
+        time.sleep(0.05)
+    assert icono.visible and icono.title == "Time Tracker: capturando"
+    assert items["estado"].text(None) == "Time Tracker: capturando" and items["estado"].enabled is False
+    items["Pausa privada"].action(icono, None)
+    assert agente.tray_pause and items["Pausa privada"].checked(None)
+    assert not items["Iniciar sesión…"].visible(None)
+    agente.notificar("Estuviste inactivo")
+    assert icono.avisos == [("Estuviste inactivo", "Time Tracker")]
+    items["Salir"].action(icono, None)
+    assert agente.detener.is_set()
+    bandeja.cerrar()
+    assert not bandeja.hilo.is_alive()
+
+
+def test_sin_pystray_no_hay_bandeja_y_los_avisos_van_a_la_consola(agente, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "pystray", None)
+    assert af.Bandeja(agente).iniciar() is False
+    agente.notificar("hola")
+    assert "hola" in capsys.readouterr().out

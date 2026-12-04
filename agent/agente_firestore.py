@@ -42,9 +42,11 @@ import os
 import platform
 import socket
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
+import webbrowser
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -742,6 +744,7 @@ class Agent:
         self.avisado_login = False
         self.inactivo = False  # RF-CAP-08: usuario inactivo o deshabilitado; se deja de capturar
         self.revisar_ya = False  # pedir al hilo de sincronización que relea usuario y parámetros
+        self.notificar = print  # avisos breves; la bandeja los cambia por un globo de notificación
 
     # RF-CAP-05 / RN-08
     def excluded(self, app: str, url: str) -> bool:
@@ -1061,32 +1064,138 @@ class Agent:
             print("Agente detenido.")
 
 
-def start_tray(agent: Agent) -> None:
-    """Ícono en la bandeja con pausa privada (RF-CAP-06, IE-06). Opcional: requiere pystray y Pillow."""
-    try:
-        import pystray
-        from PIL import Image, ImageDraw
-    except ImportError:
-        print(f"(Sin bandeja del sistema: instala pystray y Pillow. Para pausar crea el archivo {PAUSE_FILE})")
-        return
+COLORES_BANDEJA = {"capturando": "#059669", "pausa": "#9ca3af", "aviso": "#d97706", "detenido": "#dc2626"}
 
-    def icon_image(color):
-        img = Image.new("RGB", (64, 64), "white")
-        ImageDraw.Draw(img).ellipse((8, 8, 56, 56), fill=color)
-        return img
 
-    def toggle(icon, _item):
-        agent.alternar_pausa()
-        icon.icon = icon_image("#9ca3af" if agent.tray_pause else "#059669")
-        icon.title = "Time Tracker: en pausa" if agent.tray_pause else "Time Tracker: capturando"
+def estado_agente(agent: Agent) -> tuple[str, str]:
+    """Texto y color del ícono de la bandeja según lo que está haciendo el agente."""
+    if agent.inactivo:
+        return "detenido (usuario inactivo)", "detenido"
+    if agent.s.necesita_login:
+        return "sin sesión, guardando en la cola", "aviso"
+    if agent.paused:
+        return "en pausa privada", "pausa"
+    if not agent.online:
+        return f"sin conexión, {agent.q.size()} en cola", "aviso"
+    return ("capturando (inactivo)" if agent.current.get("idle") else "capturando"), "capturando"
 
-    icon = pystray.Icon(
-        "time-tracker",
-        icon_image("#059669"),
-        "Time Tracker: capturando",
-        menu=pystray.Menu(pystray.MenuItem("Pausa privada", toggle, checked=lambda _i: agent.tray_pause)),
-    )
-    threading.Thread(target=icon.run, daemon=True).start()
+
+def url_bandeja_web(cfg: dict, user: dict) -> str:
+    """Bandeja de conciliación del usuario en la web: webUrl de config.json o Firebase Hosting."""
+    base = str(cfg.get("webUrl") or "").strip().rstrip("/")
+    if not base:
+        if os.environ.get("FIRESTORE_EMULATOR_HOST"):
+            base = "http://localhost:5173"  # npm run dev
+        elif cfg.get("projectId"):
+            base = f"https://{cfg['projectId']}.web.app"
+        else:
+            return ""
+    seccion = {"OPERATOR": "operator", "SUPERVISOR": "supervisor"}.get(user.get("role"), "admin")
+    return f"{base}/{seccion}/inbox"
+
+
+def comando_login() -> list[str]:
+    """Inicio de sesión en una consola nueva, aunque el agente corra con pythonw."""
+    exe = Path(sys.executable)
+    consola = exe.with_name("python.exe")
+    return [str(consola if consola.exists() else exe), str(Path(__file__).resolve()), "--login", "--pausar"]
+
+
+class Bandeja:
+    """Ícono en la bandeja del sistema (RF-CAP-06): estado, pausa privada, bandeja web, sesión y salir.
+
+    Opcional: requiere pystray y Pillow (instalar.ps1 los instala). Sin ellos la pausa se hace
+    con el archivo PAUSA y los avisos van a la consola o a agente.log.
+    """
+
+    def __init__(self, agent: Agent):
+        self.agent = agent
+        self.icon = None
+        self.hilo: threading.Thread | None = None
+        self.imagenes: dict = {}
+
+    def iniciar(self) -> bool:
+        try:
+            import pystray
+            from PIL import Image, ImageDraw
+        except ImportError:
+            print(f"(Sin bandeja del sistema: instala pystray y Pillow. Para pausar crea el archivo {PAUSE_FILE})")
+            return False
+        agent = self.agent
+
+        def imagen(color: str):
+            if color not in self.imagenes:
+                img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+                ImageDraw.Draw(img).ellipse((6, 6, 58, 58), fill=COLORES_BANDEJA[color])
+                self.imagenes[color] = img
+            return self.imagenes[color]
+
+        def pausar(_icon, _item):
+            agent.alternar_pausa()
+
+        def abrir_web(_icon, _item):
+            webbrowser.open(url_bandeja_web(agent.cfg, agent.user))
+
+        def iniciar_sesion(_icon, _item):
+            try:
+                subprocess.Popen(comando_login(), creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+            except OSError as e:
+                avisar(f"No se pudo abrir el inicio de sesión: {e}")
+
+        def salir(icon, _item):
+            print("Agente detenido desde la bandeja.")
+            agent.detener.set()
+
+        def refrescar(icon):
+            icon.visible = True
+            ultimo = None
+            while not agent.detener.is_set():
+                texto, color = estado_agente(agent)
+                if (texto, color, agent.tray_pause) != ultimo:
+                    ultimo = (texto, color, agent.tray_pause)
+                    icon.icon = imagen(color)
+                    icon.title = f"Time Tracker: {texto}"[:120]
+                    icon.update_menu()
+                agent.detener.wait(2)
+            icon.stop()
+
+        self.icon = pystray.Icon(
+            "time-tracker",
+            imagen("capturando"),
+            "Time Tracker",
+            menu=pystray.Menu(
+                pystray.MenuItem(lambda _i: f"Time Tracker: {estado_agente(agent)[0]}", None, enabled=False),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Pausa privada", pausar, checked=lambda _i: agent.tray_pause),
+                pystray.MenuItem(
+                    "Abrir la bandeja de conciliación", abrir_web, visible=bool(url_bandeja_web(agent.cfg, agent.user))
+                ),
+                pystray.MenuItem("Iniciar sesión…", iniciar_sesion, visible=lambda _i: agent.s.necesita_login),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Salir", salir),
+            ),
+        )
+        self.hilo = threading.Thread(target=self.icon.run, kwargs={"setup": refrescar}, name="bandeja", daemon=True)
+        self.hilo.start()
+        agent.notificar = self.notificar
+        return True
+
+    def notificar(self, texto: str) -> None:
+        try:
+            self.icon.notify(texto[:250], "Time Tracker")
+        except Exception:  # noqa: BLE001 - un aviso que no sale no detiene la captura
+            print(texto)
+
+    def cerrar(self) -> None:
+        """Quita el ícono antes de que termine el proceso (si no, queda uno «fantasma»)."""
+        if self.icon is None:
+            return
+        try:
+            self.icon.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.hilo:
+            self.hilo.join(timeout=5)
 
 
 def main() -> None:
@@ -1194,8 +1303,12 @@ def ejecutar(args: argparse.Namespace) -> None:
     agent = Agent(session, Queue(), cfg, user)
     if session.necesita_login:
         agent.aviso_sesion()
-    start_tray(agent)
-    agent.run()
+    bandeja = Bandeja(agent)
+    bandeja.iniciar()
+    try:
+        agent.run()
+    finally:
+        bandeja.cerrar()
 
 
 if __name__ == "__main__":
