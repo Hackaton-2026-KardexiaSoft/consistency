@@ -20,6 +20,8 @@ import { AppUser, Client, ClientRate, UserCost, Obligation, ObligationStatus, Pr
 import { activitySection, indexById, missingFields, obligationActivity, obligationStatus as OBLIGATION_STATUS, reportedTime, selectActivities, timeActivity } from './activityDetail'
 import ReportActivities from './ReportActivities'
 import ReportPrintout from './ReportPrintout'
+import { ChevronRight, FileSpreadsheet, FileText, Printer, RotateCw } from 'lucide-react'
+import { Field } from '../../components/ui'
 
 type ReportType = 'CLIENT_HOURS' | 'EMPLOYEE_HOURS' | 'OBLIGATIONS' | 'PROFITABILITY'
 
@@ -248,115 +250,128 @@ export default function ReportsPage() {
   return (
     <div className="min-w-0">
       <ReportPrintout report={blocked ? null : buildSummary(true)} records={records} issuer={profile?.name} logoRef={printLogo} />
-      <PageHeader title="Reportes" description="Configura el reporte y expórtalo a PDF, CSV o Excel" />
+      <PageHeader eyebrow="Análisis" title="Reportes" description="Configura el reporte, revisa la vista previa y expórtalo a PDF, CSV o Excel." />
 
-      <div className="grid grid-cols-[minmax(260px,1fr)_1.2fr] gap-[1.1rem] max-[860px]:grid-cols-1 print:block">
-        <div className="card print:hidden">
-          <h2>Configuración del reporte</h2>
-          <div className="detail-row">
-            <label htmlFor="report-type">Tipo de reporte</label>
-            <select id="report-type" value={type} onChange={(e) => setType(e.target.value as ReportType)}>
+      <div className="flex flex-wrap items-start gap-5 print:block">
+        <aside aria-label="Configuración del reporte" className="grid min-w-0 flex-[1_1_280px] gap-4 rounded-[10px] border border-solid border-border bg-surface p-5 print:hidden">
+          <h2 className="m-0 text-[1.15rem]">Configuración</h2>
+          <Field label="Tipo de reporte">
+            <select id="report-type" className="field w-full" value={type} onChange={(e) => setType(e.target.value as ReportType)}>
               {Object.entries(TYPE_LABEL).filter(([k]) => k !== 'PROFITABILITY' || canProfit).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
-          </div>
-          <div className="detail-row">
-            <label htmlFor="report-period">Periodo</label>
-            <select id="report-period" value={period} onChange={(e) => setPeriod(e.target.value)}>
+          </Field>
+          <Field label="Periodo">
+            <select id="report-period" className="field w-full" value={period} onChange={(e) => setPeriod(e.target.value)}>
               {monthOptions().map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             </select>
-          </div>
-          <div className="detail-row">
-            <label htmlFor="report-client">Cliente</label>
-            <select id="report-client" value={clientId} onChange={(e) => setClientId(e.target.value)}>
+          </Field>
+          <Field label="Cliente">
+            <select id="report-client" className="field w-full" value={clientId} onChange={(e) => setClientId(e.target.value)}>
               <option value="">Todos</option>
               {Array.from(clientNames, ([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
-          </div>
-          <div className="detail-row">
-            <label htmlFor="report-employee">Empleado</label>
-            <select id="report-employee" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+          </Field>
+          <Field label="Empleado">
+            <select id="report-employee" className="field w-full" value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
               <option value="">Todos</option>
               {Array.from(userNames, ([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
-          </div>
+          </Field>
           {type === 'OBLIGATIONS' && (
-            <div className="detail-row">
-              <label htmlFor="report-obligation-status">Estado de obligación</label>
-              <select
-                id="report-obligation-status"
-                value={obligationStatusFilter}
-                onChange={(e) =>
-                  setObligationStatusFilter(
-                    e.target.value as ObligationStatus | ''
-                  )
-                }
-              >
+            <Field label="Estado de obligación">
+              <select id="report-obligation-status" className="field w-full" value={obligationStatusFilter} onChange={(e) => setObligationStatusFilter(e.target.value as ObligationStatus | '')}>
                 <option value="">Todos</option>
-                {Object.entries(OBLIGATION_STATUS).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
+                {Object.entries(OBLIGATION_STATUS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-            </div>
+            </Field>
           )}
           {isHours && (
-            <label className="mx-0 mt-[0.4rem] mb-4 flex items-center gap-2 text-[0.88rem]">
-              <input type="checkbox" checked={withCharge} onChange={(e) => setWithCharge(e.target.checked)} />
+            <label className="inline-flex min-h-10 items-center gap-2 text-sm">
+              <input type="checkbox" className="size-4" checked={withCharge} onChange={(e) => setWithCharge(e.target.checked)} />
               Incluir cobro estimado
             </label>
           )}
-          <button className="btn w-full" disabled={blocked} onClick={handlePrint}>Generar PDF</button>
-          <div className="flex gap-2 mt-2">
-            <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('csv')}>Descargar CSV</button>
-            <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('xlsx')}>Descargar Excel</button>
+          <div className="grid gap-2 border-0 border-t border-solid border-border pt-4">
+            <button className="btn w-full" disabled={blocked} onClick={handlePrint}><Printer size={16} aria-hidden="true" /> Generar PDF</button>
+            <div className="flex gap-2">
+              <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('csv')}><FileText size={15} aria-hidden="true" /> CSV</button>
+              <button className="btn btn-ghost flex-1" disabled={blocked || exporting} onClick={() => handleExport('xlsx')}><FileSpreadsheet size={15} aria-hidden="true" /> Excel</button>
+            </div>
+            <p className="m-0 text-xs text-muted">El PDF abre el cuadro de impresión del navegador: elige «Guardar como PDF».</p>
           </div>
-          {exportError && <p role="alert" className="mt-[0.8rem] text-[0.78rem] font-semibold text-danger">{exportError}</p>}
-          {loadFailed ? <p role="alert">No se pudieron cargar los datos del reporte. <button type="button" onClick={() => setRetry(n => n + 1)}>Reintentar</button></p>
-            : loading ? <p role="status">Cargando los datos del reporte…</p>
+          {exportError && <p role="alert" className="alert alert-error m-0">{exportError}</p>}
+          {loadFailed ? <p role="alert" className="alert alert-error m-0 flex flex-wrap items-center gap-2">No se pudieron cargar los datos del reporte. <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRetry(n => n + 1)}><RotateCw size={14} aria-hidden="true" /> Reintentar</button></p>
+            : loading ? <p role="status" className="m-0 text-sm text-muted">Cargando los datos del reporte…</p>
             : <>
-              {incomplete > 0 && <p role="status">Registros por completar: {incomplete}. Abre «Completar detalle» antes de exportar.</p>}
-              {undated.length > 0 && <p role="status">Hay {undated.length} registro(s) sin fecha. Indica la fecha para ubicarlos en su periodo.</p>}
-              {!records.length && !undated.length && <p className="mt-[0.8rem] text-[0.78rem] text-muted">No hay registros para exportar con estos filtros.</p>}
+              {incomplete > 0 && <p role="status" className="alert alert-warning m-0">Registros por completar: <span className="font-mono font-semibold">{incomplete}</span>. Abre «Completar detalle» antes de exportar.</p>}
+              {undated.length > 0 && <p role="status" className="alert alert-warning m-0">Hay <span className="font-mono font-semibold">{undated.length}</span> registro(s) sin fecha. Indica la fecha para ubicarlos en su periodo.</p>}
+              {!records.length && !undated.length && <p className="m-0 text-sm text-muted">No hay registros para exportar con estos filtros.</p>}
             </>}
-          <p className="mt-[0.8rem] text-[0.78rem] text-muted">Se abre el cuadro de impresión del navegador: elige «Guardar como PDF».</p>
-        </div>
+        </aside>
 
-        <div className="card">
-          <h2>Resumen y actividades</h2>
-          <div className="rounded-[10px] border border-solid border-border bg-white p-[1.1rem] print:border-0 [&_h3]:m-0 [&_h3]:text-[1.05rem]">
-            <h3>{TYPE_LABEL[type]}</h3>
-            <p className="mx-0 mt-[0.2rem] mb-4 text-[0.78rem] text-muted">
-              {monthLabel(period)} · {clientId ? clientName(clientId) : 'Todos los clientes'} · {employeeId ? userName(employeeId) : 'Todos los empleados'}
-              <br />Generado el {new Date().toLocaleDateString('es-MX')}
+        <section aria-label="Vista previa del reporte" className="min-w-0 flex-[2_1_560px] rounded-[10px] border border-solid border-border bg-surface shadow-[0_6px_20px_rgba(20,28,46,0.05)] print:border-0 print:shadow-none">
+          <header className="grid gap-1 border-0 border-b-2 border-solid border-ink px-7 pt-7 pb-5">
+            <p className="m-0 flex items-center justify-between gap-3 text-[0.68rem] font-semibold tracking-[0.12em] text-muted uppercase"><span>Siscount · Despacho contable</span><span className="font-mono tracking-normal normal-case">Vista previa</span></p>
+            <h2 className="m-0 text-[1.6rem]">{TYPE_LABEL[type]}</h2>
+            <p className="m-0 text-sm text-muted">
+              <span className="font-mono text-ink">{monthLabel(period)}</span> · {clientId ? clientName(clientId) : 'Todos los clientes'} · {employeeId ? userName(employeeId) : 'Todos los empleados'}
             </p>
+            <p className="m-0 font-mono text-xs text-muted">Generado el {new Date().toLocaleDateString('es-MX', { day: '2-digit', month: 'long', year: 'numeric' })}</p>
+          </header>
+          <div className="px-7 py-6 [&_h3]:m-0">
 
             {loading || loadFailed || (isProfit && !canProfit) ? null : isProfit ? (
               profitability && <ProfitabilityView report={profitability} clientName={clientName} userName={userName} />
             ) : isHours ? (
               <>
-                {rows.length === 0 && <p className="text-[0.85rem] text-muted">Sin registros para estos filtros.</p>}
-                {rows.map((r) => (
-                  <div className={"bar-row" + " " + (withCharge ? "grid-cols-[110px_1fr_56px_80px]" : "grid-cols-[110px_1fr_56px]")} key={r.key}>
-                    <span className="bar-label">{r.name}</span>
-                    <div className="bar-track"><div className="bar-fill" style={{ width: `${(r.seconds / maxSeconds) * 100}%` }} /></div>
-                    <span className="bar-value">{formatClock(r.seconds)}</span>
-                    {withCharge && <span className="bar-value">{formatMoney(r.charge)}</span>}
-                  </div>
-                ))}
-                <div className="mt-[0.8rem] flex justify-between border-t border-solid border-border pt-[0.6rem] font-bold">
-                  <span>Total</span>
-                  <span>{formatClock(totalSeconds)}{withCharge && ` · ${formatMoney(totalCharge)}`}</span>
-                </div>
+                {rows.length === 0 && <p className="text-sm text-muted">Sin registros para estos filtros.</p>}
+                {rows.length > 0 && (
+                  <table className="w-full border-collapse text-sm">
+                    <thead>
+                      <tr className="text-left text-[0.68rem] tracking-[0.07em] text-muted uppercase">
+                        <th className="border-0 border-b border-solid border-border py-2 font-semibold">{type === 'CLIENT_HOURS' ? 'Cliente' : 'Empleado'}</th>
+                        <th className="w-[34%] border-0 border-b border-solid border-border py-2 font-semibold"><span className="sr-only">Proporción</span></th>
+                        <th className="border-0 border-b border-solid border-border py-2 text-right font-semibold">Horas</th>
+                        {withCharge && <th className="border-0 border-b border-solid border-border py-2 text-right font-semibold">Cobro (MXN)</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r) => (
+                        <tr key={r.key}>
+                          <td className="border-0 border-b border-solid border-subtle py-2.5 pr-3">{r.name}</td>
+                          <td className="border-0 border-b border-solid border-subtle py-2.5 pr-3"><div aria-hidden="true" className="bar-track h-2"><div className="bar-fill" style={{ width: `${(r.seconds / maxSeconds) * 100}%` }} /></div></td>
+                          <td className="border-0 border-b border-solid border-subtle py-2.5 text-right font-mono">{formatClock(r.seconds)}</td>
+                          {withCharge && <td className="border-0 border-b border-solid border-subtle py-2.5 pl-4 text-right font-mono">{formatMoney(r.charge)}</td>}
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="font-semibold">
+                        <td className="border-0 border-t-[3px] border-double border-ink py-3" colSpan={2}>Total</td>
+                        <td className="border-0 border-t-[3px] border-double border-ink py-3 text-right font-mono">{formatClock(totalSeconds)}</td>
+                        {withCharge && <td className="border-0 border-t-[3px] border-double border-ink py-3 pl-4 text-right font-mono">{formatMoney(totalCharge)}</td>}
+                      </tr>
+                    </tfoot>
+                  </table>
+                )}
+                {rows.length > 0 && <h3 className="mt-6 mb-2 text-[0.68rem] font-semibold tracking-[0.08em] text-muted uppercase">Desglose</h3>}
                 {rows.map(row => (
-                  <section key={row.key}>
-                    <h4>{row.name} · {formatClock(row.seconds)}</h4>
-                    <ul>{Array.from(row.detail, ([id, sub]) => (
-                      <li key={id}>{type === 'CLIENT_HOURS' ? userName(id) : clientName(id)} · {formatClock(sub.seconds)}
-                        <ul>{Array.from(sub.children, ([pid, project]) => (
-                          <li key={pid}>{projects.find(p => p.id === pid)?.name || (pid ? 'Proyecto ' + pid : 'Sin proyecto')} · {formatClock(project.seconds)}
-                            <ul>{Array.from(project.children, ([tid, task]) => (
-                              <li key={tid}>{tasks.find(t => t.id === tid)?.title || (tid ? 'Tarea ' + tid : 'Sin tarea')} · {formatClock(task.seconds)}
-                                <ul>{Array.from(task.children, ([activity, item]) => (
-                                  <li key={activity}>{activity || 'Sin descripción'} · {formatClock(item.seconds)}</li>
+                  <details key={row.key} className="group border-0 border-t border-solid border-subtle">
+                    <summary className="flex cursor-pointer list-none items-center gap-2 py-2.5 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+                      <ChevronRight size={15} aria-hidden="true" className="text-muted transition-transform group-open:rotate-90" />
+                      <span className="flex-1">{row.name}</span><span className="font-mono">{formatClock(row.seconds)}</span>
+                    </summary>
+                    <ul className="mt-0 mb-3 ml-6 list-none p-0 text-sm">{Array.from(row.detail, ([id, sub]) => (
+                      <li key={id} className="py-1">
+                        <span className="flex justify-between gap-3"><span>{type === 'CLIENT_HOURS' ? userName(id) : clientName(id)}</span><span className="font-mono">{formatClock(sub.seconds)}</span></span>
+                        <ul className="ml-4 list-none p-0 text-muted">{Array.from(sub.children, ([pid, project]) => (
+                          <li key={pid} className="py-0.5">
+                            <span className="flex justify-between gap-3"><span>{projects.find(pr => pr.id === pid)?.name || (pid ? 'Proyecto ' + pid : 'Sin proyecto')}</span><span className="font-mono">{formatClock(project.seconds)}</span></span>
+                            <ul className="ml-4 list-none p-0">{Array.from(project.children, ([tid, task]) => (
+                              <li key={tid} className="py-0.5">
+                                <span className="flex justify-between gap-3 text-[0.82rem]"><span>{tasks.find(t => t.id === tid)?.title || (tid ? 'Tarea ' + tid : 'Sin tarea')}</span><span className="font-mono">{formatClock(task.seconds)}</span></span>
+                                <ul className="ml-4 list-none p-0">{Array.from(task.children, ([activity, item]) => (
+                                  <li key={activity} className="flex justify-between gap-3 py-0.5 text-xs"><span>{activity || 'Sin descripción'}</span><span className="font-mono">{formatClock(item.seconds)}</span></li>
                                 ))}</ul>
                               </li>
                             ))}</ul>
@@ -364,10 +379,10 @@ export default function ReportsPage() {
                         ))}</ul>
                       </li>
                     ))}</ul>
-                  </section>
+                  </details>
                 ))}
                 {withCharge && (
-                  <p className="mt-[0.8rem] text-[0.78rem] text-muted">
+                  <p className="mt-4 text-xs text-muted">
                     Cobro estimado con la tarifa vigente de cada cliente en la fecha trabajada.
                     {unpriced > 0 && ` ${formatClock(unpriced)} corresponden a clientes o fechas sin tarifa definida y no se incluyen en el cobro.`}
                   </p>
@@ -375,24 +390,26 @@ export default function ReportsPage() {
               </>
             ) : (
               <>
-                <p className="mx-0 mt-[0.2rem] mb-4 text-[0.78rem] text-muted">
-                  Total: {obligationRows.length}
-                  {' · '}Pendientes: {statusCounts.PENDING}
-                  {' · '}En progreso: {statusCounts.IN_PROGRESS}
-                  {' · '}Cumplidas: {statusCounts.DONE}
-                  {' · '}Vencidas: {statusCounts.OVERDUE}
-                </p>
+                <dl className="m-0 mb-5 grid grid-cols-[repeat(auto-fit,minmax(90px,1fr))] gap-3">
+                  {([['Total', obligationRows.length, ''], ['Pendientes', statusCounts.PENDING, ''], ['En progreso', statusCounts.IN_PROGRESS, ''], ['Cumplidas', statusCounts.DONE, 'text-success-ink'], ['Vencidas', statusCounts.OVERDUE, 'text-danger']] as const).map(([label, value, cls]) => (
+                    <div key={label} className="grid gap-0.5 rounded-lg bg-canvas px-3 py-2.5">
+                      <dt className="text-[0.62rem] font-semibold tracking-[0.07em] text-muted uppercase">{label}</dt>
+                      <dd className={`m-0 font-mono text-xl font-medium ${cls}`}>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
                 <div className="min-w-0 overflow-x-auto print:overflow-visible">
                   <table className="report-table">
-                  <thead><tr><th>Obligación</th><th>Cliente</th><th>Responsable</th><th>Fecha límite</th><th>Estado</th></tr></thead>
-                  <tbody>
-                    {obligationRows.length === 0 && <tr><td colSpan={5} className="text-muted">Sin obligaciones en este periodo.</td></tr>}
-                    {obligationRows.map((o) => (
-                      <tr key={o.id}>
-                        <td>{o.name}</td><td>{clientName(o.clientId)}</td><td>{userName(o.assignedUserId)}</td><td>{o.dueDate}</td><td>{OBLIGATION_STATUS[o.status]}</td>
-                      </tr>
-                    ))}
-                  </tbody>
+                    <thead><tr><th>Obligación</th><th>Cliente</th><th>Responsable</th><th>Fecha límite</th><th>Estado</th></tr></thead>
+                    <tbody>
+                      {obligationRows.length === 0 && <tr><td colSpan={5} className="text-muted">Sin obligaciones en este periodo.</td></tr>}
+                      {obligationRows.map((o) => (
+                        <tr key={o.id}>
+                          <td className="font-semibold">{o.name}</td><td>{clientName(o.clientId)}</td><td>{userName(o.assignedUserId)}</td><td className="font-mono">{o.dueDate}</td>
+                          <td><span className={'pill ' + ({ PENDING: 'neutral', IN_PROGRESS: 'info', DONE: 'ok', OVERDUE: 'off' })[o.status]}>{OBLIGATION_STATUS[o.status]}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
                   </table>
                 </div>
               </>
@@ -400,7 +417,7 @@ export default function ReportsPage() {
             {!loadFailed && !loading && <ReportActivities key={type + period + clientId + employeeId + obligationStatusFilter}
               records={[...undated, ...records]} clients={directory.clients} users={directory.users} canEditClient={can(profile?.role, 'clients.edit')} />}
           </div>
-        </div>
+        </section>
       </div>
     </div>
   )

@@ -15,6 +15,8 @@ import { projectsService } from '../projects/projectsService'
 import { tasksService } from '../tasks/tasksService'
 import { useAuth, homeRouteForRole } from '../../hooks/useAuth'
 import { Activity, Client, Project, SuggestionStatus, Task, TimeSuggestion, TrackedApp } from '../../models'
+import { ArrowRight, Check, ChevronRight, Pencil, Sparkles, Trash2, X } from 'lucide-react'
+import { EmptyState, Field, KpiCard, KpiGrid, SegmentedControl } from '../../components/ui'
 
 const STATUS_LABEL: Record<SuggestionStatus, string> = { PENDING: 'Pendiente', APPROVED: 'Aprobada', DISCARDED: 'Rechazada' }
 const STATUS_PILL: Record<SuggestionStatus, string> = { PENDING: 'warn', APPROVED: 'ok', DISCARDED: 'off' }
@@ -59,38 +61,47 @@ export default function SuggestionsPage() {
   const sumSeconds = (st: SuggestionStatus) => byStatus(st).reduce((n, s) => n + s.duration, 0)
 
   return (
-    <div className="min-w-0">
-      <PageHeader title="Sugerencias de horas" description="Bloques de trabajo armados con lo que capturó la extensión · solo tú ves las tuyas" />
+    <div className="mx-auto min-w-0 max-w-[1000px]">
+      <PageHeader
+        eyebrow="Captura automática"
+        title="Sugerencias de horas"
+        description="Bloques de trabajo armados con lo que capturó la extensión. Solo tú ves las tuyas."
+        actions={<Link to={`${base}/activities`} className="btn btn-ghost no-underline">Historial de actividades <ArrowRight size={15} aria-hidden="true" /></Link>}
+      />
 
       {notice && (
-        <div className="alert alert-success">
-          {notice.text} {notice.to && <Link to={notice.to}>{notice.label}</Link>}
+        <div role="status" className="alert alert-success flex flex-wrap items-center gap-2">
+          {notice.text} {notice.to && <Link to={notice.to} className="font-semibold">{notice.label}</Link>}
         </div>
       )}
 
-      <div className="stats-grid">
-        <div className="stat-card"><span className="stat-label">Pendientes de revisar</span><span className="stat-value">{byStatus('PENDING').length}</span><span className="stat-sub">{fmtDur(sumSeconds('PENDING'))}</span></div>
-        <div className="stat-card"><span className="stat-label">Aprobadas</span><span className="stat-value">{byStatus('APPROVED').length}</span><span className="stat-sub">{fmtDur(sumSeconds('APPROVED'))} registradas</span></div>
+      <KpiGrid min={200}>
+        <KpiCard size="md" label="Pendientes de revisar" value={byStatus('PENDING').length} detail={fmtDur(sumSeconds('PENDING'))} />
+        <KpiCard size="md" label="Aprobadas" value={byStatus('APPROVED').length} detail={`${fmtDur(sumSeconds('APPROVED'))} registradas`} />
+        <KpiCard size="md" label="Rechazadas" value={byStatus('DISCARDED').length} />
+      </KpiGrid>
+
+      <div className="mb-4">
+        <SegmentedControl
+          label="Estado de las sugerencias"
+          value={tab}
+          onChange={(t) => { setTab(t); setNotice(null) }}
+          options={TABS.map((t) => ({ value: t, label: `${TAB_LABEL[t]} (${byStatus(t).length})` }))}
+        />
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-[0.4rem]">
-        {TABS.map((t) => (
-          <button key={t} aria-pressed={tab === t} className="btn btn-ghost text-[0.85rem] font-normal aria-pressed:border-brand aria-pressed:bg-brand aria-pressed:text-white aria-pressed:hover:bg-brand-hover" onClick={() => { setTab(t); setNotice(null) }}>
-            {TAB_LABEL[t]} ({byStatus(t).length})
-          </button>
-        ))}
-      </div>
-
-      {loading ? <p>Cargando…</p> : visible.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border bg-surface p-6 text-center text-muted">
-          {tab === 'PENDING'
-            ? <>Aún no tienes sugerencias pendientes. Ve al <Link to={`${base}/activities`}>Historial de actividades</Link> y usa «Sugerir horas del día» o selecciona actividades.</>
-            : tab === 'APPROVED' ? 'Todavía no has aprobado ninguna sugerencia.' : 'No has rechazado ninguna sugerencia.'}
-        </div>
+      {loading ? <p role="status" className="text-muted">Cargando…</p> : visible.length === 0 ? (
+        <EmptyState
+          icon={Sparkles}
+          title={tab === 'PENDING' ? 'No tienes sugerencias pendientes' : tab === 'APPROVED' ? 'Todavía no has aprobado ninguna sugerencia' : 'No has rechazado ninguna sugerencia'}
+          action={tab === 'PENDING' ? <Link to={`${base}/activities`} className="btn no-underline">Ir al historial de actividades</Link> : undefined}
+        >
+          {tab === 'PENDING' && 'En el historial usa «Sugerir horas del día» o selecciona actividades.'}
+        </EmptyState>
       ) : (
-        <div className="flex flex-col gap-[1.1rem]">
-          {visible.map((s) => <SuggestionCard key={s.id} s={s} lists={lists} base={base} onNotice={setNotice} />)}
-        </div>
+        <ul className="m-0 grid list-none gap-4 p-0">
+          {visible.map((s) => <li key={s.id}><SuggestionCard s={s} lists={lists} base={base} onNotice={setNotice} /></li>)}
+        </ul>
       )}
     </div>
   )
@@ -159,101 +170,96 @@ function SuggestionCard({ s, lists, base, onNotice }: { s: TimeSuggestion; lists
   }
 
   return (
-    <div className="card [&_summary]:cursor-pointer [&_summary]:text-[0.85rem] [&_summary]:font-semibold [&_summary]:text-brand">
-      <div className="flex flex-wrap items-baseline justify-between gap-4">
-        <div>
-          <strong>{new Date(s.startTime).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}</strong>
-          <span className="text-muted"> · {fmtTime(s.startTime)} – {fmtTime(s.endTime)}</span>
+    <article className="overflow-hidden rounded-[10px] border border-solid border-border bg-surface">
+      <header className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5">
+        <div className="grid gap-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <strong className="first-letter:uppercase">{new Date(s.startTime).toLocaleDateString('es-MX', { weekday: 'long', day: 'numeric', month: 'long' })}</strong>
+            <span className={'pill ' + STATUS_PILL[s.status]}>{STATUS_LABEL[s.status]}</span>
+          </span>
+          <span className="font-mono text-[0.82rem] text-muted">{fmtTime(s.startTime)} – {fmtTime(s.endTime)} · {s.activityIds.length} actividad(es)</span>
         </div>
-        <div className="text-[1.4rem] font-bold whitespace-nowrap text-brand">{fmtDur(s.duration)}</div>
-      </div>
-      <div className="mb-4 flex flex-wrap items-center gap-[0.4rem] text-[0.85rem] my-2 mx-0">
-        <span className={'pill ' + STATUS_PILL[s.status]}>{STATUS_LABEL[s.status]}</span>
-        {names.map((n) => <span key={n} className="chip-btn cursor-default">{n}</span>)}
-      </div>
-
-      {mode === 'edit' ? (
-        <div className="mt-[0.4rem]">
-          <div className="inline-form grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] border-0 p-0 mb-[0.6rem]">
-            <ActivityPicker clients={lists.clients} projects={lists.projects} tasks={lists.tasks} value={pick} onChange={setPick} />
-          </div>
-          <label className="form-field"><span>Descripción</span>
-            <input value={description} onChange={(e) => setDescription(e.target.value)} />
-          </label>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] items-center gap-[0.6rem] mt-[0.6rem]">
-            <label className="form-field"><span>Fecha</span>
-              <input type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} />
-            </label>
-            <label className="form-field"><span>Horas</span>
-              <input type="number" min={0} max={24} value={hours} onChange={(e) => setHours(Number(e.target.value))} aria-label="Horas" />
-            </label>
-            <label className="form-field"><span>Minutos</span>
-              <input type="number" min={0} max={59} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} aria-label="Minutos" />
-            </label>
-          </div>
-          {error && <div className="alert alert-error mt-[0.7rem]">{error}</div>}
-          <div className="mt-[0.8rem] flex flex-wrap gap-2">
-            <button className="btn btn-sm" disabled={busy} onClick={save}>Guardar cambios</button>
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setMode('view')}>Cancelar</button>
-          </div>
-        </div>
-      ) : (
-        <>
-          <p className="text-[0.85rem] text-muted my-[0.2rem] mx-0">
-            Cliente: <strong>{client?.name ?? 'por asignar'}</strong>
-            {project && <> · Proyecto: <strong>{project.name}</strong></>}
-            {task && <> · Tarea: <strong>{task.title}</strong></>}
-            {' '}· {s.activityIds.length} actividad(es)
-          </p>
-          {s.description && <p className="my-[0.2rem] mx-0 text-[0.9rem]">{s.description}</p>}
-          {s.status === 'DISCARDED' && <p className="text-[0.85rem] text-muted my-[0.2rem] mx-0">Motivo del rechazo: <em>{s.rejectReason}</em></p>}
-          {s.status === 'APPROVED' && <p className="text-[0.85rem] text-muted my-[0.2rem] mx-0">Ya forma parte de tu <Link to={`${base}/time-tracker`}>registro de tiempos</Link>.</p>}
-        </>
-      )}
-
-      {mode === 'reject' && (
-        <div className="mt-[0.6rem]">
-          <label className="form-field"><span>Motivo del rechazo</span>
-            <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej. fue trabajo personal" />
-          </label>
-          {error && <div className="alert alert-error mt-[0.7rem]">{error}</div>}
-          <div className="mt-[0.8rem] flex flex-wrap gap-2">
-            <button className="btn btn-danger btn-sm" disabled={busy} onClick={reject}>Rechazar sugerencia</button>
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setMode('view'); setError(null) }}>Cancelar</button>
-          </div>
+        <span className="font-mono text-[1.8rem] leading-none font-medium whitespace-nowrap text-ink">{fmtDur(s.duration)}</span>
+      </header>
+      {names.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 px-5 pt-3">
+          {names.map((n) => <span key={n} className="rounded-full bg-subtle px-2.5 py-0.5 text-xs font-semibold text-muted">{n}</span>)}
         </div>
       )}
 
-      <details>
-        <summary>Ver actividades</summary>
-        <div className="min-w-0 overflow-x-auto print:overflow-visible">
-          <table className="report-table mt-2">
-            <tbody>
-              {acts.map((a) => (
-                <tr key={a.id}>
-                  <td>{fmtTime(a.startTime)}</td>
-                  <td>{appNameOf(a.domain, lists.apps)}</td>
-                  <td>{a.title}</td>
-                  <td className="num">{fmtDur(a.duration)}</td>
-                </tr>
-              ))}
-              {acts.length < s.activityIds.length && <tr><td colSpan={4} className="text-muted">Hay actividades de esta sugerencia que ya no existen.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </details>
+      <div className="px-5 py-4">
+        {mode === 'edit' ? (
+          <div className="grid gap-3 rounded-lg bg-canvas p-4">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] gap-2.5 [&_select]:w-full">
+              <ActivityPicker clients={lists.clients} projects={lists.projects} tasks={lists.tasks} value={pick} onChange={setPick} />
+            </div>
+            <Field label="Descripción"><input className="field w-full" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-3">
+              <Field label="Fecha"><input className="field w-full font-mono" type="date" value={date} max={todayStr()} onChange={(e) => setDate(e.target.value)} /></Field>
+              <Field label="Horas"><input className="field w-full font-mono" type="number" min={0} max={24} value={hours} onChange={(e) => setHours(Number(e.target.value))} /></Field>
+              <Field label="Minutos"><input className="field w-full font-mono" type="number" min={0} max={59} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></Field>
+            </div>
+            {error && <div role="alert" className="alert alert-error m-0">{error}</div>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setMode('view')}>Cancelar</button>
+              <button className="btn btn-sm" disabled={busy} onClick={save}>Guardar cambios</button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid gap-1.5 text-sm">
+            <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))] gap-3">
+              <div className="grid gap-0.5"><dt className="text-[0.66rem] font-semibold tracking-[0.07em] text-muted uppercase">Cliente</dt><dd className={`m-0 ${client ? 'font-semibold' : 'text-warning-ink'}`}>{client?.name ?? 'Por asignar'}</dd></div>
+              <div className="grid gap-0.5"><dt className="text-[0.66rem] font-semibold tracking-[0.07em] text-muted uppercase">Proyecto</dt><dd className="m-0">{project?.name ?? '—'}</dd></div>
+              <div className="grid gap-0.5"><dt className="text-[0.66rem] font-semibold tracking-[0.07em] text-muted uppercase">Tarea</dt><dd className="m-0">{task?.title ?? '—'}</dd></div>
+            </dl>
+            {s.description && <p className="mx-0 mt-2 mb-0">{s.description}</p>}
+            {s.status === 'DISCARDED' && <p className="mx-0 mt-2 mb-0 rounded-md bg-danger-soft px-3 py-2 text-danger-ink">Motivo del rechazo: <em>{s.rejectReason}</em></p>}
+            {s.status === 'APPROVED' && <p className="mx-0 mt-2 mb-0 text-muted">Ya forma parte de tu <Link to={`${base}/time-tracker`}>registro de tiempos</Link>.</p>}
+          </div>
+        )}
+
+        {mode === 'reject' && (
+          <div className="mt-3 grid gap-3 rounded-lg bg-danger-soft/50 p-4">
+            <Field label="Motivo del rechazo"><input className="field w-full" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej. fue trabajo personal" /></Field>
+            {error && <div role="alert" className="alert alert-error m-0">{error}</div>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setMode('view'); setError(null) }}>Cancelar</button>
+              <button className="btn btn-danger btn-sm" disabled={busy} onClick={reject}>Rechazar sugerencia</button>
+            </div>
+          </div>
+        )}
+
+        <details className="group mt-3">
+          <summary className="inline-flex min-h-9 cursor-pointer list-none items-center gap-1.5 text-sm font-semibold text-action [&::-webkit-details-marker]:hidden">
+            <ChevronRight size={15} aria-hidden="true" className="transition-transform group-open:rotate-90" />Ver actividades
+          </summary>
+          <div className="min-w-0 overflow-x-auto print:overflow-visible">
+            <table className="report-table mt-2">
+              <tbody>
+                {acts.map((a) => (
+                  <tr key={a.id}>
+                    <td className="font-mono text-[0.8rem] whitespace-nowrap">{fmtTime(a.startTime)}</td>
+                    <td className="font-semibold">{appNameOf(a.domain, lists.apps)}</td>
+                    <td>{a.title}</td>
+                    <td className="num">{fmtDur(a.duration)}</td>
+                  </tr>
+                ))}
+                {acts.length < s.activityIds.length && <tr><td colSpan={4} className="text-muted">Hay actividades de esta sugerencia que ya no existen.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </div>
 
       {pending && mode === 'view' && (
-        <>
-          {error && <div className="alert alert-error mt-[0.7rem]">{error}</div>}
-          <div className="mt-[0.8rem] flex flex-wrap gap-2">
-            <button className="btn btn-sm" disabled={busy} onClick={approve}>Aprobar</button>
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={openEdit}>Editar</button>
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setError(null); setMode('reject') }}>Rechazar</button>
-            <button className="btn btn-ghost btn-sm" disabled={busy} onClick={remove} title="Deshace la sugerencia y libera sus actividades">Eliminar sugerencia</button>
-          </div>
-        </>
+        <footer className="flex flex-wrap items-center gap-2 border-0 border-t border-solid border-border bg-canvas px-5 py-3">
+          {error && <div role="alert" className="alert alert-error m-0 w-full">{error}</div>}
+          <button className="btn btn-sm" disabled={busy} onClick={approve}><Check size={14} aria-hidden="true" /> Aprobar</button>
+          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={openEdit}><Pencil size={13} aria-hidden="true" /> Editar</button>
+          <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setError(null); setMode('reject') }}><X size={14} aria-hidden="true" /> Rechazar</button>
+          <button className="btn btn-ghost btn-sm ml-auto text-muted" disabled={busy} onClick={remove} title="Deshace la sugerencia y libera sus actividades"><Trash2 size={13} aria-hidden="true" /> Eliminar</button>
+        </footer>
       )}
-    </div>
+    </article>
   )
 }

@@ -64,7 +64,7 @@ function DetailForm({ row, clients, users, canEditClient, onSave, onCancel }: Di
   }
 
   return <form className="print:hidden [&_label]:grid [&_label]:gap-[0.2rem] [&_textarea]:min-h-[3.4rem]" onSubmit={submit} aria-label="Datos de la actividad">
-    <fieldset className="grid min-w-0 gap-[0.65rem] border border-solid border-border" disabled={saving}>
+    <fieldset className="grid min-w-0 gap-3 rounded-lg border border-solid border-border bg-canvas p-4 [&_input]:min-h-10 [&_input]:rounded-lg [&_input]:border [&_input]:border-solid [&_input]:border-control [&_input]:bg-white [&_input]:px-3 [&_label]:text-[0.75rem] [&_label]:font-semibold [&_label]:text-muted [&_select]:min-h-10 [&_select]:rounded-lg [&_select]:border [&_select]:border-solid [&_select]:border-control [&_select]:bg-white [&_select]:px-3 [&_textarea]:rounded-lg [&_textarea]:border [&_textarea]:border-solid [&_textarea]:border-control [&_textarea]:bg-white [&_textarea]:p-3" disabled={saving}>
       <legend>Datos para el reporte</legend>
       {!row.sourceClientId && <label>Cliente
         <select required value={draft.clientId} onChange={e => selectClient(e.target.value)}>
@@ -107,15 +107,15 @@ export default function ReportActivities({ records, clients, users, canEditClien
   const [savedId, setSavedId] = useState<string | null>(null)
   if (!records.length) return null
   return <section>
-    <h4>Detalle de actividades por cliente</h4>
+    <h4 className="mt-8 mb-1 border-0 border-t border-solid border-border pt-6 font-display text-[1.05rem] font-semibold text-ink">Detalle de actividades por cliente</h4>
     {records.map(row => {
       const values = detailValues(row)
       const missing = missingFields(row.detail)
       const isEditing = editing?.id === row.id && editing.kind === row.kind
       return <article key={row.id} className="border-0 border-t border-solid border-border py-3">
         <dl className="mx-0 mt-0 mb-[0.65rem] grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-x-4 gap-y-2">{detailHeaders(row.kind).map((label, i) =>
-          <div key={label}><dt className="text-[0.8rem] text-muted">{label}</dt><dd className="mx-0 mt-[0.15rem] mb-0 wrap-anywhere whitespace-pre-wrap">{values[i] || 'Sin registrar'}</dd></div>)}</dl>
-        {missing.length > 0 && !isEditing && <p className="mt-[0.8rem] text-[0.78rem] text-muted">Falta completar {missing.join(', ')}.</p>}
+          <div key={label}><dt className="text-[0.66rem] font-semibold tracking-[0.07em] text-muted uppercase">{label}</dt><dd className="mx-0 mt-[0.15rem] mb-0 wrap-anywhere whitespace-pre-wrap">{values[i] || 'Sin registrar'}</dd></div>)}</dl>
+        {missing.length > 0 && !isEditing && <p className="mt-2 mb-2 inline-block rounded-full bg-warning-soft px-2.5 py-0.5 text-xs font-semibold text-warning-ink">Falta completar {missing.join(', ')}.</p>}
         {isEditing
           ? <DetailForm key={row.id} row={editing} clients={clients} users={users} canEditClient={canEditClient}
               onSave={() => {
