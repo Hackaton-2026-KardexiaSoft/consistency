@@ -657,17 +657,21 @@ service cloud.firestore {
       return !exists(/databases/$(database)/documents/weekApprovals/$(userId + '_' + weekKey));
     }
 
+    function validEvent(d) {
+      return d.kind in ['WINDOW', 'IDLE', 'SERVER']
+        && d.app is string && d.app.size() <= 300
+        && d.title is string && d.title.size() <= 1000
+        && d.url is string && d.url.size() <= 1000
+        && d.start is int && d.end is int && d.end >= d.start
+        && d.date is string;
+    }
+
     // Eventos crudos: los escribe el agente (o el simulador) con la sesión del propio colaborador.
+    // Al reenviar, el evento guardado también debe ser suyo: nadie se apropia del evento de otra persona.
     match /trackerEvents/{eventId} {
       allow read: if reviewer() || isMine(resource.data);
-      allow create, update: if isMine(request.resource.data)
-        && request.resource.data.kind in ['WINDOW', 'IDLE', 'SERVER']
-        && request.resource.data.app is string && request.resource.data.app.size() <= 300
-        && request.resource.data.title is string && request.resource.data.title.size() <= 1000
-        && request.resource.data.url is string && request.resource.data.url.size() <= 1000
-        && request.resource.data.start is int && request.resource.data.end is int
-        && request.resource.data.end >= request.resource.data.start
-        && request.resource.data.date is string;
+      allow create: if isMine(request.resource.data) && validEvent(request.resource.data);
+      allow update: if isMine(resource.data) && isMine(request.resource.data) && validEvent(request.resource.data);
       allow delete: if isAdminRole() || isMine(resource.data);
     }
 
