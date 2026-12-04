@@ -7,7 +7,7 @@ import type { ClassificationRule, IdlePeriod, TrackerBlock, TrackerEvent, WeekAp
 import { COL, processDay, useLive, useParams } from '../data'
 import { addDays, fmtDay, fmtHM, todayKey, weekKeyOf } from '../engine/dates'
 import { dayBlockers, planIdlePeriods, validateDay } from '../engine/consolidate'
-import { isExcluded } from '../engine/classify'
+import { isExcluded, suggestPattern } from '../engine/classify'
 import { ErrorNote, Stat, useClients } from '../ui'
 import BlockCard from './BlockCard'
 import IdleCard from './IdleCard'
@@ -301,9 +301,11 @@ export default function InboxPage() {
         <RuleModal
           block={modal.block}
           clientName={byId.get(modal.block.clientId)?.name ?? ''}
-          initialPattern={act.suggestPattern(modal.block)}
+          initialPattern={suggestPattern(modal.block)}
           onClose={() => setModal(null)}
-          onSave={(kind, pattern) => act.learnRule(profile, kind, pattern, modal.block.clientId, '').then(() => setMsg('Regla guardada: se aplicará en la siguiente clasificación.'))}
+          onSave={(kind, pattern) =>
+            act.learnRule(profile, kind, pattern, modal.block.clientId, '', modal.block.tools[0]?.app).then(() => setMsg('Regla guardada: se aplicará en la siguiente clasificación.'))
+          }
         />
       )}
       {modal?.kind === 'manual' && (

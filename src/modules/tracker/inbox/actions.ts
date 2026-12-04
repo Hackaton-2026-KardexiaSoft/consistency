@@ -6,6 +6,7 @@ import type { AppUser } from '../../../models'
 import type { ClassificationRule, Evidence, IdlePeriod, IdleReason, IdleResolution, ProcessKey, RuleKind, TrackerBlock } from '../types'
 import { OUTSIDE_REASONS } from '../types'
 import { audit, COL, rulesService } from '../data'
+import { isGenericPattern } from '../engine/classify'
 import { emptyBlock, mergeBlocks, splitMinutes } from '../engine/consolidate'
 
 const now = () => Date.now()
@@ -129,11 +130,13 @@ export async function createManual(
   return ref.id
 }
 
-// RF-CLA-07: guardar una regla aprendida al reasignar.
-export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string, clientId: string, process: ProcessKey | ''): Promise<void> {
+// RF-CLA-07: guardar una regla aprendida al reasignar. La regla vale para todo el despacho:
+// un texto genérico se rechaza (app: la herramienta principal del bloque).
+export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string, clientId: string, process: ProcessKey | '', app = ''): Promise<void> {
   const p = pattern.trim().toLowerCase()
   if (p.length < 3) throw new Error('El patrón debe tener al menos 3 caracteres.')
   if (p.length > 200) throw new Error('El patrón puede tener hasta 200 caracteres.')
+  if (isGenericPattern(p, app)) throw new Error('Ese texto es muy general: la regla se aplicaría a todo el despacho. Usa el nombre del archivo, el RFC o la razón social.')
   if (!clientId) throw new Error('Asigna un cliente al bloque antes de guardar la regla.')
   const rule: Omit<ClassificationRule, 'id'> = {
     kind,
@@ -148,16 +151,6 @@ export async function learnRule(actor: AppUser, kind: RuleKind, pattern: string,
   }
   const id = await rulesService.create(rule)
   await audit(actor, 'regla', id, 'aprender', null, rule)
-}
-
-// Patrón sugerido a partir de la herramienta principal del bloque: el nombre del archivo sin extensión ni app.
-export function suggestPattern(block: TrackerBlock): string {
-  const main = block.tools[0]?.title ?? ''
-  return main
-    .replace(/ - (Excel|Word|Brave|Google Chrome|Microsoft Edge|PowerPoint|Outlook).*$/i, '')
-    .replace(/\.(xlsx?|docx?|pdf|xml|csv)$/i, '')
-    .trim()
-    .slice(0, 60)
 }
 
 // ===== Inactividad (RF-CON-04, RF-INA-01 a 05, RN-19, RN-20) =====

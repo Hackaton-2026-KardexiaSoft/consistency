@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
 import type { ClassificationRule, LevelCost, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
-import { classifyClient, classifyEvents, classifyProcess, isExcluded, plannedOrderFor } from './classify'
+import { classifyClient, classifyEvents, classifyProcess, isExcluded, isGenericPattern, plannedOrderFor, suggestPattern } from './classify'
 import { consolidate, dayBlockers, emptyBlock, idlePeriodsFrom, mergeBlocks, mergeWithExisting, planIdlePeriods, splitMinutes } from './consolidate'
 import { clientMargins, freezeCost, levelCostAt, validateLevelCost } from './costing'
 import { canAssign, generateOrders, orderSemaphore, weeklyWorkload } from './orders'
@@ -120,6 +120,28 @@ describe('clasificación', () => {
     expect(plannedOrderFor('2026-10-29', [dic, oct], 'u1')?.id).toBe(oct.id)
     // Vencida en el mismo mes: ya no se propone.
     expect(plannedOrderFor('2026-10-31', [dic, oct], 'u1')).toBeUndefined()
+  })
+
+  it('reconoce textos demasiado generales para una regla de todo el despacho (RF-CLA-07)', () => {
+    for (const t of ['Bandeja de entrada', 'WhatsApp', '(3) WhatsApp', 'YouTube', 'Nueva pestaña', 'New Tab', 'Google', 'Inicio', 'Escritorio', 'Explorador de archivos', 'Documento1', 'Libro1.xlsx', 'Presentación2'])
+      expect(isGenericPattern(t), t).toBe(true)
+    expect(isGenericPattern('Bandeja de entrada - Outlook', 'OUTLOOK.EXE')).toBe(true)
+    expect(isGenericPattern('Bandeja de entrada - ana.cruz@despacho.mx')).toBe(true)
+    expect(isGenericPattern('web.whatsapp.com')).toBe(true)
+    expect(isGenericPattern('ab12')).toBe(true) // menos de 5 caracteres
+    expect(isGenericPattern('contpaqi', 'CONTPAQI.EXE')).toBe(true) // el nombre de la app
+    expect(isGenericPattern('contpaqi.exe', 'CONTPAQI.EXE')).toBe(true)
+    for (const t of ['Balanza noviembre Esperanza', 'Propuesta de servicios 2027', 'CBE020202CD2', 'Constructora Beta', 'WhatsApp - Constructora Beta', 'C:/Clientes/Beta', 'portal.facturacion.demo'])
+      expect(isGenericPattern(t, 'EXCEL.EXE'), t).toBe(false)
+  })
+
+  it('no sugiere una regla con un título genérico', () => {
+    const tools = (app: string, title: string) => ({ tools: [{ app, title, minutes: 6 }] })
+    expect(suggestPattern(tools('OUTLOOK.EXE', 'Bandeja de entrada - Outlook'))).toBe('')
+    expect(suggestPattern(tools('WhatsApp.exe', 'WhatsApp'))).toBe('')
+    expect(suggestPattern(tools('chrome.exe', 'YouTube - Google Chrome'))).toBe('')
+    expect(suggestPattern(tools('EXCEL.EXE', 'Balanza noviembre Esperanza.xlsx - Excel'))).toBe('Balanza noviembre Esperanza')
+    expect(suggestPattern({ tools: [] })).toBe('')
   })
 
   it('descarta apps y dominios excluidos (RN-08)', () => {

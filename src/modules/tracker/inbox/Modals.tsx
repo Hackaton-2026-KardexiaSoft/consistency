@@ -268,6 +268,9 @@ export function RuleModal({
       <p className="muted">
         Si guardas la regla, lo que contenga este texto se asignará a <strong>{clientName}</strong> en adelante (RF-CLA-07). Nunca contradice una ruta de cliente.
       </p>
+      <p className="muted">
+        <strong>La regla se aplica a todo el despacho.</strong>
+      </p>
       <div className="tt-form">
         <label>
           Buscar en
@@ -280,7 +283,7 @@ export function RuleModal({
         </label>
         <label>
           Texto
-          <input value={pattern} maxLength={200} onChange={(e) => setPattern(e.target.value)} />
+          <input value={pattern} maxLength={200} placeholder="Nombre del archivo, RFC o razón social" onChange={(e) => setPattern(e.target.value)} />
         </label>
         {block.tools[0] && <p className="muted">Herramienta principal: {block.tools[0].app} · {block.tools[0].title}</p>}
       </div>

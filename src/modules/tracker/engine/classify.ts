@@ -1,7 +1,7 @@
-// Motor de clasificación (RF-CLA-01 a 04, RF-CLA-08, RN-14 a RN-16, RN-23).
+// Motor de clasificación (RF-CLA-01 a 04, RF-CLA-07, RF-CLA-08, RN-14 a RN-16, RN-23).
 // Funciones puras: no tocan Firestore, así se prueban con Vitest.
 import type { Client } from '../../../models'
-import type { ClassificationRule, DetectionLevel, ProcessKey, TrackerEvent, WorkOrder } from '../types'
+import type { ClassificationRule, DetectionLevel, ProcessKey, TrackerBlock, TrackerEvent, WorkOrder } from '../types'
 
 export interface ClassifyContext {
   userId: string // dueño de los eventos: la orden planeada que se propone es la suya (RF-CLA-04)
@@ -166,6 +166,65 @@ export function classifyClient(
   if (aliasHits.size > 1) return { clientId: '', detection: 'NONE', ambiguous: [...aliasHits] }
 
   return { clientId: '', detection: 'NONE' }
+}
+
+// ===== Reglas aprendidas (RF-CLA-07) =====
+// Las reglas valen para todo el despacho: un título que aparece en el trabajo de todos reclasificaría
+// a todos los colaboradores (toda la bandeja de Outlook, WhatsApp o YouTube a un solo cliente).
+const GENERIC_TITLES = new Set([
+  // Correo y agenda
+  'bandeja de entrada', 'inbox', 'correo', 'correo electronico', 'mail', 'elementos enviados', 'enviados', 'sent items',
+  'bandeja de salida', 'outbox', 'borradores', 'drafts', 'calendario', 'calendar', 'contactos', 'gmail', 'outlook', 'microsoft outlook',
+  // Mensajería y reuniones
+  'whatsapp', 'whatsapp web', 'teams', 'microsoft teams', 'chat', 'chats', 'zoom', 'zoom meeting', 'meet', 'google meet', 'reunion', 'telegram', 'slack', 'skype',
+  // Navegador
+  'nueva pestana', 'pestana nueva', 'new tab', 'google', 'buscar con google', 'youtube', 'inicio', 'home', 'pagina de inicio', 'favoritos', 'historial',
+  'descargas', 'downloads', 'google chrome', 'chrome', 'microsoft edge', 'edge', 'brave', 'firefox', 'mozilla firefox',
+  // Office y Windows
+  'excel', 'word', 'powerpoint', 'sin titulo', 'untitled', 'escritorio', 'desktop', 'explorador de archivos', 'file explorer', 'este equipo',
+  'this pc', 'documentos', 'documents', 'configuracion', 'settings',
+])
+// Nombres que Office da a lo nuevo: Documento1, Libro1, Presentación1…
+const DEFAULT_NAME = /^(documento|document|libro|book|presentacion|presentation|hoja|sheet)\s*\d+$/
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/
+
+// Texto demasiado general para una regla: un título genérico (también con contador, «(3) WhatsApp», o
+// seguido de la app o de un correo, «Bandeja de entrada - ana@despacho.mx»), un dominio genérico
+// («web.whatsapp.com»), menos de 5 caracteres o el nombre de la app.
+export function isGenericPattern(text: string, app = ''): boolean {
+  const t = norm(text)
+    .replace(/^\(\d+\)\s*/, '')
+    .replace(/\.(xlsx?|docx?|pptx?|pdf|xml|csv|txt)$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const appName = norm(app).trim()
+  const appBase = appName.replace(/\.[a-z0-9]+$/, '')
+  const generic = (part: string) => {
+    const host = part.replace(/^[a-z]+:\/\//, '').replace(/\/$/, '')
+    return (
+      part.length < 5 ||
+      part === appName ||
+      part === appBase ||
+      GENERIC_TITLES.has(part) ||
+      DEFAULT_NAME.test(part) ||
+      EMAIL.test(part) ||
+      (HOST.test(host) && host.split('.').some((label) => GENERIC_TITLES.has(label)))
+    )
+  }
+  return t.length < 5 || t.split(/\s+[-–—|·]\s+/).every((part) => generic(part.trim()))
+}
+
+// Patrón sugerido a partir de la herramienta principal del bloque: el título sin app ni extensión.
+// Si es genérico no se sugiere nada: el contador escribe el archivo, el RFC o la razón social.
+export function suggestPattern(block: Pick<TrackerBlock, 'tools'>): string {
+  const main = block.tools[0]
+  const text = (main?.title ?? '')
+    .replace(/ - (Excel|Word|Brave|Google Chrome|Microsoft Edge|PowerPoint|Outlook).*$/i, '')
+    .replace(/\.(xlsx?|docx?|pdf|xml|csv)$/i, '')
+    .trim()
+    .slice(0, 60)
+  return isGenericPattern(text, main?.app ?? '') ? '' : text
 }
 
 // Orden planeada que se propone para Trabajo en servidor (RF-CLA-04, HU-26): la del propio usuario,
