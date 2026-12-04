@@ -4,6 +4,7 @@ import { collection, doc, getDocsFromServer, query } from 'firebase/firestore'
 import { db } from '../../../firebase/config'
 import { useAuth } from '../../../hooks/useAuth'
 import { useUsers } from '../../users/useUsers'
+import type { AppUser } from '../../../models'
 import type { TrackerBlock, WorkOrder } from '../types'
 import { ORDER_STATUS_LABEL, PROCESS_LABEL, type OrderStatus, type ProcessKey } from '../types'
 import { audit, COL, commitInChunks, ordersService, readScope, teamOf, useLive, useLiveFor } from '../data'
@@ -17,6 +18,10 @@ type Tab = 'orders' | 'agenda' | 'load'
 // Error inesperado: de Firestore (trae code), de programación (TypeError…) o algo que no es un Error.
 // Las validaciones son Error con mensaje en español: solo se muestran en pantalla.
 const unexpected = (e: unknown) => !(e instanceof Error) || e.name !== 'Error' || 'code' in e
+
+// RN-11: aviso cuando el responsable no tiene el nivel que pide la orden.
+const levelError = (u: Pick<AppUser, 'name' | 'level'> | undefined, requiredLevel: number) =>
+  `${u?.name} es nivel ${u?.level ?? 1}; esta orden requiere nivel ${requiredLevel} (RN-11).`
 
 export default function PlanningPage() {
   const { profile } = useAuth()
@@ -85,7 +90,7 @@ export default function PlanningPage() {
   const assign = (o: WorkOrder, userId: string) =>
     wrap(async () => {
       const u = userById.get(userId)
-      if (userId && !canAssign(u, o)) throw new Error(`${u?.name} es nivel ${u?.level ?? 1}; esta orden requiere nivel ${o.requiredLevel} (RN-11).`)
+      if (userId && !canAssign(u, o)) throw new Error(levelError(u, o.requiredLevel))
       const status: OrderStatus = userId ? (o.status === 'GENERATED' ? 'ASSIGNED' : o.status) : 'GENERATED'
       await ordersService.update(o.id, { assignedUserId: userId, status, updatedAt: Date.now() })
       await audit(profile, 'orden', o.id, 'asignar', { assignedUserId: o.assignedUserId }, { assignedUserId: userId })
@@ -390,12 +395,17 @@ function AdHocModal({
   const [assignedUserId, setAssigned] = useState('')
   const [isExtra, setIsExtra] = useState(false)
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const required = Number(level)
   const save = async () => {
     setError('')
+    setSaving(true)
     try {
       if (!clientId || !name.trim()) throw new Error('Cliente y nombre son obligatorios.')
+      if (!dueDate) throw new Error('Indica cuándo vence la orden.')
+      if (!(Number(hours) > 0)) throw new Error('Las horas estándar deben ser mayores a 0.')
       const u = staff.find((s) => s.id === assignedUserId)
-      if (u && !canAssign(u, { requiredLevel: Number(level) })) throw new Error(`${u.name} no tiene el nivel requerido.`)
+      if (u && !canAssign(u, { requiredLevel: required })) throw new Error(levelError(u, required))
       await onSave({
         clientId,
         templateKey: 'ADHOC',
@@ -404,7 +414,7 @@ function AdHocModal({
         period: dueDate.slice(0, 7),
         dueDate,
         assignedUserId,
-        requiredLevel: Number(level),
+        requiredLevel: required,
         standardHours: Number(hours),
         status: assignedUserId ? 'ASSIGNED' : 'GENERATED',
         isExtra,
@@ -415,6 +425,7 @@ function AdHocModal({
     } catch (e) {
       if (unexpected(e)) console.error(e)
       setError(e instanceof Error ? e.message : String(e))
+      setSaving(false)
     }
   }
   return (
@@ -457,8 +468,8 @@ function AdHocModal({
           <select value={assignedUserId} onChange={(e) => setAssigned(e.target.value)}>
             <option value="">— Sin asignar —</option>
             {staff.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name} (N{u.level ?? 1})
+              <option key={u.id} value={u.id} disabled={!canAssign(u, { requiredLevel: required })}>
+                {u.name} (N{u.level ?? 1}){!canAssign(u, { requiredLevel: required }) ? ' · nivel insuficiente' : ''}
               </option>
             ))}
           </select>
@@ -469,7 +480,7 @@ function AdHocModal({
       </div>
       {error && <p className="overdue">{error}</p>}
       <div className="modal-actions">
-        <button className="btn" onClick={save}>
+        <button className="btn" disabled={saving} onClick={save}>
           Crear
         </button>
         <button className="btn btn-ghost" onClick={onClose}>
