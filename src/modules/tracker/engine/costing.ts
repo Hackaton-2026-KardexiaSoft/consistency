@@ -132,6 +132,9 @@ export function feeHistoryAfterSave(
   if (!prev) return history
   const before = { monthlyFee: prev.monthlyFee ?? 0, extraHourlyRate: prev.extraHourlyRate ?? 0 }
   if (before.monthlyFee === (next.monthlyFee ?? 0) && before.extraHourlyRate === (next.extraHourlyRate ?? 0)) return history
+  // La primera iguala que se captura (antes no había iguala ni tarifa ni historial) vale también para los meses
+  // anteriores: es un dato que faltaba, no un cambio de precio. Así el mes simulado no queda «sin iguala».
+  if (!before.monthlyFee && !before.extraHourlyRate && !history.length) return history
   const until = shiftMonth(changeMonth, -1)
   if (history.some((h) => h.until === until)) return history
   return [...history, { until, ...before, changedAt, changedBy }].sort((a, b) => a.until.localeCompare(b.until))

@@ -153,6 +153,11 @@ describe('iguala de cada mes (RN-12)', () => {
     expect(feeHistoryAfterSave(undefined, { monthlyFee: 3900, extraHourlyRate: 650 }, '2026-12', 'admin', 1)).toEqual([])
   })
 
+  it('la primera iguala que se captura no deja historial: vale también para los meses anteriores', () => {
+    expect(feeHistoryAfterSave({ monthlyFee: 0, extraHourlyRate: 0 }, { monthlyFee: 3900, extraHourlyRate: 650 }, '2026-12', 'admin', 1)).toEqual([])
+    expect(feeForMonth({ monthlyFee: 3900, extraHourlyRate: 650, history: [] }, '2026-11').monthlyFee).toBe(3900)
+  })
+
   it('agrega la entrada nueva después de las anteriores', () => {
     const history = feeHistoryAfterSave({ monthlyFee: 4200, extraHourlyRate: 650, history: [h('2026-10', 3900)] }, { monthlyFee: 5000, extraHourlyRate: 650 }, '2027-02', 'admin', 3)
     expect(history.map((x) => [x.until, x.monthlyFee])).toEqual([
