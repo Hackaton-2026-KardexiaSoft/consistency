@@ -10,6 +10,7 @@ import { can } from '../services/permissions'
 import QuickTimer from '../modules/timeTracker/QuickTimer'
 import { Role } from '../models'
 import PanelUser from '../modules/panel_user/PanelUser'
+import { runDailyRetention } from '../modules/tracker/data'
 
 interface NavItem {
   label: string
@@ -195,6 +196,16 @@ export default function AppLayout() {
     loadingCheck,
     mustChangePassword
   ])
+
+  // ===== RETENCIÓN DEL TIME TRACKER (RNF-10) =====
+  // La primera sesión de administración del día borra los eventos crudos de más de 90 días.
+  useEffect(() => {
+    if (!profile?.active || loadingCheck || mustChangePassword) return
+    void runDailyRetention(profile).catch((err) => {
+      console.warn('No se pudo aplicar la retención de eventos:', err)
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.id, profile?.role, profile?.active, loadingCheck, mustChangePassword])
 
   if (!profile) return null
 
