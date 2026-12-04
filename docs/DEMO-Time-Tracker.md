@@ -83,6 +83,12 @@ $env:VITE_USE_FIREBASE_EMULATORS='true'; npm run dev
 
 Usuarios de prueba: `seed-admin@demo.test`, `seed-sup-1@demo.test`, `seed-sup-2@demo.test` y `seed-op-1@demo.test` a `seed-op-5@demo.test`. La contraseña está en `scripts/seed.mjs`. El coordinador de cada contador se ve en *Configuración del tracker → Colaboradores*.
 
+Con el emulador corriendo, las pruebas de las reglas del tracker por rol (RNF-08) usan su propio proyecto y no tocan los datos de la demo:
+
+```powershell
+npm run test:rules:tracker
+```
+
 ## 6. Agente de captura
 
 El agente para Windows está en `agent/` (detalle en `agent/README.md`). Escribe en `trackerEvents` y manda un latido a `devices` con el usuario de la plataforma; respeta las exclusiones y el umbral de inactividad de *Configuración del tracker* (si nadie ha guardado los parámetros, el agente usa 5 min, igual que la app).
