@@ -657,6 +657,42 @@ service cloud.firestore {
       return !exists(/databases/$(database)/documents/weekApprovals/$(userId + '_' + weekKey));
     }
 
+    function isDateKey(key) {
+      return key is string && key.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    // 'YYYY-MM-DD' -> medianoche UTC de ese día (solo aritmética de calendario).
+    function dayOf(key) {
+      return timestamp.date(int(key[0:4]), int(key[5:7]), int(key[8:10]));
+    }
+
+    // Lunes (YYYY-MM-DD) de la semana de una fecha, igual que engine/dates.ts weekKeyOf.
+    function weekKeyOfDate(key) {
+      let m = dayOf(key) - duration.value(dayOf(key).dayOfWeek() - 1, 'd');
+      return string(m.year()) + '-' + (m.month() < 10 ? '0' : '') + string(m.month())
+        + '-' + (m.day() < 10 ? '0' : '') + string(m.day());
+    }
+
+    // weekKey = lunes de la semana de date (engine/dates.ts weekKeyOf), sin fechas futuras (RN-04).
+    function datesOk(d) {
+      return isDateKey(d.date) && isDateKey(d.weekKey)
+        && dayOf(d.weekKey).dayOfWeek() == 1
+        && dayOf(d.date) >= dayOf(d.weekKey)
+        && dayOf(d.date) < dayOf(d.weekKey) + duration.value(7, 'd')
+        && dayOf(d.date) <= request.time + duration.value(1, 'd');
+    }
+
+    // RN-13: el coordinador revisa a quien tiene asignado (o a contadores sin coordinador);
+    // la administradora revisa a cualquiera. Nadie se revisa a sí mismo.
+    function canReview(userId) {
+      let owner = get(/databases/$(database)/documents/users/$(userId)).data;
+      return userId != request.auth.uid
+        && (isAdminRole()
+          || (hasAnyRole(['SUPERVISOR'])
+            && (owner.get('coordinatorId', '') == request.auth.uid
+              || (owner.role == 'OPERATOR' && owner.get('coordinatorId', '') in ['', null]))));
+    }
+
     function validEvent(d) {
       return d.kind in ['WINDOW', 'IDLE', 'SERVER']
         && d.app is string && d.app.size() <= 300
@@ -675,6 +711,68 @@ service cloud.firestore {
       allow delete: if isAdminRole() || isMine(resource.data);
     }
 
+    function validMinutes(d) {
+      return d.minutes is int && d.minutes > 0 && d.minutes <= 1440;
+    }
+
+    function blockShape(d) {
+      return datesOk(d)
+        && d.month == d.date[0:7]
+        && validMinutes(d)
+        && (d.status != 'CONFIRMED' || d.clientId != '');
+    }
+
+    function ownerBlockUpdate() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let keys = after.diff(before).affectedKeys();
+      return isMine(before)
+        && before.status != 'APPROVED'
+        && after.status in ['SUGGESTED', 'UNCLASSIFIED', 'PENDING', 'CONFIRMED', 'DISCARDED']
+        && !keys.hasAny(['frozenCost', 'frozenHourlyCost', 'frozenLevel', 'frozenCostId', 'approvedBy', 'approvedAt', 'userId', 'date', 'weekKey', 'month', 'createdAt'])
+        && (!keys.hasAny(['returnComment']) || after.returnComment == '')
+        && (before.status != 'DISCARDED' || after.status == 'DISCARDED')
+        // processDay toma como nuevos los eventos que ningún bloque referencia: la lista solo crece (RN-18).
+        && after.get('eventIds', []).hasAll(before.get('eventIds', []))
+        // RF-CON-08: el rastro del ajuste no se borra.
+        && (before.origin == 'AUTO' || after.origin != 'AUTO')
+        && (!keys.hasAny(['adjustReason']) || after.adjustReason.size() >= 3)
+        && validMinutes(after)
+        && (after.status != 'CONFIRMED' || after.clientId != '')
+        && weekOpen(request.auth.uid, before.weekKey);
+    }
+
+    // RN-06: costo = minutos / 60 x costo por hora, congelado al aprobar.
+    function frozenOk(before, after) {
+      return (after.frozenHourlyCost == null && after.frozenCost == null)
+        || (after.frozenHourlyCost is number && after.frozenHourlyCost > 0
+          && after.frozenCost is number
+          && math.abs(after.frozenCost - before.minutes / 60.0 * after.frozenHourlyCost) < 0.01);
+    }
+
+    // CU-07: aprobar, devolver o reabrir. Solo esos campos; nunca minutos, cliente, dueño ni fecha.
+    function reviewerBlockUpdate() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let keys = after.diff(before).affectedKeys();
+      return canReview(before.userId)
+        && keys.hasOnly(['status', 'frozenLevel', 'frozenHourlyCost', 'frozenCost', 'frozenCostId', 'approvedBy', 'approvedAt', 'returnComment', 'updatedAt'])
+        && (
+          (before.status == 'CONFIRMED' && after.status == 'APPROVED'
+            && after.approvedBy == request.auth.uid && after.approvedAt is int
+            && after.returnComment == ''
+            && after.frozenLevel == get(/databases/$(database)/documents/users/$(before.userId)).data.get('level', null)
+            && frozenOk(before, after)
+            && existsAfter(/databases/$(database)/documents/weekApprovals/$(before.userId + '_' + before.weekKey)))
+          || (before.status == 'CONFIRMED' && after.status == 'PENDING'
+            && keys.hasOnly(['status', 'returnComment', 'updatedAt'])
+            && after.returnComment is string && after.returnComment.size() >= 3)
+          || (before.status == 'APPROVED' && after.status == 'CONFIRMED'
+            && after.frozenLevel == null && after.frozenHourlyCost == null && after.frozenCost == null
+            && after.approvedBy == '' && after.approvedAt == null)
+        );
+    }
+
     // Bloques: el colaborador concilia los suyos; el coordinador aprueba, devuelve o reabre.
     match /trackerBlocks/{blockId} {
       allow read: if reviewer() || isMine(resource.data);
@@ -682,17 +780,19 @@ service cloud.firestore {
         || (isMine(request.resource.data)
           && request.resource.data.status in ['SUGGESTED', 'UNCLASSIFIED', 'PENDING']
           && request.resource.data.frozenCost == null
+          && request.resource.data.frozenHourlyCost == null
+          && request.resource.data.frozenLevel == null
+          && request.resource.data.approvedBy == ''
+          && request.resource.data.approvedAt == null
+          && request.resource.data.returnComment == ''
+          && blockShape(request.resource.data)
           && weekOpen(request.auth.uid, request.resource.data.weekKey));
-      allow update: if reviewer()
-        || (isMine(resource.data)
-          && resource.data.status != 'APPROVED'
-          && request.resource.data.status in ['SUGGESTED', 'UNCLASSIFIED', 'PENDING', 'CONFIRMED', 'DISCARDED']
-          && request.resource.data.userId == resource.data.userId
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['frozenCost', 'frozenHourlyCost', 'frozenLevel', 'approvedBy', 'approvedAt', 'userId', 'date', 'weekKey'])
-          && (resource.data.status != 'DISCARDED' || request.resource.data.status == 'DISCARDED')
-          && weekOpen(request.auth.uid, resource.data.weekKey));
+      allow update: if isAdminRole() || reviewerBlockUpdate() || ownerBlockUpdate();
+      // RN-18: un bloque descartado con eventos no se borra (processDay lo volvería a crear).
       allow delete: if isAdminRole()
-        || (isMine(resource.data) && resource.data.status != 'APPROVED' && weekOpen(request.auth.uid, resource.data.weekKey));
+        || (isMine(resource.data) && resource.data.status != 'APPROVED'
+          && (resource.data.status != 'DISCARDED' || resource.data.get('eventIds', []).size() == 0)
+          && weekOpen(request.auth.uid, resource.data.weekKey));
     }
 
     function evidenceOk(d) {
