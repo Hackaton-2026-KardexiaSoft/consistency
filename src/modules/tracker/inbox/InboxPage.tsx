@@ -142,7 +142,8 @@ export default function InboxPage() {
       setMsg(`Día confirmado: ${n} bloque(s).`)
     })
 
-  const selectedBlocks = blocks.filter((b) => selected.has(b.id))
+  // Un bloque confirmado o descartado con su propio botón se queda marcado: ya no cuenta como seleccionado.
+  const selectedBlocks = toReview.filter((b) => selected.has(b.id))
 
   const simulate = () =>
     run(async () => {

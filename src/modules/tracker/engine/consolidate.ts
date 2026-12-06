@@ -355,6 +355,9 @@ export function mergeBlocks(blocks: TrackerBlock[]): Partial<TrackerBlock> {
   if (blocks.length < 2) throw new Error('Para fusionar se necesitan dos o más bloques.')
   const days = new Set(blocks.map((b) => b.date))
   if (days.size > 1) throw new Error('Solo se pueden fusionar bloques del mismo día.')
+  // Un bloque descartado o aprobado que quedó seleccionado devolvía sus minutos al bloque que queda (RN-18).
+  if (blocks.some((b) => b.status === 'DISCARDED' || b.status === 'APPROVED'))
+    throw new Error('No se pueden fusionar bloques descartados ni aprobados.')
   // RN-02: un bloque es de un solo cliente y proceso; fusionar dos clientes pasaba las horas de uno al otro.
   // Los bloques sin cliente sí se pueden unir a uno con cliente.
   const assigned = blocks.filter((b) => b.clientId)

@@ -98,6 +98,12 @@ describe('fusionar bloques (RN-02, RF-CON-03)', () => {
     expect(() => mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', 'A', 'NOMINAS', 51)])).toThrow(/mismo cliente y proceso/)
   })
 
+  it('no devuelve los minutos de un bloque descartado o aprobado que quedó seleccionado', () => {
+    const gone = { ...blk('c', 'A', 'IMPUESTOS', 30), status: 'DISCARDED' } as TrackerBlock
+    expect(() => mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), gone])).toThrow(/descartados ni aprobados/)
+    expect(() => mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), { ...gone, status: 'APPROVED' } as TrackerBlock])).toThrow(/descartados ni aprobados/)
+  })
+
   it('sí une bloques del mismo cliente y proceso, o sin cliente', () => {
     expect(mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', 'A', 'IMPUESTOS', 51)]).minutes).toBe(93)
     expect(mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', '', 'OTROS', 8)]).minutes).toBe(50)
