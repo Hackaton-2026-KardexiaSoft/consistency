@@ -98,6 +98,7 @@ export default function IdleCard({ period, clients, locked, hasConfirmed, onSave
         {header}
         <select
           className={`field ${reason ? '' : 'tt-missing'}`}
+          aria-label="Motivo de la inactividad"
           value={reason}
           disabled={locked}
           onChange={(e) => {
@@ -113,8 +114,8 @@ export default function IdleCard({ period, clients, locked, hasConfirmed, onSave
             </option>
           ))}
         </select>
-        <input className="field" placeholder="Nota (opcional): cliente, lugar, asunto…" value={note} disabled={locked} onChange={(e) => setNote(e.target.value)} />
-        <select className="field" value={resolution} disabled={locked} onChange={(e) => setResolution(e.target.value as Exclude<IdleResolution, 'PENDING'>)}>
+        <input className="field" aria-label="Nota" placeholder="Nota (opcional): cliente, lugar, asunto…" value={note} disabled={locked} onChange={(e) => setNote(e.target.value)} />
+        <select className="field" aria-label="Qué hacer con este tiempo" value={resolution} disabled={locked} onChange={(e) => setResolution(e.target.value as Exclude<IdleResolution, 'PENDING'>)}>
           {(['DISCARD', 'KEEP', 'ACTIVITY'] as const).map((r) => (
             <option key={r} value={r}>
               {IDLE_RESOLUTION_LABEL[r]}

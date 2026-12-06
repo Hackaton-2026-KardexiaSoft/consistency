@@ -45,7 +45,7 @@ export default function BlockCard(p: Props) {
         </span>
         <ClientSelect clients={p.clients} value={b.clientId} disabled={!editable} onChange={(clientId) => p.onReassign({ clientId, orderId: '' })} />
         <ProcessSelect value={b.process} disabled={!editable} onChange={(process) => p.onReassign({ process })} />
-        <select className="field" value={b.orderId} disabled={!editable || !b.clientId} onChange={(e) => p.onReassign({ orderId: e.target.value })}>
+        <select className="field" aria-label="Orden" value={b.orderId} disabled={!editable || !b.clientId} onChange={(e) => p.onReassign({ orderId: e.target.value })}>
           <option value="">— Sin orden —</option>
           {clientOrders.map((o) => (
             <option key={o.id} value={o.id}>

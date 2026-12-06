@@ -46,7 +46,7 @@ export function ProcessSelect({
   allowEmpty?: boolean
 }) {
   return (
-    <select className="field" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as ProcessKey)}>
+    <select className="field" aria-label="Proceso" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as ProcessKey)}>
       {allowEmpty && <option value="">— Proceso —</option>}
       {PROCESS_KEYS.map((p) => (
         <option key={p} value={p}>
@@ -71,7 +71,7 @@ export function ClientSelect({
   placeholder?: string
 }) {
   return (
-    <select className={`field ${value ? '' : 'tt-missing'}`} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+    <select className={`field ${value ? '' : 'tt-missing'}`} aria-label="Cliente" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
       <option value="">{placeholder}</option>
       {clients
         .filter((c) => c.status !== 'INACTIVE' || c.id === value)

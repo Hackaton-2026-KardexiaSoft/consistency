@@ -151,7 +151,7 @@ export default function PlanningPage() {
               ▶
             </button>
           </div>
-          <select className="field" value={filterUser} onChange={(e) => setFilterUser(e.target.value)}>
+          <select className="field" aria-label="Filtrar por colaborador" value={filterUser} onChange={(e) => setFilterUser(e.target.value)}>
             <option value="">Todo el equipo</option>
             {staff.map((u) => (
               <option key={u.id} value={u.id}>
@@ -219,7 +219,7 @@ export default function PlanningPage() {
                       </td>
                       <td>{byId.get(o.clientId)?.name ?? '—'}</td>
                       <td>
-                        <select className="field" value={o.assignedUserId} onChange={(e) => assign(o, e.target.value)} disabled={busy}>
+                        <select className="field" aria-label={`Asignar ${o.name}`} value={o.assignedUserId} onChange={(e) => assign(o, e.target.value)} disabled={busy}>
                           <option value="">— Sin asignar —</option>
                           {staff.map((u) => (
                             <option key={u.id} value={u.id} disabled={!canAssign(u, o)}>
@@ -232,6 +232,7 @@ export default function PlanningPage() {
                       <td className="num">
                         <input
                           type="number"
+                          aria-label={`Horas estándar de ${o.name}`}
                           min="0.5"
                           step="0.5"
                           defaultValue={o.standardHours}
@@ -240,7 +241,7 @@ export default function PlanningPage() {
                         />
                       </td>
                       <td>
-                        <select className="field" value={o.status} onChange={(e) => setStatus(o, e.target.value as OrderStatus)}>
+                        <select className="field" aria-label={`Estado de ${o.name}`} value={o.status} onChange={(e) => setStatus(o, e.target.value as OrderStatus)}>
                           {(Object.keys(ORDER_STATUS_LABEL) as OrderStatus[]).map((s) => (
                             <option key={s} value={s}>
                               {ORDER_STATUS_LABEL[s]}
