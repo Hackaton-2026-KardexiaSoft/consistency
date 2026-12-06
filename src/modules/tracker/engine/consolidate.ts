@@ -99,6 +99,10 @@ export function consolidate(events: ClassifiedEvent[], userId: string, now = Dat
   return blocks.sort((a, b) => a.start - b.start)
 }
 
+// Id de un bloque automático nuevo: su primer evento solo puede estar en un bloque. Dos pestañas o dos
+// equipos que procesan el mismo día a la vez escriben el mismo documento y no duplican las horas (RN-18).
+export const autoBlockId = (b: Pick<NewBlock, 'userId' | 'eventIds'>): string => `${b.userId}_${b.eventIds[0]}`
+
 export interface MergePlan {
   create: NewBlock[]
   update: { id: string; data: Partial<TrackerBlock> }[]

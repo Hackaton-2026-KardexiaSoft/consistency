@@ -36,7 +36,7 @@ import type {
 } from './types'
 import { DEFAULT_PARAMS } from './types'
 import { classifyEvents } from './engine/classify'
-import { consolidate, mergeWithExisting, planIdlePeriods } from './engine/consolidate'
+import { autoBlockId, consolidate, mergeWithExisting, planIdlePeriods } from './engine/consolidate'
 import { feeForMonth, feeHistoryAfterSave } from './engine/costing'
 import { monthOf, todayKey } from './engine/dates'
 import { retentionCutoff, retentionDue } from './engine/retention'
@@ -388,11 +388,16 @@ export interface ProcessResult {
   idle: number
 }
 
-export async function processDay(
-  userId: string,
-  date: string,
-  ctx: { clients: Client[]; rules: ClassificationRule[]; orders: WorkOrder[]; params: TrackerParams }
-): Promise<ProcessResult> {
+type ProcessCtx = { clients: Client[]; rules: ClassificationRule[]; orders: WorkOrder[]; params: TrackerParams }
+
+// Una pestaña a la vez por persona y día: con la bandeja abierta en dos pestañas, las dos procesaban
+// los mismos eventos nuevos y duplicaban los bloques. La que espera vuelve a leer y ya no encuentra nada.
+export async function processDay(userId: string, date: string, ctx: ProcessCtx): Promise<ProcessResult> {
+  const run = () => processDayNow(userId, date, ctx)
+  return typeof navigator !== 'undefined' && navigator.locks ? await navigator.locks.request(`processDay:${userId}:${date}`, run) : run()
+}
+
+async function processDayNow(userId: string, date: string, ctx: ProcessCtx): Promise<ProcessResult> {
   const [evSnap, blSnap, idSnap] = await Promise.all([
     getDocs(query(collection(db, COL.events), where('userId', '==', userId), where('date', '==', date))),
     getDocs(query(collection(db, COL.blocks), where('userId', '==', userId), where('date', '==', date))),
@@ -420,10 +425,7 @@ export async function processDay(
   const idle = planIdlePeriods(fresh, savedIdle, userId, ctx.params.idleThresholdMin)
 
   const ops: ((b: ReturnType<typeof writeBatch>) => void)[] = []
-  for (const nb of plan.create) {
-    const ref = doc(collection(db, COL.blocks))
-    ops.push((b) => b.set(ref, nb))
-  }
+  for (const nb of plan.create) ops.push((b) => b.set(doc(db, COL.blocks, autoBlockId(nb)), nb))
   for (const up of plan.update) ops.push((b) => b.update(doc(db, COL.blocks, up.id), up.data))
   for (const p of idle.create) {
     const { id, ...data } = p

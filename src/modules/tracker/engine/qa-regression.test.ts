@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
 import type { TrackerBlock, TrackerEvent } from '../types'
 import { classifyClient, classifyEvents } from './classify'
-import { consolidate, emptyBlock, mergeBlocks, mergeWithExisting } from './consolidate'
+import { autoBlockId, consolidate, emptyBlock, mergeBlocks, mergeWithExisting } from './consolidate'
 import { toDateKey } from './dates'
 import { generateOrders } from './orders'
 import type { AppUser } from '../../../models'
@@ -60,6 +60,19 @@ describe('englobe incremental (RN-03)', () => {
     blocks[0].minutes += 5 // p. ej. inactividad mantenida en esta actividad
     processDay(events, blocks)
     expect([blocks[0].minutes, blocks[0].minutesMeasured]).toEqual([25, 20])
+  })
+})
+
+describe('bandeja abierta en dos pestañas (RN-18)', () => {
+  it('dos procesos simultáneos del mismo día escriben los mismos bloques, no el doble', () => {
+    const nine = new Date(2026, 11, 4, 9).getTime()
+    const events = [ev(nine, 600, 'esperanza.xlsx'), ev(nine + 600_000, 300, 'Bandeja - Outlook'), ev(nine + 900_000, 600, 'esperanza.xlsx')]
+    // Las dos pestañas leen el día antes de que la otra escriba: los dos planes crean bloques.
+    const plan = () => mergeWithExisting(consolidate(classifyEvents(events, ctx), 'u1', 0), [], 0, events).create.map(autoBlockId)
+    const [tab1, tab2] = [plan(), plan()]
+    expect(tab1.length).toBeGreaterThan(1)
+    expect(new Set(tab1).size).toBe(tab1.length)
+    expect(tab2).toEqual(tab1)
   })
 })
 
