@@ -318,7 +318,7 @@ test('Eventos crudos (trackerEvents)', async (t) => {
 test('Bloques (trackerBlocks)', async (t) => {
   await t.test('el contador crea bloques propios sin costo en semana abierta', async () => {
     const db = as('op1')
-    await assertSucceeds(setDoc(doc(db, 'trackerBlocks', 'nuevo-op1'), block('op1')))
+    await assertSucceeds(setDoc(doc(db, 'trackerBlocks', 'nuevo-op1'), block('op1', { eventIds: ['ev-op1'] })))
     await assertFails(setDoc(doc(db, 'trackerBlocks', 'con-costo'), block('op1', { frozenCost: 100 })))
     await assertFails(setDoc(doc(db, 'trackerBlocks', 'ya-aprobado'), block('op1', { status: 'APPROVED' })))
     await assertFails(setDoc(doc(db, 'trackerBlocks', 'con-comentario'), block('op1', { returnComment: 'hola' })))
@@ -759,5 +759,35 @@ test('Tipos de los campos que pintan las pantallas del coordinador', async (t) =
     await assertFails(setDoc(doc(as('op1'), 'devices', 'op1_pc-op1'), device('op1', { name: { x: 1 } })))
     await assertFails(setDoc(doc(as('op1'), 'devices', 'op1_pc-op1'), device('op1', { os: 123 })))
     await assertSucceeds(setDoc(doc(as('op1'), 'devices', 'op1_pc-op1'), device('op1')))
+  })
+})
+
+// QA 2026-12-06 (RN-17, RF-CON-08): desde la consola se inflaban los minutos de un bloque automático sin rastro.
+test('Minutos de un bloque automático', async (t) => {
+  const seed = (id, extra = {}) =>
+    env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), 'trackerBlocks', id), block('op1', { eventIds: ['e1', 'e2'], ...extra })))
+  await t.test('no se cambian los minutos ni lo medido sin eventos nuevos', async () => {
+    await seed('auto-1')
+    const ref = doc(as('op1'), 'trackerBlocks', 'auto-1')
+    await assertFails(updateDoc(ref, { minutes: 600 }))
+    await assertFails(updateDoc(ref, { minutes: 900, minutesMeasured: 900 }))
+    await assertFails(updateDoc(ref, { minutes: 900, minutesMeasured: 30, eventIds: ['e1', 'e2', 'e3'] }))
+    await assertFails(updateDoc(ref, { origin: 'Ajustado', minutes: 600, adjustReason: 'Junta interna' }))
+  })
+  await t.test('processDay y fusionar sí suman eventos nuevos, con lo extra intacto', async () => {
+    await seed('auto-2')
+    await assertSucceeds(updateDoc(doc(as('op1'), 'trackerBlocks', 'auto-2'), { minutes: 45, minutesMeasured: 45, eventIds: ['e1', 'e2', 'e3'], end: T0 + 45 * 60000 }))
+    await seed('auto-extra', { minutes: 35, minutesMeasured: 30 })
+    await assertSucceeds(updateDoc(doc(as('op1'), 'trackerBlocks', 'auto-extra'), { minutes: 50, minutesMeasured: 45, eventIds: ['e1', 'e2', 'e3'] }))
+  })
+  await t.test('ajustar con motivo sigue permitido', async () => {
+    await seed('auto-3')
+    await assertSucceeds(updateDoc(doc(as('op1'), 'trackerBlocks', 'auto-3'), { minutes: 600, origin: 'ADJUSTED', adjustReason: 'Junta interna' }))
+  })
+  await t.test('no se crea un bloque automático sin eventos ni con minutos de más', async () => {
+    const db = as('op1')
+    await assertFails(setDoc(doc(db, 'trackerBlocks', 'fabricado-1'), block('op1', { minutes: 480, minutesMeasured: 480, eventIds: [] })))
+    await assertFails(setDoc(doc(db, 'trackerBlocks', 'fabricado-2'), block('op1', { minutes: 480, minutesMeasured: 30, eventIds: ['e9'] })))
+    await assertSucceeds(setDoc(doc(db, 'trackerBlocks', 'manual-ok'), block('op1', { origin: 'MANUAL', minutes: 60, minutesMeasured: 0, status: 'PENDING' })))
   })
 })

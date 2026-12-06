@@ -740,6 +740,8 @@ service cloud.firestore {
     // Tipos de los campos que pintan las pantallas del coordinador: un mapa o una lista en su lugar las tumbaba.
     function blockFields(d) {
       return d.clientId is string && d.process is string && d.orderId is string
+        // Otro valor no muestra la etiqueta «Ajustado» en la bandeja ni en la aprobación.
+        && d.origin in ['AUTO', 'ADJUSTED', 'MANUAL']
         && d.tools is list && d.tools.size() <= 50 && d.eventIds is list
         && d.get('note', '') is string && d.get('note', '').size() <= 2000
         && d.get('adjustReason', '') is string && d.get('adjustReason', '').size() <= 500
@@ -769,6 +771,11 @@ service cloud.firestore {
         && after.get('eventIds', []).hasAll(before.get('eventIds', []))
         // RF-CON-08: el rastro del ajuste no se borra.
         && (before.origin == 'AUTO' || after.origin != 'AUTO')
+        // RN-17: en Automático los minutos solo cambian con eventos nuevos (processDay, fusionar) y
+        // conservan lo sumado aparte; cambiarlos de otro modo es un ajuste con origen y motivo.
+        && (after.origin != 'AUTO' || !keys.hasAny(['minutes', 'minutesMeasured'])
+          || (after.eventIds.size() > before.get('eventIds', []).size()
+            && after.minutes - after.minutesMeasured == before.minutes - before.minutesMeasured))
         && (!keys.hasAny(['adjustReason']) || after.adjustReason.size() >= 3)
         && validMinutes(after)
         && blockFields(after)
@@ -827,6 +834,10 @@ service cloud.firestore {
           && request.resource.data.approvedBy == ''
           && request.resource.data.approvedAt == null
           && request.resource.data.returnComment == ''
+          // Un bloque medido automáticamente nace de eventos (processDay) y sin minutos extra.
+          && (request.resource.data.origin != 'AUTO'
+            || (request.resource.data.eventIds.size() > 0
+              && request.resource.data.minutes == request.resource.data.minutesMeasured))
           && blockShape(request.resource.data)
           && weekOpen(request.auth.uid, request.resource.data.weekKey));
       allow update: if isAdminRole() || reviewerBlockUpdate() || ownerBlockUpdate();
