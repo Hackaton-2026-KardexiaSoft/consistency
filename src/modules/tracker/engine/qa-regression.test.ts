@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
 import type { TrackerBlock, TrackerEvent } from '../types'
 import { classifyClient, classifyEvents } from './classify'
-import { consolidate, mergeWithExisting } from './consolidate'
+import { consolidate, emptyBlock, mergeBlocks, mergeWithExisting } from './consolidate'
 import { toDateKey } from './dates'
 
 const client = (id: string, aliases: string[]): Client =>
@@ -71,5 +71,20 @@ describe('ruta raíz del cliente (RF-CLA-01)', () => {
     expect(classifyClient(e, cs)).toEqual({ clientId: 'Y', detection: 'PATH' })
     const own = { ...ev(at, 60, 'balanza.xlsx - Excel'), path: String.raw`C:\Clientes\Beta\balanza.xlsx` }
     expect(classifyClient(own, cs)).toEqual({ clientId: 'X', detection: 'PATH' })
+  })
+})
+
+describe('fusionar bloques (RN-02, RF-CON-03)', () => {
+  const blk = (id: string, clientId: string, process: string, minutes: number) =>
+    ({ ...emptyBlock('u1', '2026-12-03', 0), id, clientId, process, minutes, minutesMeasured: minutes }) as TrackerBlock
+
+  it('no pasa las horas de un cliente a otro', () => {
+    expect(() => mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', 'B', 'NOMINAS', 51)])).toThrow(/mismo cliente y proceso/)
+    expect(() => mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', 'A', 'NOMINAS', 51)])).toThrow(/mismo cliente y proceso/)
+  })
+
+  it('sí une bloques del mismo cliente y proceso, o sin cliente', () => {
+    expect(mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', 'A', 'IMPUESTOS', 51)]).minutes).toBe(93)
+    expect(mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', '', 'OTROS', 8)]).minutes).toBe(50)
   })
 })

@@ -351,6 +351,12 @@ export function mergeBlocks(blocks: TrackerBlock[]): Partial<TrackerBlock> {
   if (blocks.length < 2) throw new Error('Para fusionar se necesitan dos o más bloques.')
   const days = new Set(blocks.map((b) => b.date))
   if (days.size > 1) throw new Error('Solo se pueden fusionar bloques del mismo día.')
+  // RN-02: un bloque es de un solo cliente y proceso; fusionar dos clientes pasaba las horas de uno al otro.
+  // Los bloques sin cliente sí se pueden unir a uno con cliente.
+  const assigned = blocks.filter((b) => b.clientId)
+  if (new Set(assigned.map((b) => `${b.clientId}|${b.process}`)).size > 1) {
+    throw new Error('Solo se pueden fusionar bloques del mismo cliente y proceso. Reasigna primero el que no corresponda.')
+  }
   const [first] = blocks
   return {
     minutes: blocks.reduce((s, b) => s + b.minutes, 0),
