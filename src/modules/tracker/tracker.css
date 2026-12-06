@@ -31,6 +31,8 @@
 .tt-block.tt-returned { border-left: 4px solid var(--danger); }
 .tt-block-head { display: grid; grid-template-columns: 24px 92px minmax(180px, 1.3fr) minmax(140px, 1fr) minmax(140px, 1fr) 90px auto; gap: .6rem; align-items: center; }
 .tt-block-head .field { width: 100%; }
+/* La casilla de selección medía 13 px: objetivo táctil mínimo (WCAG 2.5.8). */
+.tt-block-head > input[type=checkbox] { width: 20px; height: 20px; margin: 0; }
 .tt-time { font-family: Consolas, monospace; font-size: .82rem; color: var(--muted); }
 .tt-minutes { font-family: Consolas, monospace; font-weight: 700; font-size: 1.05rem; text-align: right; }
 .tt-minutes small { display: block; font-weight: 400; font-size: .7rem; color: var(--muted); }
