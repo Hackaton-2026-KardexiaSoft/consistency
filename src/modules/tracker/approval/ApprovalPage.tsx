@@ -211,7 +211,7 @@ export default function ApprovalPage() {
         <Stat label="Personas" value={rows.length} sub={closedWeeksLabel(rows.filter((r) => r.approval).length)} />
       </div>
 
-      <table className="data-table">
+      <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
         <thead>
           <tr>
             <th>Colaborador</th>
@@ -258,7 +258,7 @@ export default function ApprovalPage() {
             </tr>
           )}
         </tbody>
-      </table>
+      </table></div>
 
       {person && (
         <div className="card" style={{ marginTop: '1.2rem' }}>
@@ -303,7 +303,7 @@ export default function ApprovalPage() {
                 <h3 style={{ fontSize: '.95rem', textTransform: 'capitalize', margin: '.6rem 0' }}>
                   {fmtDay(d)} · {fmtHM(list.reduce((s, b) => s + b.minutes, 0))}
                 </h3>
-                <table className="data-table">
+                <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
                   <tbody>
                     {list.map((b) => (
                       <tr key={b.id}>
@@ -361,7 +361,7 @@ export default function ApprovalPage() {
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               </div>
             )
           })}

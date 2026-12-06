@@ -245,7 +245,7 @@ function ClientsTab({ actor }: { actor: AppUser }) {
         <input className="field" placeholder="Buscar cliente, RFC o alias" value={search} onChange={(e) => setSearch(e.target.value)} />
         <span className="muted">Los clientes se dan de alta en el módulo Clientes; aquí se capturan los datos que usa el tracker.</span>
       </div>
-      <table className="data-table">
+      <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
         <thead>
           <tr>
             <th>Cliente</th>
@@ -277,7 +277,7 @@ function ClientsTab({ actor }: { actor: AppUser }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
       {editing && (
         <ClientEditor
           client={editing}
@@ -466,7 +466,7 @@ function PeopleTab({ actor }: { actor: AppUser }) {
   return (
     <>
       {view}
-      <table className="data-table">
+      <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
         <thead>
           <tr>
             <th>Colaborador</th>
@@ -530,7 +530,7 @@ function PeopleTab({ actor }: { actor: AppUser }) {
               )
             })}
         </tbody>
-      </table>
+      </table></div>
     </>
   )
 }
@@ -569,7 +569,7 @@ function CostsTab({ actor }: { actor: AppUser }) {
         <h2>Costo por hora por nivel</h2>
         <p className="muted">El costo de cada bloque se congela al aprobar con el costo vigente del nivel del colaborador en esa fecha (RN-06).</p>
         <ErrorNote text={costs.error} />
-        <table className="data-table">
+        <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
           <thead>
             <tr>
               <th>Nivel</th>
@@ -605,7 +605,7 @@ function CostsTab({ actor }: { actor: AppUser }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       </div>
       <div className="card">
         <h2>Nueva vigencia</h2>
@@ -687,7 +687,7 @@ function RulesTab({ actor }: { actor: AppUser }) {
           </button>
         </div>
       </div>
-      <table className="data-table">
+      <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
         <thead>
           <tr>
             <th>Tipo</th>
@@ -752,7 +752,7 @@ function RulesTab({ actor }: { actor: AppUser }) {
             </tr>
           )}
         </tbody>
-      </table>
+      </table></div>
     </>
   )
 }
@@ -768,7 +768,7 @@ function AuditTab() {
         <span className="muted">Solo inserción: nadie puede editarla (RF-ADM-06). Últimos 300 movimientos.</span>
       </div>
       <ErrorNote text={log.error} />
-      <table className="data-table">
+      <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
         <thead>
           <tr>
             <th>Fecha</th>
@@ -796,7 +796,7 @@ function AuditTab() {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </>
   )
 }

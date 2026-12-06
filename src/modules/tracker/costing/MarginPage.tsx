@@ -121,7 +121,7 @@ export default function MarginPage() {
             <br />
             Periodo: {fmtMonth(month)} · Horas aprobadas: <strong>{fmtHM(total)}</strong>
           </p>
-          <table className="data-table">
+          <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
             <thead>
               <tr>
                 <th>Fecha</th>
@@ -142,7 +142,7 @@ export default function MarginPage() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           <p className="muted" style={{ marginTop: '1rem' }}>
             Solo incluye horas aprobadas por el coordinador. Generado el {new Date().toLocaleString('es-MX')}.
           </p>
@@ -211,7 +211,7 @@ export default function MarginPage() {
       </div>
 
       {tab === 'clients' && (
-        <table className="data-table">
+        <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
           <thead>
             <tr>
               <th>Cliente</th>
@@ -262,11 +262,11 @@ export default function MarginPage() {
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       )}
 
       {tab === 'process' && (
-        <table className="data-table">
+        <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
           <thead>
             <tr>
               <th>Servicio</th>
@@ -289,11 +289,11 @@ export default function MarginPage() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
 
       {tab === 'orders' && (
-        <table className="data-table">
+        <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
           <thead>
             <tr>
               <th>Orden</th>
@@ -325,11 +325,11 @@ export default function MarginPage() {
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       )}
 
       {tab === 'extras' && (
-        <table className="data-table">
+        <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
           <thead>
             <tr>
               <th>Fecha</th>
@@ -360,7 +360,7 @@ export default function MarginPage() {
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       )}
     </div>
   )

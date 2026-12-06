@@ -35,7 +35,7 @@ export default function MonitorPage() {
       <h1>Monitor en vivo</h1>
       <p className="page-subtitle">Equipos con el agente de captura: estado, aplicación activa y eventos en cola, sin títulos ni URLs. Se actualiza solo; un equipo sin sincronizar en 3 minutos aparece sin conexión.</p>
       <ErrorNote text={devices.error} />
-      <table className="data-table">
+      <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
         <thead>
           <tr>
             <th>Estado</th>
@@ -81,7 +81,7 @@ export default function MonitorPage() {
             </tr>
           )}
         </tbody>
-      </table>
+      </table></div>
     </div>
   )
 }

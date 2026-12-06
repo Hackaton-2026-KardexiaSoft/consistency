@@ -290,7 +290,7 @@ function ClientsTab({ actor, active }: { actor: AppUser; active: boolean }) {
       </p>
 
       {plan && (
-        <table className="data-table pv-table">
+        <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table pv-table">
           <thead>
             <tr>
               <th>Acción</th>
@@ -351,7 +351,7 @@ function ClientsTab({ actor, active }: { actor: AppUser; active: boolean }) {
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       )}
     </section>
   )
@@ -454,7 +454,7 @@ function UsersTab({ actor, active }: { actor: AppUser; active: boolean }) {
       </p>
 
       {plan && (
-        <table className="data-table pv-table">
+        <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table pv-table">
           <thead>
             <tr>
               <th>Acción</th>
@@ -489,7 +489,7 @@ function UsersTab({ actor, active }: { actor: AppUser; active: boolean }) {
               </tr>
             )}
           </tbody>
-        </table>
+        </table></div>
       )}
 
       {missing.length > 0 && (
@@ -501,7 +501,7 @@ function UsersTab({ actor, active }: { actor: AppUser; active: boolean }) {
             </button>
           </div>
           <p className="muted pv-help">Créales su cuenta en Usuarios con este mismo correo y vuelve a importar para completar sus datos.</p>
-          <table className="data-table pv-table">
+          <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table pv-table">
             <thead>
               <tr>
                 <th>Nombre</th>
@@ -524,7 +524,7 @@ function UsersTab({ actor, active }: { actor: AppUser; active: boolean }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </>
       )}
     </section>
@@ -534,7 +534,7 @@ function UsersTab({ actor, active }: { actor: AppUser; active: boolean }) {
 // ===== Horas aprobadas =====
 function GroupTable({ nameLabel, detailLabel, groups, missingDetail }: { nameLabel: string; detailLabel: string; groups: ExportGroup[]; missingDetail: string }) {
   return (
-    <table className="data-table pv-table">
+    <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table pv-table">
       <thead>
         <tr>
           <th>{nameLabel}</th>
@@ -555,7 +555,7 @@ function GroupTable({ nameLabel, detailLabel, groups, missingDetail }: { nameLab
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></div>
   )
 }
 
@@ -715,7 +715,7 @@ function HoursTab({ actor, active }: { actor: AppUser; active: boolean }) {
 
           <details className="pv-details">
             <summary>Ver los {current.items.length} registros que se enviarán</summary>
-            <table className="data-table pv-table">
+            <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table pv-table">
               <thead>
                 <tr>
                   <th>Fecha</th>
@@ -748,7 +748,7 @@ function HoursTab({ actor, active }: { actor: AppUser; active: boolean }) {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </details>
         </>
       )}

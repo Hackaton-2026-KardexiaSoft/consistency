@@ -188,7 +188,7 @@ export default function PlanningPage() {
               No hay órdenes en {fmtMonth(month)}. Usa «Generar órdenes» para crearlas a partir de las plantillas de obligaciones de cada cliente ({OBLIGATION_TEMPLATES.length} plantillas por tipo de contribuyente).
             </div>
           ) : (
-            <table className="data-table">
+            <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
               <thead>
                 <tr>
                   <th />
@@ -253,7 +253,7 @@ export default function PlanningPage() {
                   )
                 })}
               </tbody>
-            </table>
+            </table></div>
           )}
         </>
       )}
@@ -274,7 +274,7 @@ export default function PlanningPage() {
             </div>
             <span className="muted">Planeadas: horas estándar de las órdenes que vencen en la semana. Real: horas confirmadas o aprobadas, como en Aprobación.</span>
           </div>
-          <table className="data-table">
+          <div className="min-w-0 overflow-x-auto print:overflow-visible"><table className="data-table">
             <thead>
               <tr>
                 <th>Colaborador</th>
@@ -319,7 +319,7 @@ export default function PlanningPage() {
                   )
                 })}
             </tbody>
-          </table>
+          </table></div>
         </>
       )}
 
