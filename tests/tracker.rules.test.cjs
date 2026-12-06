@@ -215,7 +215,7 @@ const approveBatch = (uid, blockId, ownerId, freeze = {}) => {
 before(async () => {
   env = await initializeTestEnvironment({
     projectId,
-    firestore: { host: '127.0.0.1', port: 8080, rules: fs.readFileSync('firestore.rules', 'utf8') },
+    firestore: { host: '127.0.0.1', port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8080), rules: fs.readFileSync('firestore.rules', 'utf8') },
   })
   await env.clearFirestore()
   await env.withSecurityRulesDisabled(async (context) => {

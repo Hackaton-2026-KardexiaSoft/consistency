@@ -5,7 +5,7 @@ import { setDoc, getDoc, doc, collection, getDocs } from 'firebase/firestore'
 import { ref, uploadBytes, listAll, getMetadata } from 'firebase/storage'
 const env = await initializeTestEnvironment({
   projectId: 'demo-contability-test',
-  firestore: { host: '127.0.0.1', port: 8080, rules: await readFile('firestore.rules','utf8') },
+  firestore: { host: '127.0.0.1', port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8080), rules: await readFile('firestore.rules','utf8') },
   storage: { host: '127.0.0.1', port: 9199, rules: await readFile('storage.rules','utf8') },
 })
 try {

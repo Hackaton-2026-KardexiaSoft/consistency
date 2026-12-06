@@ -25,7 +25,7 @@ async function setup() {
     projectId,
     firestore: {
       host: '127.0.0.1',
-      port: 8080,
+      port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8080),
       rules: fs.readFileSync('firestore.rules', 'utf8')
     }
   })

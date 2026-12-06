@@ -57,7 +57,9 @@ export const db = createDb()
 
 // Conexiones locales, únicamente cuando se habilitan explícitamente.
 if (useEmulators) {
-  connectFirestoreEmulator(db, '127.0.0.1', 8080)
+  // El puerto se puede cambiar si el 8080 está ocupado (p. ej. por Jenkins o Tomcat).
+  const [host, port] = (import.meta.env.VITE_FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':')
+  connectFirestoreEmulator(db, host, Number(port))
 
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', {
     disableWarnings: true,
