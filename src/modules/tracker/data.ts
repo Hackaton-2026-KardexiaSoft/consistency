@@ -415,7 +415,7 @@ export async function processDay(
     excludedDomains: ctx.params.excludedDomains,
   })
   const newBlocks = consolidate(classified, userId)
-  const plan = mergeWithExisting(newBlocks, blocks)
+  const plan = mergeWithExisting(newBlocks, blocks, Date.now(), events)
   // Une los trozos IDLE del agente antes del umbral; alarga los periodos pendientes que siguieron creciendo.
   const idle = planIdlePeriods(fresh, savedIdle, userId, ctx.params.idleThresholdMin)
 

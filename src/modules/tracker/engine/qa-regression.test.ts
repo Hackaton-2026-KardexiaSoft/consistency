@@ -1,0 +1,62 @@
+// Pruebas de regresión de los defectos encontrados en la corrida de QA del 2026-12-05.
+import { describe, expect, it } from 'vitest'
+import type { Client } from '../../../models'
+import type { TrackerBlock, TrackerEvent } from '../types'
+import { classifyEvents } from './classify'
+import { consolidate, mergeWithExisting } from './consolidate'
+import { toDateKey } from './dates'
+
+const client = (id: string, aliases: string[]): Client =>
+  ({ id, name: `Cliente ${id}`, type: 'LEGAL_ENTITY', status: 'ACTIVE', email: '', phone: '', createdAt: 0, aliases }) as Client
+
+let seq = 0
+const ev = (start: number, durationSec: number, title: string): TrackerEvent => ({
+  id: `e${++seq}`,
+  userId: 'u1',
+  deviceId: 'pc1',
+  deviceName: 'PC-1',
+  app: 'EXCEL.EXE',
+  title,
+  url: '',
+  path: '',
+  start,
+  end: start + durationSec * 1000,
+  durationSec,
+  kind: 'WINDOW',
+  date: toDateKey(start),
+  source: 'AGENT',
+  createdAt: 0,
+})
+
+const ctx = { userId: 'u1', clients: [client('A', ['esperanza'])], rules: [], orders: [], inheritWindowMin: 5 }
+
+// Réplica de processDay (data.ts): clasifica solo los eventos nuevos y los suma a los bloques automáticos abiertos.
+function processDay(all: TrackerEvent[], blocks: TrackerBlock[]): void {
+  const used = new Set(blocks.flatMap((b) => b.eventIds))
+  const fresh = all.filter((e) => !used.has(e.id))
+  const plan = mergeWithExisting(consolidate(classifyEvents(fresh, ctx), 'u1', 0), blocks, 0, all)
+  for (const c of plan.create) blocks.push({ ...c, id: `b${blocks.length + 1}` } as TrackerBlock)
+  for (const u of plan.update) Object.assign(blocks.find((b) => b.id === u.id)!, u.data)
+}
+
+describe('englobe incremental (RN-03)', () => {
+  const nine = new Date(2026, 11, 3, 9).getTime()
+
+  it('los minutos no dependen de cuántas veces se procese el día', () => {
+    // 30 tramos de 90 s = 45 min. Procesados uno por uno se redondeaban a 2 min cada uno (60 min).
+    const events = Array.from({ length: 30 }, (_, i) => ev(nine + i * 90_000, 90, 'esperanza nomina.xlsx'))
+    const blocks: TrackerBlock[] = []
+    for (let i = 1; i <= events.length; i++) processDay(events.slice(0, i), blocks)
+    expect(blocks).toHaveLength(1)
+    expect([blocks[0].minutes, blocks[0].minutesMeasured]).toEqual([45, 45])
+  })
+
+  it('conserva los minutos que se sumaron aparte de lo medido', () => {
+    const events = [ev(nine, 600, 'esperanza.xlsx'), ev(nine + 600_000, 600, 'esperanza.xlsx')]
+    const blocks: TrackerBlock[] = []
+    processDay(events.slice(0, 1), blocks)
+    blocks[0].minutes += 5 // p. ej. inactividad mantenida en esta actividad
+    processDay(events, blocks)
+    expect([blocks[0].minutes, blocks[0].minutesMeasured]).toEqual([25, 20])
+  })
+})

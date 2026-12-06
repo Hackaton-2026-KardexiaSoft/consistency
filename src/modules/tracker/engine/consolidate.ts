@@ -105,8 +105,16 @@ export interface MergePlan {
 }
 
 // Integra bloques nuevos con los que ya existen en el día sin pisar lo que el contador ya revisó.
-export function mergeWithExisting(fresh: NewBlock[], existing: TrackerBlock[], now = Date.now()): MergePlan {
+// dayEvents (los eventos del día) permite redondear el total del bloque y no cada corrida: sumar minutos ya
+// redondeados inflaba o encogía el bloque según cuántas veces se procesara el día (RN-03).
+export function mergeWithExisting(
+  fresh: NewBlock[],
+  existing: TrackerBlock[],
+  now = Date.now(),
+  dayEvents: Pick<TrackerEvent, 'id' | 'durationSec'>[] = []
+): MergePlan {
   const plan: MergePlan = { create: [], update: [] }
+  const seconds = new Map(dayEvents.map((e) => [e.id, e.durationSec]))
   const open = new Map<string, TrackerBlock>()
   for (const b of existing) {
     if (b.origin === 'AUTO' && (b.status === 'SUGGESTED' || b.status === 'UNCLASSIFIED')) open.set(blockKey(b), b)
@@ -125,15 +133,19 @@ export function mergeWithExisting(fresh: NewBlock[], existing: TrackerBlock[], n
         durationSec: t.minutes * 60,
       })) as unknown as TrackerEvent[]
     )
-    const minutes = target.minutes + nb.minutes
+    const eventIds = [...target.eventIds, ...nb.eventIds]
+    const measured = eventIds.every((id) => seconds.has(id))
+      ? Math.round(eventIds.reduce((s, id) => s + (seconds.get(id) ?? 0), 0) / 60)
+      : target.minutesMeasured + nb.minutesMeasured
     plan.update.push({
       id: target.id,
       data: {
-        minutes,
-        minutesMeasured: target.minutesMeasured + nb.minutesMeasured,
+        // Conserva lo que ya se le sumó al bloque aparte de lo medido (p. ej. inactividad mantenida).
+        minutes: target.minutes + measured - target.minutesMeasured,
+        minutesMeasured: measured,
         start: Math.min(target.start, nb.start),
         end: Math.max(target.end, nb.end),
-        eventIds: [...target.eventIds, ...nb.eventIds],
+        eventIds,
         tools,
         updatedAt: now,
       },
