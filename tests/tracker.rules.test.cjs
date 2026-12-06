@@ -685,7 +685,8 @@ test('Bitácora y equipos', async (t) => {
     const db = as('op2')
     await assertSucceeds(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { lastSync: Date.now() - 3600000, serverSync: serverTimestamp() })))
     await assertSucceeds(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { lastSync: Date.now() + 3600000, serverSync: serverTimestamp() })))
-    await assertFails(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { serverSync: Timestamp.fromMillis(Date.now()) })))
+    // El emulador da request.time al milisegundo: una hora inventada igual a Date.now() a veces coincidía.
+    await assertFails(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { serverSync: Timestamp.fromMillis(Date.now() + 120000) })))
     await assertFails(setDoc(doc(db, 'devices', 'op2_pc-reloj'), device('op2', { lastSync: Date.now() - 3600000, serverSync: Timestamp.fromMillis(Date.now() - 3600000) })))
   })
   await t.test('nadie se apropia del equipo de otra persona', async () => {
