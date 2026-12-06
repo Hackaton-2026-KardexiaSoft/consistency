@@ -741,3 +741,23 @@ test('Lecturas por equipo (TT-14)', async (t) => {
     await assertFails(list('op1', 'trackerBlocks', where('date', '==', DAY)))
   })
 })
+
+// QA 2026-12-05: un mapa o un texto enorme en estos campos tumbaba la aprobación y el monitor del coordinador.
+test('Tipos de los campos que pintan las pantallas del coordinador', async (t) => {
+  await t.test('bloque: note, tools y adjustReason con su tipo', async () => {
+    await assertFails(setDoc(doc(as('op1'), 'trackerBlocks', 'tipos-1'), block('op1', { note: { html: '<b>x</b>' } })))
+    await assertFails(setDoc(doc(as('op1'), 'trackerBlocks', 'tipos-2'), block('op1', { tools: 'no-es-lista' })))
+    await assertFails(updateDoc(doc(as('op1'), 'trackerBlocks', 'b-op1'), { minutes: 25, origin: 'ADJUSTED', adjustReason: { a: 1, b: 2, c: 3 } }))
+    await assertSucceeds(updateDoc(doc(as('op1'), 'trackerBlocks', 'b-op1'), { note: 'Revisé la balanza' }))
+  })
+  await t.test('inactividad: reasonNote y cliente como texto acotado', async () => {
+    await assertFails(updateDoc(doc(as('op1'), 'idlePeriods', idleId('op1')), { reasonNote: { x: 1 } }))
+    await assertFails(updateDoc(doc(as('op1'), 'idlePeriods', idleId('op1')), { reasonNote: 'x'.repeat(2001) }))
+    await assertFails(updateDoc(doc(as('op1'), 'idlePeriods', idleId('op1')), { clientId: { x: 1 } }))
+  })
+  await t.test('equipo: nombre y sistema como texto', async () => {
+    await assertFails(setDoc(doc(as('op1'), 'devices', 'op1_pc-op1'), device('op1', { name: { x: 1 } })))
+    await assertFails(setDoc(doc(as('op1'), 'devices', 'op1_pc-op1'), device('op1', { os: 123 })))
+    await assertSucceeds(setDoc(doc(as('op1'), 'devices', 'op1_pc-op1'), device('op1')))
+  })
+})

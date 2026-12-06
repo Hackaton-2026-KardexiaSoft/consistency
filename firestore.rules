@@ -737,10 +737,21 @@ service cloud.firestore {
       return d.minutes is int && d.minutes > 0 && d.minutes <= 1440;
     }
 
+    // Tipos de los campos que pintan las pantallas del coordinador: un mapa o una lista en su lugar las tumbaba.
+    function blockFields(d) {
+      return d.clientId is string && d.process is string && d.orderId is string
+        && d.tools is list && d.tools.size() <= 50 && d.eventIds is list
+        && d.get('note', '') is string && d.get('note', '').size() <= 2000
+        && d.get('adjustReason', '') is string && d.get('adjustReason', '').size() <= 500
+        && d.get('reworkCause', '') is string && d.get('reworkCause', '').size() <= 500
+        && d.get('returnComment', '') is string && d.get('returnComment', '').size() <= 1000;
+    }
+
     function blockShape(d) {
       return datesOk(d)
         && d.month == d.date[0:7]
         && validMinutes(d)
+        && blockFields(d)
         && (d.status != 'CONFIRMED' || d.clientId != '');
     }
 
@@ -760,6 +771,7 @@ service cloud.firestore {
         && (before.origin == 'AUTO' || after.origin != 'AUTO')
         && (!keys.hasAny(['adjustReason']) || after.adjustReason.size() >= 3)
         && validMinutes(after)
+        && blockFields(after)
         && (after.status != 'CONFIRMED' || after.clientId != '')
         && weekOpen(request.auth.uid, before.weekKey);
     }
@@ -840,6 +852,8 @@ service cloud.firestore {
         && p.minutes == math.round((p.end - p.start) / 60000.0)
         && p.reason in ['', 'COMIDA', 'SALIDA_CLIENTE', 'TRAMITE', 'LLAMADA', 'JUNTA', 'PERSONAL', 'OTRO']
         && p.resolution in ['PENDING', 'DISCARD', 'KEEP', 'ACTIVITY']
+        && p.get('reasonNote', '') is string && p.get('reasonNote', '').size() <= 2000
+        && p.get('clientId', '') is string && p.get('process', '') is string
         // RN-20: una salida sin evidencia queda marcada para el coordinador.
         && p.needsReview == (p.reason in ['SALIDA_CLIENTE', 'TRAMITE'] && p.evidence == null)
         && validEvidence(p.evidence);
@@ -950,6 +964,12 @@ service cloud.firestore {
     function validDevice(d) {
       return d.keys().hasOnly(['userId', 'userName', 'name', 'os', 'agentVersion', 'lastSync', 'serverSync', 'status', 'currentApp', 'currentTitle', 'currentUrl', 'idle', 'consentAt', 'queued'])
         && d.userName is string && d.userName.size() <= 200
+        && d.get('name', '') is string && d.get('name', '').size() <= 200
+        && d.get('os', '') is string && d.get('os', '').size() <= 200
+        && d.get('agentVersion', '') is string && d.get('agentVersion', '').size() <= 50
+        && d.get('currentApp', '') is string && d.get('currentApp', '').size() <= 300
+        && d.get('currentTitle', '') is string && d.get('currentTitle', '').size() <= 2000
+        && d.get('currentUrl', '') is string && d.get('currentUrl', '').size() <= 2000
         && d.status in ['CAPTURING', 'PAUSED', 'OFFLINE']
         && d.lastSync is int
         && (d.get('serverSync', null) == request.time
