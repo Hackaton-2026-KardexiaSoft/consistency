@@ -337,6 +337,9 @@ function ClientEditor({
     const rfcN = rfc.trim().toUpperCase()
     if (rfcN && !/^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/.test(rfcN)) return setError('El RFC debe tener 12 o 13 caracteres con el formato del SAT.')
     if (rfcN && clients.some((c) => c.id !== client.id && c.rfc?.toUpperCase() === rfcN)) return setError('Ese RFC ya pertenece a otro cliente.')
+    // min="0" no impide escribir «-5000» y el margen del cliente salía con ingresos negativos.
+    if ([fee, extraRate, employees, cfdi].some((v) => v.trim() && !(Number(v) >= 0)))
+      return setError('La iguala, la tarifa de extras, los empleados y los CFDI no pueden ser negativos.')
     const pathList = list(paths)
     // RF-ADM-08: una ruta raíz no puede pertenecer a dos clientes.
     for (const p of pathList) {

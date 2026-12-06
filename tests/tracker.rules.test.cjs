@@ -800,3 +800,14 @@ test('Bitácora firmada con el nombre del perfil', async (t) => {
     await assertSucceeds(setDoc(doc(as('op1'), 'auditLog', 'a-propio'), entry('op1')))
   })
 })
+
+// QA 2026-12-06: una iguala negativa dejaba el margen del cliente con ingresos negativos.
+test('Iguala y tarifa de extras no negativas', async (t) => {
+  const fee = (extra) => ({ monthlyFee: 6500, feePackage: 'BASICO', extraHourlyRate: 650, annualAdjustment: '', updatedAt: Date.now(), updatedBy: 'admin', ...extra })
+  await t.test('la administradora no guarda importes negativos ni de otro tipo', async () => {
+    await assertFails(setDoc(doc(as('admin'), 'clientFees', 'c-neg'), fee({ monthlyFee: -5000 })))
+    await assertFails(setDoc(doc(as('admin'), 'clientFees', 'c-neg'), fee({ extraHourlyRate: -1 })))
+    await assertFails(setDoc(doc(as('admin'), 'clientFees', 'c-neg'), fee({ monthlyFee: '6500' })))
+    await assertSucceeds(setDoc(doc(as('admin'), 'clientFees', 'c-neg'), fee({ monthlyFee: 0 })))
+  })
+})

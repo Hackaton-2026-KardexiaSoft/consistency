@@ -909,7 +909,11 @@ service cloud.firestore {
 
     // PRIV-05: la iguala, el paquete y la tarifa de extras son confidenciales (clients lo leen todos).
     match /clientFees/{clientId} {
-      allow read, write: if isAdminRole();
+      allow read, delete: if isAdminRole();
+      // Iguala y tarifa de extras nunca negativas: el margen salía con ingresos negativos (RN-12).
+      allow create, update: if isAdminRole()
+        && request.resource.data.get('monthlyFee', 0) is number && request.resource.data.get('monthlyFee', 0) >= 0
+        && request.resource.data.get('extraHourlyRate', 0) is number && request.resource.data.get('extraHourlyRate', 0) >= 0;
     }
 
     // RF-CLA-07: la regla aprendida desde la bandeja solo asigna cliente (learnRule manda process '').
