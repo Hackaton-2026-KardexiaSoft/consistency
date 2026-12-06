@@ -5,6 +5,8 @@ import type { TrackerBlock, TrackerEvent } from '../types'
 import { classifyClient, classifyEvents } from './classify'
 import { consolidate, emptyBlock, mergeBlocks, mergeWithExisting } from './consolidate'
 import { toDateKey } from './dates'
+import { generateOrders } from './orders'
+import type { AppUser } from '../../../models'
 
 const client = (id: string, aliases: string[]): Client =>
   ({ id, name: `Cliente ${id}`, type: 'LEGAL_ENTITY', status: 'ACTIVE', email: '', phone: '', createdAt: 0, aliases }) as Client
@@ -86,5 +88,16 @@ describe('fusionar bloques (RN-02, RF-CON-03)', () => {
   it('sí une bloques del mismo cliente y proceso, o sin cliente', () => {
     expect(mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', 'A', 'IMPUESTOS', 51)]).minutes).toBe(93)
     expect(mergeBlocks([blk('a', 'A', 'IMPUESTOS', 42), blk('b', '', 'OTROS', 8)]).minutes).toBe(50)
+  })
+})
+
+describe('órdenes del mes (RF-PLA-07, RN-11)', () => {
+  it('no asigna órdenes nuevas a un contador de cartera dado de baja', () => {
+    const c = { ...client('A', []), accountantId: 'op1', taxpayerTypes: ['PM'] } as Client
+    const op = (active: boolean) => [{ id: 'op1', name: 'op1', email: '', role: 'OPERATOR', active, level: 6, createdAt: 0 } as AppUser]
+    const active = generateOrders([c], '2026-12', op(true), 0)
+    expect(active.length).toBeGreaterThan(0)
+    expect(active.every((o) => o.assignedUserId === 'op1')).toBe(true)
+    expect(generateOrders([c], '2026-12', op(false), 0).every((o) => o.assignedUserId === '' && o.status === 'GENERATED')).toBe(true)
   })
 })

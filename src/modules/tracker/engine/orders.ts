@@ -57,7 +57,8 @@ export function taxpayerTypesOf(client: Client): TaxpayerType[] {
 // RF-PLA-07: el contador de cartera es el responsable por defecto de las órdenes del cliente.
 // Si no se capturó, se usa el responsable general solo cuando es un contador.
 export function portfolioOwnerId(client: Client, users?: AppUser[]): string {
-  if (client.accountantId) return client.accountantId
+  // Un contador dado de baja no recibe órdenes nuevas: quedan sin asignar para el coordinador.
+  if (client.accountantId) return !users || users.find((u) => u.id === client.accountantId)?.active ? client.accountantId : ''
   const r = client.responsibleUserId ?? ''
   if (!users) return r
   const u = users.find((x) => x.id === r)
