@@ -17,7 +17,8 @@ const {
 
 let env
 
-const projectId = 'demo-contability-test'
+// Proyecto propio: no ensucia los datos de la demo (demo-contability-test) y se limpia en cada corrida.
+const projectId = 'demo-rules-notifications'
 
 // Configurar el entorno de pruebas
 async function setup() {
@@ -29,6 +30,7 @@ async function setup() {
       rules: fs.readFileSync('firestore.rules', 'utf8')
     }
   })
+  await env.clearFirestore()
 
   // Crear datos de prueba sin aplicar reglas de seguridad.
   // Esto solo afecta al emulador local.

@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing'
-import { setDoc, getDoc, doc, collection, getDocs } from 'firebase/firestore'
-import { ref, uploadBytes, listAll, getMetadata } from 'firebase/storage'
+import { setDoc, getDoc, doc, collection, getDocs, deleteDoc } from 'firebase/firestore'
+import { ref, uploadBytes, listAll, getMetadata, deleteObject } from 'firebase/storage'
 const env = await initializeTestEnvironment({
   projectId: 'demo-contability-test',
   firestore: { host: '127.0.0.1', port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8080), rules: await readFile('firestore.rules','utf8') },
   storage: { host: '127.0.0.1', port: 9199, rules: await readFile('storage.rules','utf8') },
 })
+// Usa el proyecto de la demo porque el emulador de Storage consulta Firestore en ese proyecto;
+// por eso al final borra todo lo que creó (usuarios, cliente, contacto y archivos).
+const id = 's3-' + Date.now()
+const roles = { ana:'ADMIN', sol:'SUPERVISOR', leo:'OPERATOR', teo:'OPERATOR' }
 try {
-  const id = 's3-' + Date.now()
-  const roles = { ana:'ADMIN', sol:'SUPERVISOR', leo:'OPERATOR', teo:'OPERATOR' }
   await env.withSecurityRulesDisabled(async ctx => {
     const db = ctx.firestore()
     for (const [uid, role] of Object.entries(roles)) await setDoc(doc(db,'users',uid), { role, active: true, name: uid })
@@ -38,4 +40,14 @@ try {
   assert.ok(meta.timeCreated)
   await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(),'clients',id,'contacts')))
   console.log('Sprint 3: contactos, lectura del expediente y permisos de documentos verificados.')
-} finally { await env.cleanup() }
+} finally {
+  await env.withSecurityRulesDisabled(async ctx => {
+    const db = ctx.firestore()
+    const folder = ref(ctx.storage('gs://demo-contability-test.appspot.com'), 'clients/' + id + '/documents')
+    for (const item of (await listAll(folder)).items) await deleteObject(item)
+    await deleteDoc(doc(db,'clients',id,'contacts','contacto'))
+    await deleteDoc(doc(db,'clients',id))
+    for (const uid of Object.keys(roles)) await deleteDoc(doc(db,'users',uid))
+  })
+  await env.cleanup()
+}
