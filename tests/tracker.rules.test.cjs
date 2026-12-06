@@ -792,3 +792,11 @@ test('Minutos de un bloque automático', async (t) => {
     await assertSucceeds(setDoc(doc(db, 'trackerBlocks', 'manual-ok'), block('op1', { origin: 'MANUAL', minutes: 60, minutesMeasured: 0, status: 'PENDING' })))
   })
 })
+
+// QA 2026-12-06: la bitácora mostraba como autor el nombre que mandara el cliente.
+test('Bitácora firmada con el nombre del perfil', async (t) => {
+  await t.test('no se registra un cambio a nombre de otra persona', async () => {
+    await assertFails(setDoc(doc(as('op1'), 'auditLog', 'a-falso'), entry('op1', { userName: USERS.admin.name, entity: 'semana', action: 'reabrir' })))
+    await assertSucceeds(setDoc(doc(as('op1'), 'auditLog', 'a-propio'), entry('op1')))
+  })
+})
