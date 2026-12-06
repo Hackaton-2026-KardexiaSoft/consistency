@@ -231,11 +231,11 @@ export default function InboxPage() {
         </div>
       )}
       {!locked && lateToday && <div className="alert alert-warning">Ya son más de las 18:00: revisa y confirma tu día antes de salir (RF-CON-07).</div>}
-      {!locked && toReview.length > 0 && blockers.length > 0 && <div className="alert alert-info">Para confirmar el día falta resolver: {blockers.join(' y ')}.</div>}
+      {!locked && blockers.length > 0 && <div className="alert alert-info">Para confirmar el día falta resolver: {blockers.join(' y ')}.</div>}
 
       <div className="tt-stats">
         <Stat label="Tiempo del día" value={fmtHM(total)} sub={`${live.length} bloques`} />
-        <Stat label="Confirmado" value={fmtHM(confirmed)} tone={confirmed && confirmed === total ? 'ok' : undefined} />
+        <Stat label="Confirmado" value={fmtHM(confirmed)} tone={confirmed && confirmed === total && !blockers.length ? 'ok' : undefined} />
         <Stat label="Por revisar" value={toReview.length} sub={unclassified ? `${unclassified} sin cliente` : 'todos con cliente'} tone={unclassified ? 'warn' : undefined} />
         <Stat label="Inactividad" value={fmtHM(idle.reduce((s, p) => s + p.minutes, 0))} sub={`${idle.filter((p) => p.resolution === 'PENDING').length} sin motivo`} tone={idle.some((p) => p.resolution === 'PENDING') ? 'warn' : undefined} />
       </div>
