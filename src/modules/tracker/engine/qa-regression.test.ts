@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
 import type { TrackerBlock, TrackerEvent } from '../types'
-import { classifyEvents } from './classify'
+import { classifyClient, classifyEvents } from './classify'
 import { consolidate, mergeWithExisting } from './consolidate'
 import { toDateKey } from './dates'
 
@@ -58,5 +58,18 @@ describe('englobe incremental (RN-03)', () => {
     blocks[0].minutes += 5 // p. ej. inactividad mantenida en esta actividad
     processDay(events, blocks)
     expect([blocks[0].minutes, blocks[0].minutesMeasured]).toEqual([25, 20])
+  })
+})
+
+describe('ruta raíz del cliente (RF-CLA-01)', () => {
+  const at = new Date(2026, 11, 3, 9).getTime()
+  const withPath = (id: string, paths: string[]) => ({ ...client(id, []), paths }) as Client
+
+  it('una ruta que es prefijo de otra no se queda con los archivos del otro cliente', () => {
+    const cs = [withPath('X', ['C:/Clientes/Beta']), withPath('Y', ['C:/Clientes/Beta Norte'])]
+    const e = { ...ev(at, 60, 'nomina.xlsx - Excel'), path: String.raw`C:\Clientes\Beta Norte\Nominas\nomina.xlsx` }
+    expect(classifyClient(e, cs)).toEqual({ clientId: 'Y', detection: 'PATH' })
+    const own = { ...ev(at, 60, 'balanza.xlsx - Excel'), path: String.raw`C:\Clientes\Beta\balanza.xlsx` }
+    expect(classifyClient(own, cs)).toEqual({ clientId: 'X', detection: 'PATH' })
   })
 })

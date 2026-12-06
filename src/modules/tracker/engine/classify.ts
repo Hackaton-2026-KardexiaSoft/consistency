@@ -133,13 +133,18 @@ export function classifyClient(
   const url = norm(ev.url)
   const haystack = `${title} ${path} ${url}`
 
-  // 1. Ruta raíz del cliente en la ruta o el título del archivo.
+  // 1. Ruta raíz del cliente en la ruta o el título del archivo. Se compara por carpeta completa y gana la
+  // ruta más larga: «C:/Clientes/Beta» no se queda con los archivos de «C:/Clientes/Beta Norte».
+  let byPath: { id: string; len: number } | null = null
   for (const c of clients) {
     for (const raw of c.paths ?? []) {
       const p = norm(raw).replace(/\/+$/, '')
-      if (p.length >= 3 && (path.includes(p) || title.includes(p))) return { clientId: c.id, detection: 'PATH' }
+      if (p.length >= 3 && (`${path}/`.includes(`${p}/`) || `${title}/`.includes(`${p}/`)) && p.length > (byPath?.len ?? 0)) {
+        byPath = { id: c.id, len: p.length }
+      }
     }
   }
+  if (byPath) return { clientId: byPath.id, detection: 'PATH' }
 
   // 2. Encabezado: RFC o razón social visible en cualquier título o portal (RN-23).
   const rfcs: string[] = haystack.match(RFC_RE) ?? []
