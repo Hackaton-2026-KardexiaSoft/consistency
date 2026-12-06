@@ -1,9 +1,9 @@
 // Pruebas de regresión de los defectos encontrados en la corrida de QA del 2026-12-05.
 import { describe, expect, it } from 'vitest'
 import type { Client } from '../../../models'
-import type { TrackerBlock, TrackerEvent } from '../types'
+import type { IdlePeriod, TrackerBlock, TrackerEvent } from '../types'
 import { classifyClient, classifyEvents } from './classify'
-import { autoBlockId, consolidate, emptyBlock, mergeBlocks, mergeWithExisting } from './consolidate'
+import { autoBlockId, consolidate, emptyBlock, mergeBlocks, mergeWithExisting, planIdleResolution } from './consolidate'
 import { dayFromParam, toDateKey } from './dates'
 import { generateOrders } from './orders'
 import type { AppUser } from '../../../models'
@@ -126,5 +126,29 @@ describe('día de la bandeja por URL (RN-04)', () => {
     const today = '2026-12-06'
     expect(['foo', '2026-13-45', '2026-02-30', '2026-12-6', '', null, '2027-01-15', '2026-12-07'].map((d) => dayFromParam(d, today))).toEqual(Array(8).fill(today))
     expect(['2026-12-06', '2026-12-05', '2024-02-29'].map((d) => dayFromParam(d, today))).toEqual(['2026-12-06', '2026-12-05', '2024-02-29'])
+  })
+})
+
+describe('mantener la inactividad en la actividad anterior (RF-CON-04)', () => {
+  const T = (h: number, m = 0) => new Date(2026, 11, 3, h, m).getTime()
+  const blk = (id: string, process: string, start: number, end: number, minutes: number) =>
+    ({ ...emptyBlock('u1', '2026-12-03', 0), id, clientId: 'A', process, start, end, minutes, minutesMeasured: minutes, status: 'SUGGESTED' }) as TrackerBlock
+  const period = {
+    id: 'p1', userId: 'u1', date: '2026-12-03', weekKey: '2026-11-30', start: T(10), end: T(10, 30), minutes: 30,
+    reason: '', reasonNote: '', evidence: null, resolution: 'PENDING', clientId: '', process: '', blockId: '', needsReview: false, createdAt: 0, updatedAt: 0,
+  } as IdlePeriod
+  const keep = { reason: 'LLAMADA', reasonNote: '', resolution: 'KEEP', clientId: '', process: '' } as const
+  // Contabilidad de A con eventos de 9 a 10 y de 16 a 17: el bloque del día va de 9:00 a 17:00.
+  const conta = blk('conta', 'CONTABILIDAD', T(9), T(17), 120)
+  const whatsapp = blk('wa', 'COMUNICACION', T(8, 50), T(8, 55), 5)
+
+  it('suma al bloque que trabajaba justo antes aunque tenga eventos más tarde', () => {
+    expect(planIdleResolution(period, keep, [conta, whatsapp]).blockId).toBe('conta')
+    expect(planIdleResolution(period, keep, [conta]).update[0]).toMatchObject({ id: 'conta', data: { minutes: 150 } })
+  })
+
+  it('en empate prefiere el bloque que terminó justo al salir', () => {
+    const justBefore = blk('x', 'IMPUESTOS', T(9, 30), T(10), 30)
+    expect(planIdleResolution(period, keep, [conta, justBefore]).blockId).toBe('x')
   })
 })

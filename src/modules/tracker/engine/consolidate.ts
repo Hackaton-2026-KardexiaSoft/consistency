@@ -446,9 +446,13 @@ export function planIdleResolution(
   plan.blockId = ''
 
   if (choice.resolution === 'KEEP') {
+    // La actividad anterior es el bloque que trabajaba justo antes de salir, aunque siga más tarde en el día
+    // (el englobe junta el día por cliente y proceso); en empate, el que terminó justo antes de salir.
+    const lastBefore = (b: TrackerBlock) => Math.min(b.end, period.start)
+    const endedBefore = (b: TrackerBlock) => Number(b.end <= period.start + 60000)
     const prev = [...live.values()]
-      .filter((b) => b.end <= period.start + 60000 && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
-      .sort((a, b) => b.end - a.end)[0]
+      .filter((b) => b.start < period.start && b.status !== 'DISCARDED' && b.status !== 'APPROVED' && b.origin !== 'MANUAL')
+      .sort((a, b) => lastBefore(b) - lastBefore(a) || endedBefore(b) - endedBefore(a) || b.start - a.start)[0]
     if (!prev) throw new Error('No hay una actividad anterior a la que sumar este tiempo. Regístralo como actividad.')
     const current = { ...prev, ...writes.get(prev.id) }
     write(prev, {
