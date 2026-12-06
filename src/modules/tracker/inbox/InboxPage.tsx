@@ -5,7 +5,7 @@ import { where } from 'firebase/firestore'
 import { useAuth } from '../../../hooks/useAuth'
 import type { ClassificationRule, IdlePeriod, TrackerBlock, TrackerEvent, WeekApproval, WorkOrder } from '../types'
 import { COL, processDay, useLive, useParams } from '../data'
-import { addDays, fmtClock, fmtDay, fmtHM, toDateKey, todayKey, weekKeyOf } from '../engine/dates'
+import { addDays, dayFromParam, fmtClock, fmtDay, fmtHM, toDateKey, todayKey, weekKeyOf } from '../engine/dates'
 import { dayBlockers, planIdlePeriods, processMessage, validateDay } from '../engine/consolidate'
 import { isExcluded, suggestPattern } from '../engine/classify'
 import { ErrorNote, Stat, useClients } from '../ui'
@@ -27,7 +27,7 @@ type ModalState =
 export default function InboxPage() {
   const { profile } = useAuth()
   const [params, setParams] = useSearchParams()
-  const date = params.get('date') ?? todayKey()
+  const date = dayFromParam(params.get('date'))
   const setDate = (d: string) => setParams({ date: d })
   const uid = profile?.id ?? null
   const weekKey = weekKeyOf(date)

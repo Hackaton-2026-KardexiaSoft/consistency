@@ -4,7 +4,7 @@ import type { Client } from '../../../models'
 import type { TrackerBlock, TrackerEvent } from '../types'
 import { classifyClient, classifyEvents } from './classify'
 import { autoBlockId, consolidate, emptyBlock, mergeBlocks, mergeWithExisting } from './consolidate'
-import { toDateKey } from './dates'
+import { dayFromParam, toDateKey } from './dates'
 import { generateOrders } from './orders'
 import type { AppUser } from '../../../models'
 
@@ -118,5 +118,13 @@ describe('órdenes del mes (RF-PLA-07, RN-11)', () => {
     expect(active.length).toBeGreaterThan(0)
     expect(active.every((o) => o.assignedUserId === 'op1')).toBe(true)
     expect(generateOrders([c], '2026-12', op(false), 0).every((o) => o.assignedUserId === '' && o.status === 'GENERATED')).toBe(true)
+  })
+})
+
+describe('día de la bandeja por URL (RN-04)', () => {
+  it('una fecha que no existe o futura se cambia por hoy', () => {
+    const today = '2026-12-06'
+    expect(['foo', '2026-13-45', '2026-02-30', '2026-12-6', '', null, '2027-01-15', '2026-12-07'].map((d) => dayFromParam(d, today))).toEqual(Array(8).fill(today))
+    expect(['2026-12-06', '2026-12-05', '2024-02-29'].map((d) => dayFromParam(d, today))).toEqual(['2026-12-06', '2026-12-05', '2024-02-29'])
   })
 })

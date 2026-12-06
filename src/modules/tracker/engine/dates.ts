@@ -38,6 +38,12 @@ export function todayKey(): string {
   return toDateKey(Date.now())
 }
 
+// Día pedido por la URL: uno que no existe (2026-13-45, «foo») o futuro (RN-04) se cambia por hoy.
+export function dayFromParam(key: string | null, today = todayKey()): string {
+  const real = !!key && /^\d{4}-\d{2}-\d{2}$/.test(key) && toDateKey(parseDateKey(key).getTime()) === key
+  return real && key <= today ? key : today
+}
+
 export function dayStartMs(dateKey: string): number {
   return parseDateKey(dateKey).getTime()
 }
